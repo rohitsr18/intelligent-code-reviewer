@@ -842,6 +842,47 @@ class DependencyAuditor:
                             line_number=None,
                         )
                     )
+        elif m_type == "node_package_lock":
+            try:
+                parsed_lock = json.loads(code_or_diff)
+            except Exception:
+                parsed_lock = None
+            packages = parsed_lock.get("packages") if isinstance(parsed_lock, dict) else None
+            if isinstance(packages, dict):
+                flagged_license_pkgs = {
+                    f.package.lower() for f in findings if f.issue_type == "license" and f.package
+                }
+                for pkg_path, meta in packages.items():
+                    if not isinstance(meta, dict) or not isinstance(meta.get("license"), str):
+                        continue
+                    pkg_name = (
+                        pkg_path.rsplit("node_modules/", 1)[-1].lower()
+                        if "node_modules/" in pkg_path
+                        else "project_manifest"
+                    )
+                    if pkg_name in flagged_license_pkgs:
+                        continue
+                    # Redact BEFORE uppercasing so secrets embedded in license fields never leak.
+                    raw_lic = meta["license"]
+                    safe_lic = (redact_snippet(raw_lic) or raw_lic).upper()
+                    bad_lic = _is_spdx_restrictive(safe_lic, list(RESTRICTIVE_LICENSES))
+                    if bad_lic is not None:
+                        ver = meta.get("version")
+                        safe_ver = ver if isinstance(ver, str) and ver else safe_lic
+                        findings.append(
+                            DependencyFinding(
+                                package=pkg_name,
+                                installed_version=safe_ver,
+                                issue_type="license",
+                                cve_id=None,
+                                severity=FindingSeverity.HIGH,
+                                title=f"[License Policy Violation] Restrictive License Declared: {pkg_name} ({safe_lic})",
+                                description=f"Lockfile package '{pkg_name}' declares '{safe_lic}' (restricted token: {bad_lic}). Confirm compatibility with organizational licensing policy (automated indicator — not legal advice).",
+                                remediation="Consult legal counsel or replace with a permissively licensed alternative (e.g., MIT or Apache-2.0).",
+                                line_number=None,
+                            )
+                        )
+                        flagged_license_pkgs.add(pkg_name)
 
         # Never leak credentials/tokens embedded in manifest fields, versions, or finding text
         for dep in discovered:
