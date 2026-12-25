@@ -1,5 +1,6 @@
 import logging
 from fastapi import APIRouter, Depends, HTTPException, status
+from app.api.v1.models import validate_firestore_doc_id
 from app.auth.models import AuthenticatedUser, Role
 from app.auth.iap import get_current_user
 from app.auth.rbac import require_role
@@ -47,6 +48,7 @@ async def get_user_growth_profile(
     storage: StorageService = Depends(get_storage_service),
 ) -> DeveloperGrowthProfile:
     """Allows engineering leads, reviewers, and admins to inspect a developer's growth trajectory."""
+    validate_firestore_doc_id(user_id, "user_id")
     logger.info(
         "AUDIT cross_user_growth_read actor=%s target=%s",
         user.user_id,

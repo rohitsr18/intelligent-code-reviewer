@@ -1,6 +1,6 @@
 import logging
 from typing import List, Optional, Dict, Any
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, status, Query
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, status, Query
 from app.auth.models import AuthenticatedUser, Role
 from app.auth.iap import get_current_user
 from app.auth.rbac import require_role
@@ -45,7 +45,7 @@ async def upload_rules_csv(
             detail=f"CSV file exceeds maximum allowed size of {settings.max_csv_upload_bytes} bytes",
         )
     try:
-        csv_text = content_bytes.decode("utf-8")
+        csv_text = content_bytes.decode("utf-8-sig")
     except UnicodeDecodeError:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -59,7 +59,7 @@ async def upload_rules_csv(
 
     if result.imported_count == 0 and result.errors:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail={"message": "Failed to import rules from CSV", "errors": result.errors},
         )
 
@@ -79,15 +79,21 @@ async def upload_rules_csv(
     dependencies=[Depends(check_api_rate_limit)],
 )
 async def list_rules(
-    language: Optional[str] = Query(None, description="Filter rules by programming language (e.g. python, typescript)"),
+    language: Optional[str] = Query(None, max_length=32, description="Filter rules by programming language (e.g. python, typescript)"),
     user: AuthenticatedUser = Depends(get_current_user),
     service: HistoricalLearningService = Depends(get_historical_learning_service),
 ) -> List[HistoricalRule]:
     """Retrieves active coding standards and anti-pattern rules.
 
-    Accessible to all authenticated engineers.
+    Accessible to all authenticated engineers. Masks creator email for non-reviewers.
     """
-    return await service.get_enrichment_rules(language=language or "")
+    rules = await service.get_enrichment_rules(language=language or "")
+    if user.is_reviewer_or_above:
+        return rules
+    return [
+        r.model_copy(update={"created_by": "team-policy"}) if "@" in (r.created_by or "") else r
+        for r in rules
+    ]
 
 
 @router.get(
@@ -97,7 +103,7 @@ async def list_rules(
     dependencies=[Depends(check_api_rate_limit)],
 )
 async def get_review_analytics(
-    user_id: Optional[str] = Query(None, description="Filter by user ID (reviewer/admin only)"),
+    user_id: Optional[str] = Query(None, max_length=128, description="Filter by user ID (reviewer/admin only)"),
     limit: int = Query(50, ge=1, le=100),
     user: AuthenticatedUser = Depends(get_current_user),
     service: HistoricalLearningService = Depends(get_historical_learning_service),
