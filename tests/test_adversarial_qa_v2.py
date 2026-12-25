@@ -16,6 +16,8 @@ from app.reviewer.language_detector import LanguageDetector
 from app.reviewer.models import LLMReviewOutput
 from app.security.sanitizer import CodeSanitizer
 
+pytestmark = pytest.mark.regression
+
 # Construct synthetic tokens dynamically so push-protection scanners never flag test source
 _AWS_TOK = "AKIA" + "IOSFODNN7EXAMPLE"
 _GH_TOK = "ghp_" + "aaaa1111bbbb2222cccc3333dddd4444eeee"

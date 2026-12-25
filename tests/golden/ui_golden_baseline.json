@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "theme": {
+    "color_scheme": "dark",
+    "tokens": {
+      "--bg-canvas": "#070a12",
+      "--bg-surface": "#0e1320",
+      "--bg-elevated": "#141b2d",
+      "--bg-input": "#0a0f1a",
+      "--border-subtle": "#5b6b82",
+      "--border-strong": "#64748b",
+      "--text-primary": "#f1f5f9",
+      "--text-secondary": "#cbd5e1",
+      "--text-muted": "#94a3b8",
+      "--accent": "#818cf8",
+      "--accent-strong": "#4f46e5",
+      "--accent-hover": "#4338ca"
+    },
+    "min_contrast": {
+      "text_primary_on_surface": 15.0,
+      "text_muted_on_elevated": 4.5,
+      "btn_primary_on_strong": 4.5,
+      "btn_primary_on_hover": 4.5,
+      "border_subtle_on_elevated": 3.0,
+      "border_strong_on_elevated": 3.0
+    }
+  },
+  "responsive": {
+    "min_widths_px": [640, 1024],
+    "scroll_padding_top": "7.5rem",
+    "studio_grid_desktop": "5fr 7fr",
+    "requires_panel_min_width_zero": true,
+    "requires_print_stylesheet": true,
+    "requires_reduced_motion": true
+  },
+  "landmarks_and_tabs": {
+    "tabs": ["studio", "history", "growth", "rules"],
+    "tables_with_caption_and_scope": 2,
+    "star_buttons": 5,
+    "required_controls": [
+      "code-language",
+      "code-filename",
+      "code-context",
+      "min-severity",
+      "code-input",
+      "submit-btn",
+      "cancel-btn",
+      "export-md-btn",
+      "export-json-btn",
+      "print-report-btn",
+      "history-lang-filter",
+      "history-status-filter",
+      "export-data-btn",
+      "delete-data-btn",
+      "upload-rules-btn"
+    ]
+  }
+}
