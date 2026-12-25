@@ -131,9 +131,13 @@ class StorageService:
         overall_score = 90
         findings_count = 0
         if review.analysis and isinstance(review.analysis, dict):
-            overall_score = review.analysis.get("overall_score", 90)
-            findings_count = len(review.analysis.get("findings", []))
+            raw_score = review.analysis.get("overall_score", 90)
+            if isinstance(raw_score, (int, float)) and not isinstance(raw_score, bool):
+                overall_score = max(0, min(100, int(raw_score)))
+            raw_findings = review.analysis.get("findings") or []
+            findings_count = len(raw_findings) if isinstance(raw_findings, list) else 0
 
+        safe_summary = (summary or "")[:500]
         item = SessionRevisionItem(
             revision_index=rev_index,
             review_id=review.review_id,
@@ -141,7 +145,7 @@ class StorageService:
             filename=review.filename,
             overall_score=overall_score,
             findings_count=findings_count,
-            summary=summary,
+            summary=safe_summary,
         )
         return await self.backend.add_session_revision(session_id, item)
 

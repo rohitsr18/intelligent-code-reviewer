@@ -1,4 +1,5 @@
 import hashlib
+import hmac
 import re
 from datetime import datetime, timezone
 from enum import Enum
@@ -6,14 +7,31 @@ from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.core.config import get_settings
+
 _RULE_ID_RE = re.compile(r"^[A-Z0-9][A-Z0-9._-]{1,63}\Z")
+_LOCAL_DEV_HMAC_KEY = b"code-sarathi-local-dev-only-pseudonym-key"
+
+
+def _resolve_pseudonym_key() -> bytes:
+    settings = get_settings()
+    if settings.analytics_pseudonym_key:
+        raw = settings.analytics_pseudonym_key.get_secret_value().strip()
+        if raw:
+            return raw.encode("utf-8")
+    if settings.is_production:
+        raise RuntimeError(
+            "ANALYTICS_PSEUDONYM_KEY must be set in production for keyed HMAC pseudonymization."
+        )
+    return _LOCAL_DEV_HMAC_KEY
 
 
 def pseudonymize_email(email: Optional[str]) -> str:
-    """Returns a non-reversible pseudonymous identifier for BI telemetry."""
+    """Returns a keyed HMAC-SHA256 pseudonym for BI telemetry (GDPR Art. 4(5))."""
     if not email:
         return ""
-    digest = hashlib.sha256(email.strip().lower().encode("utf-8")).hexdigest()[:16]
+    key = _resolve_pseudonym_key()
+    digest = hmac.new(key, email.strip().lower().encode("utf-8"), hashlib.sha256).hexdigest()[:24]
     return f"pseudo-{digest}"
 
 

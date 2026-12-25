@@ -117,10 +117,12 @@ def _apply_review_to_profile(
     user_id: str,
     email: str,
     review: ReviewDocument,
+    *,
+    allow_email_update: bool = True,
 ) -> DeveloperGrowthProfile:
     if profile is None:
         profile = DeveloperGrowthProfile(user_id=user_id, email=email)
-    elif email and profile.email != email:
+    elif allow_email_update and email and profile.email != email:
         profile.email = email
 
     profile.total_reviews += 1
@@ -156,6 +158,7 @@ def _apply_review_to_profile(
             {
                 "review_id": review.review_id,
                 "score": overall_score,
+                "language": lang,
                 "timestamp": review.submitted_at.isoformat(),
             }
         )
@@ -331,6 +334,14 @@ class InMemoryFirestoreBackend(BaseFirestoreBackend):
         reviews = [
             _project_review_for_export(r) for r in self._reviews.values() if r.user_id == user_id
         ]
+        authored_feedback = [
+            {
+                "review_id": r.review_id,
+                "feedback": r.feedback.model_dump(mode="json"),
+            }
+            for r in self._reviews.values()
+            if r.user_id != user_id and r.feedback and r.feedback.author_user_id == user_id
+        ]
         sessions = [
             s.model_dump(mode="json") for s in self._sessions.values() if s.user_id == user_id
         ]
@@ -340,12 +351,18 @@ class InMemoryFirestoreBackend(BaseFirestoreBackend):
             "profile": profile.model_dump(mode="json") if profile else None,
             "reviews": reviews,
             "sessions": sessions,
+            "authored_feedback": authored_feedback,
         }
 
     async def delete_user_data(self, user_id: str) -> Dict[str, int]:
         rev_ids = [rid for rid, r in self._reviews.items() if r.user_id == user_id]
         for rid in rev_ids:
             self._reviews.pop(rid, None)
+        feedback_cleared = 0
+        for r in self._reviews.values():
+            if r.feedback and r.feedback.author_user_id == user_id:
+                r.feedback = None
+                feedback_cleared += 1
         sess_ids = [sid for sid, s in self._sessions.items() if s.user_id == user_id]
         for sid in sess_ids:
             self._sessions.pop(sid, None)
@@ -354,6 +371,7 @@ class InMemoryFirestoreBackend(BaseFirestoreBackend):
             "reviews_deleted": len(rev_ids),
             "sessions_deleted": len(sess_ids),
             "profiles_deleted": profile_deleted,
+            "feedback_cleared": feedback_cleared,
         }
 
     def reset(self) -> None:
@@ -442,17 +460,22 @@ class ProductionFirestoreBackend(BaseFirestoreBackend):
 
                 @firestore.transactional
                 def _txn_fn(txn):
+                    # Firestore requires ALL reads strictly before ALL writes in a transaction.
                     existing = rev_ref.get(transaction=txn)
+                    prof_snap = user_ref.get(transaction=txn) if not existing.exists else None
                     txn.set(rev_ref, self._doc_to_firestore(review))
-                    if not existing.exists:
-                        prof_snap = user_ref.get(transaction=txn)
+                    if not existing.exists and prof_snap is not None:
                         prof = (
                             DeveloperGrowthProfile.model_validate(prof_snap.to_dict())
-                            if prof_snap.exists
+                            if prof_snap.exists and prof_snap.to_dict() is not None
                             else None
                         )
                         updated = _apply_review_to_profile(
-                            prof, review.user_id, review.submitted_by, review
+                            prof,
+                            review.user_id,
+                            review.submitted_by,
+                            review,
+                            allow_email_update=(not review.session_id),
                         )
                         txn.set(user_ref, self._doc_to_firestore(updated))
 
@@ -460,16 +483,20 @@ class ProductionFirestoreBackend(BaseFirestoreBackend):
                 return
 
             already_exists = bool(getattr(rev_ref.get(), "exists", False))
+            prof_snap = user_ref.get() if not already_exists else None
             rev_ref.set(self._doc_to_firestore(review))
-            if not already_exists:
-                prof_snap = user_ref.get()
+            if not already_exists and prof_snap is not None:
                 prof = (
                     DeveloperGrowthProfile.model_validate(prof_snap.to_dict())
-                    if prof_snap.exists
+                    if prof_snap.exists and prof_snap.to_dict() is not None
                     else None
                 )
                 updated = _apply_review_to_profile(
-                    prof, review.user_id, review.submitted_by, review
+                    prof,
+                    review.user_id,
+                    review.submitted_by,
+                    review,
+                    allow_email_update=(not review.session_id),
                 )
                 user_ref.set(self._doc_to_firestore(updated))
 
@@ -593,11 +620,20 @@ class ProductionFirestoreBackend(BaseFirestoreBackend):
             )
 
             def _apply(txn=None):
+                # Read review AND user profile strictly before issuing any transaction writes.
                 snap = rev_ref.get(transaction=txn) if txn is not None else rev_ref.get()
                 if not snap.exists or snap.to_dict() is None:
                     return None
                 existing = ReviewDocument.model_validate(snap.to_dict())
                 effective_author = author_user_id or existing.user_id
+                user_ref = None
+                user_snap = None
+                if effective_author == existing.user_id:
+                    user_ref = client.collection(self.settings.firestore_collection_users).document(
+                        existing.user_id
+                    )
+                    user_snap = user_ref.get(transaction=txn) if txn is not None else user_ref.get()
+
                 prev_rating = (
                     existing.feedback.rating
                     if existing.feedback
@@ -617,20 +653,20 @@ class ProductionFirestoreBackend(BaseFirestoreBackend):
                     rev_ref.update({"feedback": self._doc_to_firestore(new_fb)})
                 existing.feedback = new_fb
 
-                if effective_author == existing.user_id:
-                    user_ref = client.collection(self.settings.firestore_collection_users).document(
-                        existing.user_id
+                if (
+                    user_ref is not None
+                    and user_snap is not None
+                    and user_snap.exists
+                    and user_snap.to_dict() is not None
+                ):
+                    profile = DeveloperGrowthProfile.model_validate(user_snap.to_dict())
+                    _apply_feedback_to_profile(
+                        profile, new_rating=rating, previous_rating=prev_rating
                     )
-                    user_snap = user_ref.get(transaction=txn) if txn is not None else user_ref.get()
-                    if user_snap.exists and user_snap.to_dict() is not None:
-                        profile = DeveloperGrowthProfile.model_validate(user_snap.to_dict())
-                        _apply_feedback_to_profile(
-                            profile, new_rating=rating, previous_rating=prev_rating
-                        )
-                        if txn is not None:
-                            txn.set(user_ref, self._doc_to_firestore(profile))
-                        else:
-                            user_ref.set(self._doc_to_firestore(profile))
+                    if txn is not None:
+                        txn.set(user_ref, self._doc_to_firestore(profile))
+                    else:
+                        user_ref.set(self._doc_to_firestore(profile))
                 return existing
 
             if _is_real_firestore_client(client):
@@ -800,6 +836,8 @@ class ProductionFirestoreBackend(BaseFirestoreBackend):
 
         try:
             return await asyncio.to_thread(_rmw)
+        except ValueError:
+            raise
         except Exception as e:
             logger.error("Firestore add_session_revision error (%s)", type(e).__name__)
             if self._allow_fallback():
@@ -843,11 +881,23 @@ class ProductionFirestoreBackend(BaseFirestoreBackend):
                 if prof_dict is not None
                 else None
             )
+            authored_feedback = []
+            for d in (
+                client.collection(self.settings.firestore_collection_reviews)
+                .where("feedback.author_user_id", "==", user_id)
+                .stream()
+            ):
+                raw = d.to_dict()
+                if raw is not None and raw.get("user_id") != user_id and raw.get("feedback"):
+                    authored_feedback.append(
+                        {"review_id": raw.get("review_id"), "feedback": raw.get("feedback")}
+                    )
             return {
                 "user_id": user_id,
                 "profile": profile,
                 "reviews": reviews,
                 "sessions": sessions,
+                "authored_feedback": authored_feedback,
             }
 
         return await asyncio.to_thread(_export)
@@ -886,6 +936,17 @@ class ProductionFirestoreBackend(BaseFirestoreBackend):
             prof_ref = client.collection(self.settings.firestore_collection_users).document(user_id)
             prof_exists = prof_ref.get().exists
 
+            fb_docs = list(
+                client.collection(self.settings.firestore_collection_reviews)
+                .where("feedback.author_user_id", "==", user_id)
+                .stream()
+            )
+            fb_cleared = 0
+            for d in fb_docs:
+                raw = d.to_dict()
+                if raw is not None and raw.get("user_id") != user_id:
+                    d.reference.update({"feedback": None})
+                    fb_cleared += 1
             refs = [d.reference for d in rev_docs] + [d.reference for d in sess_docs]
             if prof_exists:
                 refs.append(prof_ref)
@@ -894,6 +955,7 @@ class ProductionFirestoreBackend(BaseFirestoreBackend):
                 "reviews_deleted": len(rev_docs),
                 "sessions_deleted": len(sess_docs),
                 "profiles_deleted": 1 if prof_exists else 0,
+                "feedback_cleared": fb_cleared,
             }
 
         return await asyncio.to_thread(_delete)

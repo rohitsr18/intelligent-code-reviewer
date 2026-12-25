@@ -97,6 +97,9 @@ class Settings(BaseSettings):
     bq_dataset_id: str = Field(default="code_reviewer_analytics", alias="BQ_DATASET_ID")
     bq_rules_table: str = Field(default="historical_rules", alias="BQ_RULES_TABLE")
     bq_reviews_table: str = Field(default="review_events", alias="BQ_REVIEWS_TABLE")
+    analytics_pseudonym_key: Optional[SecretStr] = Field(
+        default=None, alias="ANALYTICS_PSEUDONYM_KEY"
+    )
 
     # Firestore collections
     firestore_collection_reviews: str = Field(
@@ -250,6 +253,12 @@ class Settings(BaseSettings):
         if self.anthropic_api_key and not self.allow_anthropic_in_prod:
             errors.append(
                 "ANTHROPIC_API_KEY is forbidden in production without ALLOW_ANTHROPIC_IN_PROD=true."
+            )
+        if not (
+            self.analytics_pseudonym_key and self.analytics_pseudonym_key.get_secret_value().strip()
+        ):
+            errors.append(
+                "ANALYTICS_PSEUDONYM_KEY must be configured in production/staging for keyed HMAC pseudonymization."
             )
 
         if errors:

@@ -201,8 +201,9 @@ class InMemoryBigQueryBackend(BaseBigQueryBackend):
         pseudo = pseudonymize_email(target)
         updated = 0
         for rule in self._rules.values():
-            if (rule.created_by or "").strip().lower() == target:
-                rule.created_by = pseudo
+            creator = (rule.created_by or "").strip().lower()
+            if creator in (target, pseudo):
+                rule.created_by = "deleted-user"
                 updated += 1
         return {"status": "anonymized", "rules_anonymized": updated}
 
@@ -394,7 +395,7 @@ class ProductionBigQueryBackend(BaseBigQueryBackend):
                        pattern_or_anti_pattern, guidance, tags, is_active,
                        created_at, created_by
                 FROM {table_id}
-                QUALIFY ROW_NUMBER() OVER (PARTITION BY rule_id ORDER BY created_at DESC, rule_id ASC) = 1
+                QUALIFY ROW_NUMBER() OVER (PARTITION BY rule_id ORDER BY created_at DESC, is_active ASC) = 1
             )
             SELECT rule_id, title, language, category, severity,
                    pattern_or_anti_pattern, guidance, tags, is_active,
@@ -524,7 +525,53 @@ class ProductionBigQueryBackend(BaseBigQueryBackend):
             raise
 
     async def export_user_events(self, user_id: str) -> List[Dict[str, Any]]:
-        return await self.get_analytics_events(user_id=user_id, limit=500)
+        _validate_user_filter(user_id)
+        client = await asyncio.to_thread(self._get_client)
+        if client is None:
+            if self._allow_fallback():
+                return await self._fallback.export_user_events(user_id)
+            raise RuntimeError("BigQuery backend unavailable in production")
+
+        from google.cloud import bigquery
+
+        table_id = f"`{self._table_fqn(self.settings.bq_reviews_table)}`"
+        since = datetime.now(timezone.utc) - timedelta(days=self.settings.telemetry_retention_days)
+        query = (
+            "SELECT review_id, user_id, timestamp, filename, language, original_line_count, "
+            "sanitized_secrets_count, prompt_risk_score, overall_score, total_findings, "
+            "findings_critical, findings_high, findings_medium, findings_low, findings_info, "
+            "model_used, evaluation_latency_ms, rules_applied_count, matched_rule_ids, review_status "
+            f"FROM {table_id} WHERE timestamp >= @since AND user_id = @user_id "
+            "ORDER BY timestamp DESC, review_id ASC LIMIT @page_size OFFSET @offset"
+        )
+        page_size = 500
+        max_export_rows = 5000
+        collected: List[Dict[str, Any]] = []
+
+        def _fetch_page(offset: int) -> List[Dict[str, Any]]:
+            job_config = bigquery.QueryJobConfig(
+                query_parameters=[
+                    bigquery.ScalarQueryParameter("since", "TIMESTAMP", since),
+                    bigquery.ScalarQueryParameter("user_id", "STRING", user_id),
+                    bigquery.ScalarQueryParameter("page_size", "INT64", page_size),
+                    bigquery.ScalarQueryParameter("offset", "INT64", offset),
+                ]
+            )
+            job = client.query(query, job_config=job_config)
+            return [dict(row.items()) for row in job.result()]
+
+        try:
+            for offset in range(0, max_export_rows, page_size):
+                page = await asyncio.to_thread(_fetch_page, offset)
+                collected.extend(page)
+                if len(page) < page_size:
+                    break
+            return collected
+        except Exception as e:
+            logger.error("BigQuery export_user_events error (%s)", type(e).__name__)
+            if self._allow_fallback():
+                return await self._fallback.export_user_events(user_id)
+            raise
 
     async def delete_user_events(self, user_id: str) -> Dict[str, Any]:
         _validate_user_filter(user_id)
@@ -554,7 +601,7 @@ class ProductionBigQueryBackend(BaseBigQueryBackend):
             msg = str(e).lower()
             if "streaming buffer" in msg:
                 logger.warning(
-                    "BigQuery rows still in streaming buffer for user deletion; retry scheduled."
+                    "BigQuery rows still in streaming buffer for user deletion; manual/operator retry required."
                 )
                 return {"status": "pending_streaming_buffer", "events_deleted": 0}
             logger.error("BigQuery delete_user_events error (%s)", type(e).__name__)
@@ -574,7 +621,10 @@ class ProductionBigQueryBackend(BaseBigQueryBackend):
         table_id = f"`{self._table_fqn(self.settings.bq_rules_table)}`"
         target = user_email.strip().lower()
         pseudo = pseudonymize_email(target)
-        query = f"UPDATE {table_id} SET created_by = @pseudo WHERE LOWER(created_by) = @email"
+        query = (
+            f"UPDATE {table_id} SET created_by = 'deleted-user' "
+            "WHERE LOWER(TRIM(created_by)) IN (@email, @pseudo)"
+        )
         job_config = bigquery.QueryJobConfig(
             query_parameters=[
                 bigquery.ScalarQueryParameter("pseudo", "STRING", pseudo),

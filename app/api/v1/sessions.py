@@ -281,11 +281,12 @@ async def submit_session_revision(
         analysis = canonicalize_review_result(analysis)
 
     # 5. Persist Firestore BEFORE BigQuery to prevent orphan telemetry on failed writes or deleted sessions
-    # Attribute the review document to the session owner so owner replay and GDPR erasure remain consistent
+    # Attribute the review document strictly to the session owner so owner replay,
+    # growth profile email, and GDPR erasure never leak a collaborating reviewer's PII
     review_doc = ReviewDocument(
         review_id=review_id,
         user_id=session.user_id,
-        submitted_by=user.email,
+        submitted_by=session.email,
         submitted_at=submitted_at,
         status=review_status,
         filename=safe_filename,
@@ -329,11 +330,17 @@ async def submit_session_revision(
         )
 
     summary = analysis.summary if analysis else "Code revised"
-    updated_session = await storage.add_revision(
-        session_id=session_id,
-        review=review_doc,
-        summary=summary,
-    )
+    try:
+        updated_session = await storage.add_revision(
+            session_id=session_id,
+            review=review_doc,
+            summary=summary,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        ) from exc
     if updated_session is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -344,7 +351,7 @@ async def submit_session_revision(
     await learning_service.record_review_event(
         review_id=review_id,
         user_id=session.user_id,
-        user_email=user.email,
+        user_email=session.email,
         language=session.language,
         filename=safe_filename,
         original_line_count=sanitization_result.original_line_count,
