@@ -28,7 +28,8 @@ class NoiseFilter:
     STYLE_NIT_KEYWORDS = (
         "naming convention",
         "variable name",
-        "casing",
+        "casing convention",
+        "inconsistent casing",
         "whitespace",
         "blank line",
         "docstring",
@@ -68,7 +69,8 @@ class NoiseFilter:
 
         for f in findings:
             norm_title = (
-                "".join(ch for ch in f.title.lower() if ch.isalnum()) or f.title.strip().lower()
+                "".join(ch for ch in f.title.lower() if ch.isalnum() or ch in ("/", ".", "_"))
+                or f.title.strip().lower()
             )
             key = (f.line_start, f.line_end, f.category, norm_title, f.rule_id or "")
 

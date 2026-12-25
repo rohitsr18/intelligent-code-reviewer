@@ -76,13 +76,15 @@ def unquote_git_path(raw: str) -> str:
             if ch == "\\" and i + 1 < n:
                 nxt = inner[i + 1]
                 if (
-                    nxt in "01234567"
+                    nxt in "0123"
                     and i + 3 < n
                     and all(c in "01234567" for c in inner[i + 1 : i + 4])
                 ):
-                    out.append(int(inner[i + 1 : i + 4], 8))
-                    i += 4
-                    continue
+                    byte_val = int(inner[i + 1 : i + 4], 8)
+                    if 0 <= byte_val <= 255:
+                        out.append(byte_val)
+                        i += 4
+                        continue
                 if nxt in escape_map:
                     out.append(escape_map[nxt])
                     i += 2
@@ -142,6 +144,11 @@ def parse_diff_git_header(line: str) -> Optional[Tuple[Optional[str], Optional[s
             return _strip_ab_prefix(tok1), _strip_ab_prefix(tok2 or tok1)
         return _strip_ab_prefix(tok1), _strip_ab_prefix(tok2_rest)
 
+    # Handle unquoted a/path paired with quoted "b/path"
+    if not rest.startswith('"') and ' "b/' in rest:
+        left_raw, right_raw = rest.split(' "b/', 1)
+        return _strip_ab_prefix(left_raw), _strip_ab_prefix('"b/' + right_raw)
+
     # Unquoted: check midpoint equality first (handles `a/src/my file.py b/src/my file.py`)
     sep_token = " b/"
     candidates = []
@@ -174,7 +181,7 @@ def is_unified_diff(text: str) -> bool:
     if re.search(r"(?:^|\n)@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@", text):
         return True
     if re.search(
-        r"(?:^|\n)--- (?:a/|/dev/null|\".*?\")[^\n]*\r?\n\+\+\+ (?:b/|/dev/null|\".*?\")", text
+        r'(?:^|\n)--- (?:a/|/dev/null|"[^"\n]*")[^\n]*\r?\n\+\+\+ (?:b/|/dev/null|"[^"\n]*")', text
     ):
         return True
     return False
@@ -200,11 +207,13 @@ def split_unified_diff(raw_diff: str) -> List[ParsedDiffFile]:
 
     i = 0
     n = len(lines)
+    seen_hunk = False
     while i < n:
         ln = lines[i]
 
         if ln.startswith("diff --git "):
             _flush()
+            seen_hunk = False
             parsed_hdr = parse_diff_git_header(ln)
             a_p, b_p = parsed_hdr if parsed_hdr else (None, None)
             current = ParsedDiffFile(a_path=a_p, b_path=b_p, lines=[ln])
@@ -222,6 +231,7 @@ def split_unified_diff(raw_diff: str) -> List[ParsedDiffFile]:
             m_plus = _PLAIN_PLUS_RE.match(lines[i + 1])
             if m_minus and m_plus:
                 _flush()
+                seen_hunk = False
                 a_p = _strip_ab_prefix(m_minus.group(1))
                 b_p = _strip_ab_prefix(m_plus.group(1))
                 current = ParsedDiffFile(
@@ -240,6 +250,16 @@ def split_unified_diff(raw_diff: str) -> List[ParsedDiffFile]:
 
         current.lines.append(ln)
 
+        if ln.startswith("@@ "):
+            seen_hunk = True
+            i += 1
+            continue
+
+        # Ignore metadata-like lines inside/after hunk bodies to prevent header spoofing
+        if seen_hunk:
+            i += 1
+            continue
+
         if ln.startswith("new file mode "):
             current.is_new = True
             mode = ln.split()[-1]
@@ -248,17 +268,27 @@ def split_unified_diff(raw_diff: str) -> List[ParsedDiffFile]:
                 current.is_symlink = True
         elif ln.startswith("deleted file mode "):
             current.is_deleted = True
-            current.file_mode = ln.split()[-1]
-        elif ln.startswith("new mode "):
             mode = ln.split()[-1]
             current.file_mode = mode
             if mode == "120000":
                 current.is_symlink = True
-        elif ln.startswith("rename from "):
-            current.rename_from = unquote_git_path(ln[len("rename from ") :])
+        elif ln.startswith(("old mode ", "new mode ")):
+            mode = ln.split()[-1]
+            current.file_mode = mode
+            if mode == "120000":
+                current.is_symlink = True
+        elif ln.startswith("index "):
+            parts = ln.split()
+            if len(parts) >= 3 and parts[-1] == "120000":
+                current.is_symlink = True
+                current.file_mode = "120000"
+        elif ln.startswith(("rename from ", "copy from ")):
+            prefix_len = len("rename from ") if ln.startswith("rename from ") else len("copy from ")
+            current.rename_from = unquote_git_path(ln[prefix_len:])
             current.a_path = current.rename_from
-        elif ln.startswith("rename to "):
-            current.rename_to = unquote_git_path(ln[len("rename to ") :])
+        elif ln.startswith(("rename to ", "copy to ")):
+            prefix_len = len("rename to ") if ln.startswith("rename to ") else len("copy to ")
+            current.rename_to = unquote_git_path(ln[prefix_len:])
             current.b_path = current.rename_to
         elif ln.startswith("GIT binary patch") or (
             ln.startswith("Binary files ") and ln.endswith(" differ")
