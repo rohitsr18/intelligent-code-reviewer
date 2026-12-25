@@ -47,7 +47,7 @@ async def delete_my_data(
 ) -> Dict[str, Any]:
     fs_counts = await storage.delete_user_data(user.user_id)
     bq_status = await learning.delete_user_telemetry(user.user_id, user_email=user.email)
-    get_review_cache().clear()
+    get_review_cache().invalidate_user(user.user_id)
 
     bq_tel_status = str((bq_status.get("telemetry") or {}).get("status") or "")
     bq_rule_status = str((bq_status.get("rules") or {}).get("status") or "")

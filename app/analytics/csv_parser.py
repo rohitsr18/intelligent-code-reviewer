@@ -87,6 +87,16 @@ def parse_rules_csv(
             imported_rules=[],
         )
 
+    # Reject NUL bytes cleanly before csv.DictReader (which raises csv.Error)
+    if "\x00" in normalized_content:
+        return RuleIngestResult(
+            total_rows=0,
+            imported_count=0,
+            rejected_count=0,
+            errors=["CSV payload contains forbidden NUL byte"],
+            imported_rules=[],
+        )
+
     stream = io.StringIO(normalized_content, newline="")
     reader = csv.DictReader(stream)
 
@@ -143,7 +153,18 @@ def parse_rules_csv(
     rejected_count = 0
     overflow_skipped = 0
 
-    for line_num, row in enumerate(reader, start=2):
+    try:
+        raw_rows = list(enumerate(reader, start=2))
+    except csv.Error as csv_err:
+        return RuleIngestResult(
+            total_rows=0,
+            imported_count=0,
+            rejected_count=0,
+            errors=[f"Malformed CSV payload: {str(csv_err)[:120]}"],
+            imported_rules=[],
+        )
+
+    for line_num, row in raw_rows:
         # Skip completely empty blank lines
         if not row or not any((v or "").strip() for k, v in row.items() if k is not None):
             extra_vals = row.get(None) if row else None
@@ -160,6 +181,16 @@ def parse_rules_csv(
         if extra_cols and any((v or "").strip() for v in extra_cols):
             rejected_count += 1
             errors.append(f"Row {line_num}: row contains unexpected extra columns")
+            continue
+
+        # Block persistent prompt injection & Trojan Source bidi on RAW values BEFORE stripping invisible chars
+        raw_joined = "\n".join(str(v or "") for k, v in row.items() if k is not None)
+        raw_guard = guard.inspect_and_wrap(code=raw_joined, language="text")
+        if not raw_guard.is_safe:
+            rejected_count += 1
+            errors.append(
+                f"Row {line_num}: rejected due to potential prompt injection ({', '.join(raw_guard.flags)})"
+            )
             continue
 
         clean_row = {
