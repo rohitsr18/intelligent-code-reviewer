@@ -55,12 +55,12 @@ class NoiseFilter:
         return any(kw in title_lower for kw in self.STYLE_NIT_KEYWORDS)
 
     def deduplicate_findings(self, findings: List[ReviewFinding]) -> List[ReviewFinding]:
-        """Deduplicates genuinely redundant findings using full normalized titles (no prefix truncation)."""
-        seen: Dict[Tuple[Optional[int], FindingCategory, str], ReviewFinding] = {}
+        """Deduplicates genuinely redundant findings preserving line range and rule IDs."""
+        seen: Dict[Tuple[Optional[int], Optional[int], FindingCategory, str, str], ReviewFinding] = {}
 
         for f in findings:
-            norm_title = "".join(ch for ch in f.title.lower() if ch.isalnum())
-            key = (f.line_start, f.category, norm_title)
+            norm_title = "".join(ch for ch in f.title.lower() if ch.isalnum()) or f.title.strip().lower()
+            key = (f.line_start, f.line_end, f.category, norm_title, f.rule_id or "")
 
             if key not in seen:
                 seen[key] = f
@@ -79,13 +79,26 @@ class NoiseFilter:
         min_severity: Optional[str] = None,
         consolidate_nits: bool = True,
     ) -> ReviewAnalysisResult:
-        """Applies severity thresholds, deduplication, and nitpick consolidation."""
-        floor_name = (min_severity or self.default_min_severity).lower()
-        floor_level = self.SEVERITY_LEVELS.get(floor_name, 1)
+        """Applies severity thresholds, promotes misplaced critical/security nits, and deduplicates."""
+        floor_name = (min_severity or self.default_min_severity).strip().lower()
+        floor_level = self.SEVERITY_LEVELS.get(floor_name, self.SEVERITY_LEVELS.get("low", 2))
 
-        raw_findings = self.deduplicate_findings(analysis.findings)
+        incoming_findings = list(analysis.findings or [])
+        incoming_nits = list(analysis.style_nits or [])
+        original_total = len(incoming_findings) + len(incoming_nits)
+
+        # NEVER allow substantive defects or Critical/High findings to hide in style_nits
+        promoted_from_nits: List[ReviewFinding] = []
+        retained_nits: List[ReviewFinding] = []
+        for nit in incoming_nits:
+            if not self.is_style_nit(nit):
+                promoted_from_nits.append(nit)
+            else:
+                retained_nits.append(nit)
+
+        raw_findings = self.deduplicate_findings(incoming_findings + promoted_from_nits)
         primary_findings: List[ReviewFinding] = []
-        style_nits: List[ReviewFinding] = list(analysis.style_nits or [])
+        style_nits: List[ReviewFinding] = []
 
         for f in raw_findings:
             f_level = self.SEVERITY_LEVELS.get(f.severity.value, 1)
@@ -96,15 +109,20 @@ class NoiseFilter:
             else:
                 primary_findings.append(f)
 
+        # Apply floor filter to pre-existing genuine style nits too
+        for nit in retained_nits:
+            if self.SEVERITY_LEVELS.get(nit.severity.value, 1) >= floor_level:
+                style_nits.append(nit)
+
         primary_findings.sort(
             key=lambda x: self.SEVERITY_LEVELS.get(x.severity.value, 0),
             reverse=True,
         )
 
-        # Deduplicate style nits too
         analysis.style_nits = self.deduplicate_findings(style_nits)
         analysis.findings = primary_findings
         analysis.noise_reduction_applied = (
-            len(analysis.style_nits) > 0 or len(raw_findings) > len(primary_findings)
+            len(analysis.style_nits) > 0
+            or (len(analysis.findings) + len(analysis.style_nits)) < original_total
         )
         return analysis
