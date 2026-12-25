@@ -12,6 +12,8 @@ from app.api.v1.models import (
     ArchLintResponse,
     AutoResolveRequest,
     AutoResolveResponse,
+    BlastRadiusRequest,
+    BlastRadiusResponse,
     ContractDriftRequest,
     ContractDriftResponse,
     DependencyAuditRequest,
@@ -20,6 +22,8 @@ from app.api.v1.models import (
     IntentSweepResponse,
     LanguageDetectRequest,
     LanguageDetectResponse,
+    MCPScanRequest,
+    MCPScanResponse,
     PacketCompressRequest,
     PacketCompressResponse,
     RedactionSummary,
@@ -28,6 +32,8 @@ from app.api.v1.models import (
     ReviewSubmissionResponse,
     SASTScanRequest,
     SASTScanResponse,
+    SlopDetectRequest,
+    SlopDetectResponse,
     TestAuditRequest,
     TestAuditResponse,
     validate_firestore_doc_id,
@@ -38,6 +44,7 @@ from app.core.config import get_settings
 from app.core.rate_limiter import check_api_rate_limit
 from app.reviewer.arch_linter import RepoArchitecturalLinter
 from app.reviewer.batch_engine import BatchReviewEngine
+from app.reviewer.blast_radius import BlastRadiusScorer
 from app.reviewer.dependency_auditor import DependencyAuditor
 from app.reviewer.diff_pruner import DiffPruner
 from app.reviewer.diff_utils import is_unified_diff
@@ -49,6 +56,7 @@ from app.reviewer.evidence_gate import (
 )
 from app.reviewer.intent_sweeper import IntentArtifactSweeper
 from app.reviewer.language_detector import LanguageDetector
+from app.reviewer.mcp_scanner import MCPAgentSecurityScanner
 from app.reviewer.model_registry import (
     build_public_model_catalog,
     check_model_availability,
@@ -67,6 +75,7 @@ from app.reviewer.noise_filter import NoiseFilter
 from app.reviewer.packet_compressor import ReviewPacketCompressor
 from app.reviewer.sast_scanner import SASTScanner
 from app.reviewer.schema_drift_detector import SchemaContractDriftDetector
+from app.reviewer.slop_detector import AISlopDetector
 from app.reviewer.test_auditor import TestHealthAuditor
 from app.security.prompt_guard import PromptGuard
 from app.security.sanitizer import CodeSanitizer
@@ -560,6 +569,34 @@ async def submit_code_for_review(
             )
             analysis.overall_score = max(20, analysis.overall_score - int(arch_penalty * 0.5))
 
+    # 4.11 AI Slop & Hallucination Detection (zero LLM cost, sanitized input)
+    slop_res = AISlopDetector().detect(
+        full_sanitized_code, filename=safe_filename, language=effective_language
+    )
+    slop_summary = (
+        slop_res.model_dump()
+        if slop_res.total_findings > 0
+        else {"slop_score": 100, "total_findings": 0}
+    )
+    if slop_res.findings and analysis:
+        analysis.findings = analysis.findings + slop_res.to_review_findings()
+
+    # 4.12 Blast-Radius & Merge Risk Scoring
+    blast_res = BlastRadiusScorer().score(full_sanitized_code, filename=safe_filename)
+    blast_radius_summary = blast_res.model_dump()
+
+    # 4.13 MCP & Agentic Security Scanner
+    mcp_res = MCPAgentSecurityScanner().scan(full_sanitized_code, filename=safe_filename)
+    mcp_security_summary = mcp_res.model_dump()
+    if mcp_res.findings and analysis:
+        analysis.findings = mcp_res.to_review_findings() + analysis.findings
+        mcp_penalty = (mcp_res.critical_count * 30) + (mcp_res.high_count * 15)
+        if mcp_penalty > 0:
+            analysis.category_scores["security"] = max(
+                10, analysis.category_scores.get("security", 95) - mcp_penalty
+            )
+            analysis.overall_score = max(20, analysis.overall_score - int(mcp_penalty * 0.6))
+
     # Re-apply NoiseFilter & deterministic hard score caps / verdict calibration AFTER static findings merge
     evidence_gate_summary = None
     quiet_mode_digest = None
@@ -731,8 +768,73 @@ async def submit_code_for_review(
         evidence_gate_summary=evidence_gate_summary,
         quiet_mode_digest=quiet_mode_digest,
         resolved_findings=resolved_findings,
+        slop_summary=slop_summary,
+        blast_radius_summary=blast_radius_summary,
+        mcp_security_summary=mcp_security_summary,
         analysis=analysis,
     )
+
+
+@router.post(
+    "/detect-slop",
+    response_model=SlopDetectResponse,
+    summary="Detect AI slop: dead code, wrappers, duplication, hallucinated APIs, untested branches",
+    dependencies=[Depends(check_api_rate_limit)],
+)
+async def detect_slop_endpoint(
+    req: SlopDetectRequest,
+    user: AuthenticatedUser = Depends(get_current_user),
+    sanitizer: CodeSanitizer = Depends(get_sanitizer),
+) -> SlopDetectResponse:
+    del user
+    enforce_code_payload_limits(req.code)
+    safe_code = sanitizer.sanitize(req.code).sanitized_code
+    safe_filename = sanitizer.sanitize_metadata(req.filename) if req.filename else None
+    res = AISlopDetector().detect(safe_code, filename=safe_filename, language=req.language)
+    return SlopDetectResponse(**res.model_dump())
+
+
+@router.post(
+    "/blast-radius",
+    response_model=BlastRadiusResponse,
+    summary="Compute blast-radius merge risk score and reviewer routing recommendation",
+    dependencies=[Depends(check_api_rate_limit)],
+)
+async def blast_radius_endpoint(
+    req: BlastRadiusRequest,
+    user: AuthenticatedUser = Depends(get_current_user),
+    sanitizer: CodeSanitizer = Depends(get_sanitizer),
+) -> BlastRadiusResponse:
+    del user
+    enforce_code_payload_limits(req.code)
+    safe_code = sanitizer.sanitize(req.code).sanitized_code
+    safe_filename = sanitizer.sanitize_metadata(req.filename) if req.filename else None
+    res = BlastRadiusScorer().score(
+        safe_code,
+        filename=safe_filename,
+        churn_counts=req.churn_counts,
+        repo_imports=req.repo_imports,
+    )
+    return BlastRadiusResponse(**res.model_dump())
+
+
+@router.post(
+    "/scan-mcp",
+    response_model=MCPScanResponse,
+    summary="Scan MCP servers and agentic tools for prompt-injection, scope, and auth/IAP risks",
+    dependencies=[Depends(check_api_rate_limit)],
+)
+async def scan_mcp_endpoint(
+    req: MCPScanRequest,
+    user: AuthenticatedUser = Depends(get_current_user),
+    sanitizer: CodeSanitizer = Depends(get_sanitizer),
+) -> MCPScanResponse:
+    del user
+    enforce_code_payload_limits(req.code)
+    safe_code = sanitizer.sanitize(req.code).sanitized_code
+    safe_filename = sanitizer.sanitize_metadata(req.filename) if req.filename else None
+    res = MCPAgentSecurityScanner().scan(safe_code, filename=safe_filename)
+    return MCPScanResponse(**res.model_dump())
 
 
 @router.post(

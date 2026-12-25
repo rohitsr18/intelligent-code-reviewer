@@ -239,6 +239,60 @@ class AutoResolveResponse(BaseModel):
     auto_resolve_summary: str
 
 
+class SlopDetectRequest(BaseModel):
+    code: str = Field(..., min_length=1, max_length=2_000_000)
+    filename: Optional[str] = Field(default=None, max_length=255)
+    language: str = Field(default="auto", max_length=32)
+
+    @field_validator("language")
+    @classmethod
+    def validate_language(cls, v: str) -> str:
+        return _validate_supported_language(v)
+
+
+class SlopDetectResponse(BaseModel):
+    slop_score: int
+    total_findings: int
+    dead_code_count: int
+    abstraction_count: int
+    duplication_count: int
+    hallucination_count: int
+    missing_branch_tests_count: int
+    findings: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+class BlastRadiusRequest(BaseModel):
+    code: str = Field(..., min_length=1, max_length=2_000_000)
+    filename: Optional[str] = Field(default=None, max_length=255)
+    churn_counts: Optional[Dict[str, int]] = None
+    repo_imports: Optional[Dict[str, List[str]]] = None
+
+
+class BlastRadiusResponse(BaseModel):
+    risk_score: int
+    risk_level: str
+    routing_recommendation: str
+    recommended_reviewers: List[str] = Field(default_factory=list)
+    changed_files: List[str] = Field(default_factory=list)
+    hotspot_files: List[str] = Field(default_factory=list)
+    high_risk_files: List[str] = Field(default_factory=list)
+    high_fan_in_symbols: List[str] = Field(default_factory=list)
+    reasons: List[str] = Field(default_factory=list)
+
+
+class MCPScanRequest(BaseModel):
+    code: str = Field(..., min_length=1, max_length=2_000_000)
+    filename: Optional[str] = Field(default=None, max_length=255)
+
+
+class MCPScanResponse(BaseModel):
+    total_findings: int
+    critical_count: int
+    high_count: int
+    is_safe: bool
+    findings: List[Dict[str, Any]] = Field(default_factory=list)
+
+
 class ReviewSubmissionRequest(BaseModel):
     code: str = Field(..., min_length=1, max_length=2_000_000)
     language: str = Field(default="auto", max_length=32)
@@ -344,6 +398,9 @@ class ReviewSubmissionResponse(BaseModel):
     evidence_gate_summary: Optional[Dict[str, Any]] = None
     quiet_mode_digest: Optional[Dict[str, Any]] = None
     resolved_findings: List[Dict[str, Any]] = Field(default_factory=list)
+    slop_summary: Optional[Dict[str, Any]] = None
+    blast_radius_summary: Optional[Dict[str, Any]] = None
+    mcp_security_summary: Optional[Dict[str, Any]] = None
     analysis: Optional[ReviewAnalysisResult] = None
 
 
@@ -375,6 +432,9 @@ class ReviewDetailResponse(BaseModel):
     evidence_gate_summary: Optional[Dict[str, Any]] = None
     quiet_mode_digest: Optional[Dict[str, Any]] = None
     resolved_findings: List[Dict[str, Any]] = Field(default_factory=list)
+    slop_summary: Optional[Dict[str, Any]] = None
+    blast_radius_summary: Optional[Dict[str, Any]] = None
+    mcp_security_summary: Optional[Dict[str, Any]] = None
     analysis: Optional[ReviewAnalysisResult] = None
 
 
