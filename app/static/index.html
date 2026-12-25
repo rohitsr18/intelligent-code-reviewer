@@ -140,6 +140,35 @@
             </div>
           </div>
 
+          <div class="form-grid form-grid-2">
+            <div class="field">
+              <label for="author-model-select">Code Author Model (Inversion)</label>
+              <select id="author-model-select">
+                <option value="auto" selected>Auto Detect</option>
+                <option value="claude">Claude (Anthropic)</option>
+                <option value="gpt">GPT / Codex (OpenAI)</option>
+                <option value="gemini">Gemini (Google)</option>
+              </select>
+            </div>
+            <div class="field">
+              <span class="hint-text">Review Controls</span>
+              <div class="meta-chips">
+                <label class="badge" for="model-inversion-toggle">
+                  <input type="checkbox" id="model-inversion-toggle"> Invert Model
+                </label>
+                <label class="badge" for="quiet-mode-toggle">
+                  <input type="checkbox" id="quiet-mode-toggle" checked> Quiet + Evidence
+                </label>
+                <label class="badge" for="compress-context-toggle">
+                  <input type="checkbox" id="compress-context-toggle"> Compress Packet
+                </label>
+                <label class="badge" for="tier1-only-toggle">
+                  <input type="checkbox" id="tier1-only-toggle"> Tier-1 Free
+                </label>
+              </div>
+            </div>
+          </div>
+
           <div class="field">
             <label for="code-context">PR / Task Context (optional, for scope checks)</label>
             <input type="text" id="code-context" maxlength="4000" placeholder="e.g. Fix pagination bug in user endpoint">
@@ -388,7 +417,23 @@
             <button type="button" id="upload-rules-btn" class="btn btn-sm btn-primary" disabled>Upload CSV</button>
           </div>
         </div>
-        <p id="rules-role-note" class="hint-text hidden">CSV rule uploads require Reviewer or Admin role.</p>
+        <p id="rules-role-note" class="hint-text hidden">CSV rule uploads and Team Memory updates require Reviewer or Admin role.</p>
+        <div class="triage-card">
+          <strong>Team Memory — Add Postmortem Lesson</strong>
+          <div class="form-grid form-grid-2">
+            <div class="field">
+              <label for="postmortem-note-input">Incident / Postmortem Note</label>
+              <input type="text" id="postmortem-note-input" maxlength="2000" placeholder="e.g. Last outage happened because we forgot a timeout on downstream HTTP client" disabled>
+            </div>
+            <div class="field">
+              <label for="postmortem-service-input">Target Service (optional)</label>
+              <input type="text" id="postmortem-service-input" maxlength="64" placeholder="e.g. payments" disabled>
+            </div>
+          </div>
+          <div class="action-row">
+            <button type="button" id="save-postmortem-btn" class="btn btn-sm btn-primary" disabled>Save Team Memory Rule</button>
+          </div>
+        </div>
         <div id="rules-banner" class="alert hidden" role="status"></div>
         <ul id="rules-errors-list" class="alert alert-warn hidden" aria-label="CSV validation warnings"></ul>
         <div class="data-table-wrap">

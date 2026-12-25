@@ -422,3 +422,59 @@ test("Branch 40: fail-closed CSV controls, line-1 indent preservation, safe dele
   assert.equal(h.byId.get("code-input").value, "");
   assert.equal(h.byId.get("growth-langs").textContent, "—");
 });
+
+test("Branch 56: model inversion, tier1-only, quiet mode payload flags and enterprise chips", async () => {
+  let lastPayload = null;
+  const h = createHarness(async (url, init = {}) => {
+    const s = String(url);
+    if (s.includes("/health/ready")) return new Response(JSON.stringify({ status: "ready" }), { status: 200 });
+    if (s.includes("/api/v1/sessions/me")) return new Response(JSON.stringify({ email: "dev@co.example", role: "engineer" }), { status: 200 });
+    if (s.includes("/api/v1/review/submit")) {
+      lastPayload = JSON.parse(init.body);
+      return new Response(
+        JSON.stringify({
+          review_id: "rev-56",
+          model_inversion_info: { inverted: true, reason: "Routed claude -> gemini-4-neon" },
+          packet_summary: { reduction_pct: 42.5, estimated_tokens_saved: 320, tier1_skipped_llm: false },
+          resolved_findings: [{ rule_id: "OLD-1" }],
+          slop_summary: { slop_score: 92, total_findings: 1 },
+          blast_radius_summary: { risk_level: "HIGH", routing_recommendation: "senior_security_review" },
+          mcp_security_summary: { is_safe: false, total_findings: 2 },
+          evidence_gate_summary: { suppressed_speculative_count: 3 },
+          analysis: { overall_score: 70, verdict: "COMMENT", summary: "ok", model_used: "gemini-4-neon", findings: [] },
+        }),
+        { status: 201 }
+      );
+    }
+    return new Response("{}", { status: 200 });
+  });
+  await new Promise((r) => setTimeout(r, 30));
+
+  // Engineer cannot save postmortem rule
+  assert.equal(h.byId.get("save-postmortem-btn").disabled, true);
+
+  h.byId.get("model-inversion-toggle").checked = true;
+  h.byId.get("author-model-select").value = "claude";
+  h.byId.get("quiet-mode-toggle").checked = true;
+  h.byId.get("compress-context-toggle").checked = true;
+  h.byId.get("tier1-only-toggle").checked = false;
+  h.byId.get("code-input").value = "def ok(): return 1";
+  h.byId.get("submit-btn").click();
+  await new Promise((r) => setTimeout(r, 30));
+
+  assert.equal(lastPayload.model_inversion, true);
+  assert.equal(lastPayload.author_model, "claude");
+  assert.equal(lastPayload.quiet_mode, true);
+  assert.equal(lastPayload.compress_context, true);
+  assert.equal(lastPayload.tier1_only, false);
+
+  const chipText = collectText(h.byId.get("analyzer-chips"));
+  assert.match(chipText, /Slop: Score 92/);
+  assert.match(chipText, /Blast: HIGH/);
+  assert.match(chipText, /MCP: 2 risk/);
+  assert.match(chipText, /Evidence: 3 quieted/);
+  const alertText = collectText(h.byId.get("alerts-container"));
+  assert.match(alertText, /Model Inversion:/);
+  assert.match(alertText, /42\.5% smaller/);
+  assert.match(alertText, /Auto-Resolve: 1 previous finding/);
+});

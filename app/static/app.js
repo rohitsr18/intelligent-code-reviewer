@@ -261,9 +261,15 @@ function setRulesUploadEnabled(canUpload) {
   state.canUploadRules = Boolean(canUpload);
   const csvInput = $("rules-csv-input");
   const uploadBtn = $("upload-rules-btn");
+  const pmNote = $("postmortem-note-input");
+  const pmSvc = $("postmortem-service-input");
+  const pmBtn = $("save-postmortem-btn");
   const roleNote = $("rules-role-note");
   if (csvInput) csvInput.disabled = !state.canUploadRules;
   if (uploadBtn) uploadBtn.disabled = !state.canUploadRules;
+  if (pmNote) pmNote.disabled = !state.canUploadRules;
+  if (pmSvc) pmSvc.disabled = !state.canUploadRules;
+  if (pmBtn) pmBtn.disabled = !state.canUploadRules;
   if (roleNote) roleNote.classList.toggle("hidden", state.canUploadRules);
 }
 
@@ -535,6 +541,11 @@ async function submitReview() {
   const minSeverity = $("min-severity").value;
   const modelSelect = $("review-model");
   const selectedModel = modelSelect && modelSelect.value ? modelSelect.value : null;
+  const modelInversion = Boolean($("model-inversion-toggle") && $("model-inversion-toggle").checked);
+  const authorModel = $("author-model-select") ? $("author-model-select").value : "auto";
+  const quietMode = $("quiet-mode-toggle") ? Boolean($("quiet-mode-toggle").checked) : true;
+  const compressContext = Boolean($("compress-context-toggle") && $("compress-context-toggle").checked);
+  const tier1Only = Boolean($("tier1-only-toggle") && $("tier1-only-toggle").checked);
 
   const submitBtn = $("submit-btn");
   const cancelBtn = $("cancel-btn");
@@ -559,6 +570,12 @@ async function submitReview() {
         context,
         min_severity: minSeverity,
         model: selectedModel,
+        model_inversion: modelInversion,
+        author_model: authorModel === "auto" ? null : authorModel,
+        quiet_mode: quietMode,
+        evidence_gate: quietMode,
+        compress_context: compressContext,
+        tier1_only: tier1Only,
         repo_name: "workbench",
       }),
     });
@@ -813,6 +830,27 @@ function renderReview(data, { fromHistory = false } = {}) {
     statusAlerts.appendChild(details);
   }
 
+  if (data.model_inversion_info && data.model_inversion_info.reason) {
+    statusAlerts.appendChild(
+      el(
+        "div",
+        data.model_inversion_info.inverted ? "alert alert-ok" : "alert alert-info",
+        `Model Inversion: ${data.model_inversion_info.reason}`
+      )
+    );
+  }
+  if (data.packet_summary && (data.packet_summary.reduction_pct > 0 || data.packet_summary.tier1_skipped_llm)) {
+    const pktMsg = data.packet_summary.tier1_skipped_llm
+      ? `Tier-1 Deterministic Gate: ${data.packet_summary.skip_reason || "LLM skipped (0 tokens)."}`
+      : `Compressed Review Packet: ${data.packet_summary.reduction_pct}% smaller (~${data.packet_summary.estimated_tokens_saved || 0} tokens saved).`;
+    statusAlerts.appendChild(el("div", "alert alert-info", pktMsg));
+  }
+  if (Array.isArray(data.resolved_findings) && data.resolved_findings.length > 0) {
+    statusAlerts.appendChild(
+      el("div", "alert alert-ok", `Auto-Resolve: ${data.resolved_findings.length} previous finding(s) resolved.`)
+    );
+  }
+
   // Analyzer Summary Chips (honest when summary is null or all files pruned)
   const chips = $("analyzer-chips");
   clearNode(chips);
@@ -824,6 +862,10 @@ function renderReview(data, { fromHistory = false } = {}) {
     ["Intent", data.intent_audit_summary ? `Score ${data.intent_audit_summary.intent_alignment_score}` : "N/A"],
     ["Drift", data.contract_drift_summary ? `${data.contract_drift_summary.breaking_changes_count} breaking` : "N/A"],
     ["Arch", data.architecture_lint_summary ? `Score ${data.architecture_lint_summary.overall_arch_score}` : "N/A"],
+    ["Slop", data.slop_summary ? `Score ${data.slop_summary.slop_score}` : "N/A"],
+    ["Blast", data.blast_radius_summary ? `${data.blast_radius_summary.risk_level} (${data.blast_radius_summary.routing_recommendation})` : "N/A"],
+    ["MCP", data.mcp_security_summary ? (data.mcp_security_summary.is_safe ? "Safe" : `${data.mcp_security_summary.total_findings} risk(s)`) : "N/A"],
+    ["Evidence", data.evidence_gate_summary ? `${data.evidence_gate_summary.suppressed_speculative_count} quieted` : "N/A"],
   ];
   chipSpecs.forEach(([label, val]) => {
     chips.appendChild(el("span", "badge", `${label}: ${val}`));
@@ -1524,6 +1566,44 @@ document.addEventListener("DOMContentLoaded", () => {
       closeDeleteConfirmDialog();
     }
   });
+async function savePostmortemRule() {
+  const btn = $("save-postmortem-btn");
+  if (!btn || btn.disabled || !state.canUploadRules) return;
+  const noteInput = $("postmortem-note-input");
+  const svcInput = $("postmortem-service-input");
+  const note = noteInput ? noteInput.value.trim() : "";
+  if (note.length < 5) {
+    showBanner("rules-banner", "warn", "Enter at least 5 characters describing the incident lesson.");
+    return;
+  }
+  btn.disabled = true;
+  hideBanner("rules-banner");
+  try {
+    const res = await fetch("/api/v1/rules/postmortem", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        incident_note: note,
+        target_service: svcInput && svcInput.value.trim() ? svcInput.value.trim() : null,
+        language: "all",
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(typeof data.detail === "string" ? data.detail : `HTTP ${res.status}`);
+    }
+    if (noteInput) noteInput.value = "";
+    if (svcInput) svcInput.value = "";
+    showBanner("rules-banner", "ok", `Saved Team Memory rule ${data.rule_id}.`);
+    loadRules({ clearBanner: false });
+  } catch (err) {
+    showBanner("rules-banner", "danger", `Could not save postmortem rule: ${err.message || err}`);
+  } finally {
+    btn.disabled = !state.canUploadRules;
+  }
+}
+
   $("refresh-growth-btn").addEventListener("click", loadGrowth);
   $("upload-rules-btn").addEventListener("click", uploadRulesCsv);
+  if ($("save-postmortem-btn")) $("save-postmortem-btn").addEventListener("click", savePostmortemRule);
 });
