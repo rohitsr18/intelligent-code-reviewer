@@ -1,9 +1,12 @@
 import logging
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from app.api.v1.models import validate_firestore_doc_id
 from app.auth.models import AuthenticatedUser
 from app.auth.iap import get_current_user
+from app.core.config import get_settings
 from app.core.rate_limiter import check_api_rate_limit
+from app.security.sanitizer import CodeSanitizer
 from app.storage.models import (
     PaginatedReviewsResponse,
     ReviewFeedbackRequest,
@@ -21,11 +24,11 @@ router = APIRouter(prefix="/reviews", tags=["Reviews Query & Feedback"])
     dependencies=[Depends(check_api_rate_limit)],
 )
 async def list_reviews(
-    user_id: Optional[str] = Query(None, description="Filter by user ID (reviewer/admin only)"),
-    language: Optional[str] = Query(None, description="Filter by language"),
-    status_filter: Optional[str] = Query(None, alias="status", description="Filter by review status"),
+    user_id: Optional[str] = Query(None, max_length=128, description="Filter by user ID (reviewer/admin only)"),
+    language: Optional[str] = Query(None, max_length=32, description="Filter by language"),
+    status_filter: Optional[str] = Query(None, max_length=32, alias="status", description="Filter by review status"),
     limit: int = Query(20, ge=1, le=100, description="Page limit"),
-    offset: int = Query(0, ge=0, description="Page offset"),
+    offset: int = Query(0, ge=0, le=10_000, description="Page offset"),
     user: AuthenticatedUser = Depends(get_current_user),
     storage: StorageService = Depends(get_storage_service),
 ) -> PaginatedReviewsResponse:
@@ -69,6 +72,7 @@ async def submit_feedback(
 
     Ratings feed into developer growth analytics and model fine-tuning signals.
     """
+    validate_firestore_doc_id(review_id, "review_id")
     review = await storage.get_review(review_id)
     if not review:
         raise HTTPException(
@@ -83,17 +87,40 @@ async def submit_feedback(
             detail="You can only provide feedback on your own review submissions",
         )
 
+    settings = get_settings()
+    sanitizer = CodeSanitizer(
+        entropy_threshold=settings.entropy_threshold,
+        scan_secrets=settings.secret_scanning_enabled,
+        scan_pii=settings.pii_redaction_enabled,
+    )
+    safe_feedback = sanitizer.sanitize_metadata(feedback_req.feedback)
+
     updated = await storage.add_feedback(
         review_id=review_id,
         rating=feedback_req.rating,
-        feedback=feedback_req.feedback,
+        feedback=safe_feedback,
         helpful=feedback_req.helpful,
+        author_user_id=user.user_id,
     )
+    if updated is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Review '{review_id}' not found",
+        )
+
+    if user.user_id != review.user_id:
+        logger.info(
+            "AUDIT cross_user_feedback actor=%s role=%s owner=%s review_id=%s",
+            user.user_id,
+            user.role.value,
+            review.user_id,
+            review_id,
+        )
 
     return {
         "review_id": review_id,
         "rating": feedback_req.rating,
-        "feedback": feedback_req.feedback,
+        "feedback": safe_feedback,
         "helpful": feedback_req.helpful,
         "message": "Feedback recorded successfully",
     }

@@ -1,8 +1,30 @@
+import re
 from datetime import datetime
 from typing import List, Optional, Dict, Any
+from fastapi import HTTPException, status
 from pydantic import BaseModel, Field, field_validator
 from app.auth.models import Role
 from app.reviewer.models import ReviewAnalysisResult
+
+_RESERVED_DOC_ID_RE = re.compile(r"^__.*__\Z")
+
+
+def validate_firestore_doc_id(doc_id: str, label: str = "resource_id") -> str:
+    """Rejects reserved, path-separating, or oversized Firestore document IDs."""
+    if (
+        not doc_id
+        or doc_id in (".", "..")
+        or "/" in doc_id
+        or "\\" in doc_id
+        or _RESERVED_DOC_ID_RE.fullmatch(doc_id)
+        or len(doc_id.encode("utf-8")) > 1500
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid {label} identifier",
+        )
+    return doc_id
+
 
 SUPPORTED_LANGUAGES = {
     "python",
@@ -26,12 +48,25 @@ SUPPORTED_LANGUAGES = {
     "shell",
     "kotlin",
     "swift",
+    "toml",
+    "markdown",
+    "text",
+    "ini",
     "auto",
 }
 
 
+def _validate_supported_language(v: str) -> str:
+    lang = v.strip().lower()
+    if lang not in SUPPORTED_LANGUAGES:
+        raise ValueError(
+            f"Unsupported language: '{v[:32]}'. Supported: {', '.join(sorted(SUPPORTED_LANGUAGES))}"
+        )
+    return lang
+
+
 class LanguageDetectRequest(BaseModel):
-    code: str = Field(..., min_length=1)
+    code: str = Field(..., min_length=1, max_length=2_000_000)
     filename: Optional[str] = Field(default=None, max_length=255)
 
 
@@ -45,7 +80,7 @@ class LanguageDetectResponse(BaseModel):
 
 
 class DependencyAuditRequest(BaseModel):
-    manifest_content: str = Field(..., min_length=1)
+    manifest_content: str = Field(..., min_length=1, max_length=2_000_000)
     filename: Optional[str] = Field(default=None, max_length=255)
 
 
@@ -60,9 +95,14 @@ class DependencyAuditResponse(BaseModel):
 
 
 class SASTScanRequest(BaseModel):
-    code: str = Field(..., min_length=1)
+    code: str = Field(..., min_length=1, max_length=2_000_000)
     language: str = Field(default="auto", max_length=32)
     filename: Optional[str] = Field(default=None, max_length=255)
+
+    @field_validator("language")
+    @classmethod
+    def validate_language(cls, v: str) -> str:
+        return _validate_supported_language(v)
 
 
 class SASTScanResponse(BaseModel):
@@ -76,9 +116,14 @@ class SASTScanResponse(BaseModel):
 
 
 class TestAuditRequest(BaseModel):
-    code: str = Field(..., min_length=1)
+    code: str = Field(..., min_length=1, max_length=2_000_000)
     filename: Optional[str] = Field(default=None, max_length=255)
     language: str = Field(default="auto", max_length=32)
+
+    @field_validator("language")
+    @classmethod
+    def validate_language(cls, v: str) -> str:
+        return _validate_supported_language(v)
 
 
 class TestAuditResponse(BaseModel):
@@ -90,10 +135,15 @@ class TestAuditResponse(BaseModel):
 
 
 class IntentSweepRequest(BaseModel):
-    code: str = Field(..., min_length=1)
+    code: str = Field(..., min_length=1, max_length=2_000_000)
     context: Optional[str] = Field(default=None, max_length=4000)
     filename: Optional[str] = Field(default=None, max_length=255)
     language: str = Field(default="auto", max_length=32)
+
+    @field_validator("language")
+    @classmethod
+    def validate_language(cls, v: str) -> str:
+        return _validate_supported_language(v)
 
 
 class IntentSweepResponse(BaseModel):
@@ -108,9 +158,14 @@ class IntentSweepResponse(BaseModel):
 
 
 class ContractDriftRequest(BaseModel):
-    code: str = Field(..., min_length=1)
+    code: str = Field(..., min_length=1, max_length=2_000_000)
     filename: Optional[str] = Field(default=None, max_length=255)
     language: str = Field(default="auto", max_length=32)
+
+    @field_validator("language")
+    @classmethod
+    def validate_language(cls, v: str) -> str:
+        return _validate_supported_language(v)
 
 
 class ContractDriftResponse(BaseModel):
@@ -122,9 +177,14 @@ class ContractDriftResponse(BaseModel):
 
 
 class ArchLintRequest(BaseModel):
-    code: str = Field(..., min_length=1)
+    code: str = Field(..., min_length=1, max_length=2_000_000)
     filename: Optional[str] = Field(default=None, max_length=255)
     language: str = Field(default="auto", max_length=32)
+
+    @field_validator("language")
+    @classmethod
+    def validate_language(cls, v: str) -> str:
+        return _validate_supported_language(v)
 
 
 class ArchLintResponse(BaseModel):
@@ -140,7 +200,7 @@ ALLOWED_SEVERITIES = {"info", "low", "medium", "high", "critical"}
 
 
 class ReviewSubmissionRequest(BaseModel):
-    code: str = Field(..., min_length=1)
+    code: str = Field(..., min_length=1, max_length=2_000_000)
     language: str = Field(default="auto", max_length=32)
     filename: Optional[str] = Field(default=None, max_length=255)
     repo_name: Optional[str] = Field(default=None, max_length=200)
@@ -151,12 +211,7 @@ class ReviewSubmissionRequest(BaseModel):
     @field_validator("language")
     @classmethod
     def validate_language(cls, v: str) -> str:
-        lang = v.strip().lower()
-        if lang not in SUPPORTED_LANGUAGES:
-            raise ValueError(
-                f"Unsupported language: '{v}'. Supported: {', '.join(sorted(SUPPORTED_LANGUAGES))}"
-            )
-        return lang
+        return _validate_supported_language(v)
 
     @field_validator("min_severity")
     @classmethod
