@@ -1,0 +1,108 @@
+name: Deploy Microservices Mesh
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-microservices-production
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  build-image:
+    name: Build Shared Immutable Image
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      image_digest: ${{ steps.build.outputs.image_digest }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
+          service_account: ${{ secrets.GCP_WIF_SA_EMAIL }}
+      - id: build
+        env:
+          PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+          GAR_LOCATION: us-central1
+          GAR_REPO: ${{ vars.GAR_REPO || 'reviewer-repo' }}
+        run: |
+          gcloud auth configure-docker "${GAR_LOCATION}-docker.pkg.dev" --quiet
+          IMAGE_TAG="${GAR_LOCATION}-docker.pkg.dev/${PROJECT_ID}/${GAR_REPO}/code-sarathi:${GITHUB_SHA}"
+          docker build -t "$IMAGE_TAG" .
+          docker push "$IMAGE_TAG"
+          IMAGE_DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' "$IMAGE_TAG")
+          if ! [[ "$IMAGE_DIGEST" =~ ^[a-z0-9-]+-docker\.pkg\.dev/.+@sha256:[0-9a-f]{64}$ ]]; then
+            echo "Error: Invalid immutable image digest."
+            exit 1
+          fi
+          echo "image_digest=${IMAGE_DIGEST}" >> "$GITHUB_OUTPUT"
+
+  deploy-service:
+    name: Deploy ${{ matrix.service }}
+    needs: build-image
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: security-dlp
+            module: services.security_dlp.main:app
+            ingress: internal
+          - service: static-analysis
+            module: services.static_analysis.main:app
+            ingress: internal
+          - service: analytics-rules
+            module: services.analytics_rules.main:app
+            ingress: internal
+          - service: storage-privacy
+            module: services.storage_privacy.main:app
+            ingress: internal
+          - service: review-orchestrator
+            module: services.review_orchestrator.main:app
+            ingress: internal
+          - service: integrations
+            module: services.integrations.main:app
+            ingress: internal-and-cloud-load-balancing
+          - service: autofix
+            module: services.autofix.main:app
+            ingress: internal
+          - service: tuning-adapters
+            module: services.tuning_adapters.main:app
+            ingress: internal
+          - service: gateway
+            module: services.gateway.main:app
+            ingress: internal-and-cloud-load-balancing
+    steps:
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
+          service_account: ${{ secrets.GCP_WIF_SA_EMAIL }}
+      - name: Deploy Isolated Cloud Run Service
+        uses: google-github-actions/deploy-cloudrun@v2
+        with:
+          service: cs-${{ matrix.service }}
+          region: us-central1
+          image: ${{ needs.build-image.outputs.image_digest }}
+          flags: "--no-allow-unauthenticated --ingress=${{ matrix.ingress }} --service-account=sa-cs-${{ matrix.service }}@${{ secrets.GCP_PROJECT_ID }}.iam.gserviceaccount.com"
+          env_vars: |
+            ENVIRONMENT=production
+            SERVICE_NAME=${{ matrix.service }}
+            APP_MODULE=${{ matrix.module }}
+            INTERNAL_AUTH_MODE=oidc
+            GCP_PROJECT_ID=${{ secrets.GCP_PROJECT_ID }}
+            GCP_LOCATION=us-central1
+            IAP_ENABLED=true
+            ENABLE_MOCK_AUTH=false
+            ALLOW_API_KEY_IN_PROD=false

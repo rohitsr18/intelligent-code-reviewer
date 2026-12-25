@@ -180,3 +180,9 @@ variable "allowed_cors_origins" {
   type        = list(string)
   default     = []
 }
+
+variable "deploy_microservices" {
+  description = "Provision the 9 fault-isolated Cloud Run microservices alongside or instead of the monolith"
+  type        = bool
+  default     = false
+}
