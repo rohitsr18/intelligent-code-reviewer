@@ -104,6 +104,7 @@ class _PythonASTArtifactVisitor(ast.NodeVisitor):
         lineno = getattr(node, "lineno", None)
 
         # 1. breakpoint() or pdb.set_trace()
+        safe_snippet = redact_snippet(snippet) or snippet
         if func_name in ("breakpoint", "builtins.breakpoint"):
             self.findings.append(
                 ArtifactFinding(
@@ -112,8 +113,8 @@ class _PythonASTArtifactVisitor(ast.NodeVisitor):
                     title="Active Debugger Breakpoint in Production Code",
                     description=f"Invocation of {func_name}() will halt execution in production environments.",
                     line_number=lineno,
-                    code_snippet=snippet,
-                    suggested_fix=f"Remove '{snippet}' before merging to production.",
+                    code_snippet=safe_snippet,
+                    suggested_fix=f"Remove '{safe_snippet}' before merging to production.",
                 )
             )
         elif func_name in ("pdb.set_trace", "ipdb.set_trace"):
@@ -124,8 +125,8 @@ class _PythonASTArtifactVisitor(ast.NodeVisitor):
                     title="Active pdb Debugger Trap in Python Code",
                     description=f"Invocation of {func_name}() will halt execution in production environments.",
                     line_number=lineno,
-                    code_snippet=snippet,
-                    suggested_fix=f"Remove '{snippet}' before merging to production.",
+                    code_snippet=safe_snippet,
+                    suggested_fix=f"Remove '{safe_snippet}' before merging to production.",
                 )
             )
 
@@ -284,7 +285,7 @@ class IntentArtifactSweeper:
                 visitor = _PythonASTArtifactVisitor(source_lines, filename=filename)
                 visitor.visit(tree)
                 findings.extend(visitor.findings)
-            except SyntaxError:
+            except (SyntaxError, ValueError, RecursionError):
                 pass
 
         # 2. Language-scoped Regex Sweeper
@@ -313,7 +314,7 @@ class IntentArtifactSweeper:
                         )
                     )
 
-        # Deduplicate and scrub sensitive data from emitted snippets
+        # Deduplicate and scrub sensitive data from ALL emitted text fields
         unique = []
         seen = set()
         for f in findings:
@@ -322,6 +323,10 @@ class IntentArtifactSweeper:
                 seen.add(key)
                 if f.code_snippet:
                     f.code_snippet = redact_snippet(f.code_snippet)
+                if f.suggested_fix:
+                    f.suggested_fix = redact_snippet(f.suggested_fix)
+                if f.description:
+                    f.description = redact_snippet(f.description) or f.description
                 unique.append(f)
 
         return unique

@@ -519,8 +519,8 @@ class SASTScanner:
                 visitor = _PythonASTSecurityVisitor(source_lines)
                 visitor.visit(tree)
                 findings.extend(visitor.findings)
-            except SyntaxError as e:
-                logger.debug("Python AST parsing failed (syntax error): %s. Falling back to regex scanner.", e)
+            except (SyntaxError, ValueError, RecursionError) as e:
+                logger.debug("Python AST parsing failed (%s): %s. Falling back to regex scanner.", type(e).__name__, e)
 
         # 2. Hardcoded Secret Patterns (Universal across all languages)
         for lineno, line in enumerate(source_lines, 1):

@@ -306,7 +306,7 @@ class RepoArchitecturalLinter:
                                             )
                                         )
 
-        except SyntaxError:
+        except (SyntaxError, ValueError, RecursionError):
             # Fallback regex for imports if snippet is partial/incomplete
             for lineno, line in enumerate(code.splitlines(), 1):
                 m = re.search(r"""(?:from|import)\s+([a-zA-Z0-9_\.]+)""", line)
@@ -380,55 +380,88 @@ class RepoArchitecturalLinter:
                             import_graph[f_norm].add(self._normalize_mod_name(name.name))
                     elif isinstance(node, ast.ImportFrom) and node.module:
                         import_graph[f_norm].add(self._normalize_mod_name(node.module))
-            except SyntaxError:
+            except (SyntaxError, ValueError, RecursionError):
                 # Regex fallback for imports
                 for m in re.finditer(r"""(?:from|import)\s+([a-zA-Z0-9_\.]+)""", content):
                     import_graph[f_norm].add(self._normalize_mod_name(m.group(1)))
 
-        # Find cycles of ANY length (2-node, 3-node, N-node) using canonical DFS
-        seen_cycles: Set[Tuple[str, ...]] = set()
+        # Tarjan's Strongly Connected Components: O(V + E) cycle detection (immune to O(n!) DFS blowup)
+        index_counter = 0
+        indices: Dict[str, int] = {}
+        lowlinks: Dict[str, int] = {}
+        on_stack: Set[str] = set()
+        stack: List[str] = []
+        sccs: List[List[str]] = []
 
-        def _canonical_cycle(cycle: List[str]) -> Tuple[str, ...]:
-            min_idx = min(range(len(cycle)), key=lambda i: cycle[i])
-            rotated = cycle[min_idx:] + cycle[:min_idx]
-            return tuple(rotated)
+        def _strongconnect(node: str) -> None:
+            nonlocal index_counter
+            indices[node] = index_counter
+            lowlinks[node] = index_counter
+            index_counter += 1
+            stack.append(node)
+            on_stack.add(node)
 
-        def _dfs(node: str, path: List[str], in_path: Set[str]) -> None:
             for dep in sorted(import_graph.get(node, set())):
                 if dep not in import_graph:
                     continue
-                if dep in in_path:
-                    start = path.index(dep)
-                    cyc = path[start:]
-                    if len(cyc) >= 2:
-                        canon = _canonical_cycle(cyc)
-                        if canon not in seen_cycles:
-                            seen_cycles.add(canon)
-                            chain = " -> ".join(list(canon) + [canon[0]])
-                            findings.append(
-                                ArchFinding(
-                                    rule_id="ARCH-CIRCULAR-IMPORT-001",
-                                    severity=FindingSeverity.CRITICAL,
-                                    title=f"Circular Import Cycle: '{chain}'",
-                                    description=(
-                                        f"Detected circular import dependency chain ({chain}). "
-                                        "This causes runtime ImportError or partial initialization failures."
-                                    ),
-                                    line_number=1,
-                                    file_path=canon[0],
-                                    code_snippet=chain,
-                                    suggested_fix="Break the circular dependency by extracting shared models/interfaces into a separate module.",
-                                )
-                            )
-                else:
-                    in_path.add(dep)
-                    path.append(dep)
-                    _dfs(dep, path, in_path)
-                    path.pop()
-                    in_path.remove(dep)
+                if dep not in indices:
+                    _strongconnect(dep)
+                    lowlinks[node] = min(lowlinks[node], lowlinks[dep])
+                elif dep in on_stack:
+                    lowlinks[node] = min(lowlinks[node], indices[dep])
+
+            if lowlinks[node] == indices[node]:
+                comp: List[str] = []
+                while True:
+                    w = stack.pop()
+                    on_stack.remove(w)
+                    comp.append(w)
+                    if w == node:
+                        break
+                if len(comp) >= 2:
+                    sccs.append(comp)
 
         for start_mod in sorted(import_graph.keys()):
-            _dfs(start_mod, [start_mod], {start_mod})
+            if start_mod not in indices:
+                _strongconnect(start_mod)
+
+        # Extract one deterministic representative cycle per SCC (capped at 20 findings)
+        for comp in sccs[:20]:
+            comp_set = set(comp)
+            start = min(comp)
+            cycle_nodes: List[str] = [start]
+            visited_local: Set[str] = {start}
+            # Iterative BFS/DFS to find shortest cycle back to `start` within this SCC
+            queue: List[Tuple[str, List[str]]] = [(start, [start])]
+            found_cycle: Optional[List[str]] = None
+            while queue and found_cycle is None:
+                curr, path = queue.pop(0)
+                for nxt in sorted(import_graph.get(curr, set())):
+                    if nxt not in comp_set:
+                        continue
+                    if nxt == start and len(path) >= 2:
+                        found_cycle = path
+                        break
+                    if nxt not in visited_local:
+                        visited_local.add(nxt)
+                        queue.append((nxt, path + [nxt]))
+            canon = found_cycle or sorted(comp)
+            chain = " -> ".join(list(canon) + [canon[0]])
+            findings.append(
+                ArchFinding(
+                    rule_id="ARCH-CIRCULAR-IMPORT-001",
+                    severity=FindingSeverity.CRITICAL,
+                    title=f"Circular Import Cycle: '{chain}'",
+                    description=(
+                        f"Detected circular import dependency chain ({chain}). "
+                        "This causes runtime ImportError or partial initialization failures."
+                    ),
+                    line_number=1,
+                    file_path=canon[0],
+                    code_snippet=chain,
+                    suggested_fix="Break the circular dependency by extracting shared models/interfaces into a separate module.",
+                )
+            )
 
         return findings
 

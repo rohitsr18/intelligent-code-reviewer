@@ -185,7 +185,7 @@ class SchemaContractDriftDetector:
         else:
             findings.extend(self._scan_code_api_drift(code_or_diff, filename=filename))
 
-        # Deduplicate findings and redact sensitive snippets
+        # Deduplicate findings and redact sensitive data across ALL emitted fields
         unique_findings: List[ContractDriftFinding] = []
         seen = set()
         for f in findings:
@@ -194,6 +194,12 @@ class SchemaContractDriftDetector:
                 seen.add(key)
                 if f.code_snippet:
                     f.code_snippet = redact_snippet(f.code_snippet)
+                if f.title:
+                    f.title = redact_snippet(f.title) or f.title
+                if f.description:
+                    f.description = redact_snippet(f.description) or f.description
+                if f.suggested_fix:
+                    f.suggested_fix = redact_snippet(f.suggested_fix)
                 unique_findings.append(f)
 
         # Calculate drift score & metrics
@@ -437,7 +443,7 @@ class SchemaContractDriftDetector:
                                                     suggested_fix=f"Verify if '{field_name}' can accept a default value or Optional type.",
                                                 )
                                             )
-            except SyntaxError:
+            except (SyntaxError, ValueError, RecursionError):
                 pass
 
         return findings
