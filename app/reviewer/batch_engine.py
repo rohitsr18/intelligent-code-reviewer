@@ -1,28 +1,35 @@
-"""Parallel Multi-File Review Engine & Sub-2s Fast-Path Triage.
+"""Parallel Multi-File Review Engine & Security-Preserving Fast-Path Triage.
 
-Eliminates CodeRabbit latency bottlenecks and multi-minute async wait times.
-Concurrently reviews multiple modified files in parallel using bounded worker
-pools, and fast-paths documentation, trivial patches, and non-logic updates
-through deterministic local heuristics in milliseconds.
+Uses the hardened shared diff parser (`diff_utils`), enforces `max_files_per_diff`,
+forwards sanitized PR context & per-unit PromptGuard flags, prevents doc dilution
+of category scores, and never fast-paths executable source micro-patches, deletions,
+dependency manifests, CI/CD, IaC, or security-sensitive files.
 """
 
 import asyncio
+import logging
 import os
-import re
 import time
+from pathlib import PurePosixPath
 from typing import Dict, List, Optional, Tuple
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
+from app.core.config import get_settings
+from app.reviewer.diff_pruner import DiffPruner
+from app.reviewer.diff_utils import extract_added_lines, split_lines_lf, split_unified_diff
+from app.reviewer.engine import BaseReviewEngine, canonicalize_review_result, get_review_engine
+from app.reviewer.language_detector import LanguageDetector
 from app.reviewer.models import (
-    ReviewAnalysisResult,
-    ReviewFinding,
     FindingCategory,
     FindingSeverity,
     GrowthTip,
+    ReviewAnalysisResult,
+    ReviewFinding,
 )
-from app.reviewer.engine import BaseReviewEngine, canonicalize_review_result, get_review_engine
-from app.reviewer.diff_pruner import DiffPruner
 from app.security.prompt_guard import PromptGuard
+from app.security.sanitizer import CodeSanitizer
+
+logger = logging.getLogger(__name__)
 
 
 class FileDiffUnit(BaseModel):
@@ -35,67 +42,54 @@ class FileDiffUnit(BaseModel):
 
 
 class BatchReviewEngine:
-    """Orchestrates concurrent multi-file reviews and fast-path triage."""
+    """Orchestrates concurrent multi-file reviews and safe fast-path triage."""
 
     DOC_EXTENSIONS = {".md", ".markdown", ".rst", ".txt", ".adoc", ".docs"}
-    LANGUAGE_MAP = {
-        ".py": "python",
-        ".js": "javascript",
-        ".jsx": "javascript",
-        ".ts": "typescript",
-        ".tsx": "typescript",
-        ".go": "go",
-        ".java": "java",
-        ".rs": "rust",
-        ".cpp": "cpp",
-        ".cc": "cpp",
-        ".c": "c",
-        ".cs": "csharp",
-        ".rb": "ruby",
-        ".php": "php",
-        ".sql": "sql",
-        ".html": "html",
-        ".css": "css",
-        ".json": "json",
-        ".yaml": "yaml",
-        ".yml": "yaml",
-        ".toml": "toml",
-        ".sh": "bash",
-        ".bash": "bash",
-    }
-
-    def __init__(
-        self,
-        engine: Optional[BaseReviewEngine] = None,
-        max_concurrency: int = 5,
-    ) -> None:
-        self.engine = engine or get_review_engine()
-        self.max_concurrency = max_concurrency
-        self.pruner = DiffPruner()
-
-    def detect_language(self, filename: str) -> str:
-        """Determines programming language based on file extension."""
-        _, ext = os.path.splitext(filename.lower())
-        if ext in self.DOC_EXTENSIONS:
-            return "markdown" if ext in (".md", ".markdown") else "text"
-        return self.LANGUAGE_MAP.get(ext, "text")
-
-    SECURITY_SENSITIVE_PATHS = (
-        ".github/",
-        ".gitlab-ci",
-        "jenkinsfile",
+    SENSITIVE_CONFIG_FILENAMES = {
+        "package.json",
+        "pyproject.toml",
+        "requirements.txt",
+        "requirements-dev.txt",
+        "pipfile",
+        "cargo.toml",
+        "go.mod",
+        "pom.xml",
+        "build.gradle",
+        "build.gradle.kts",
+        ".npmrc",
+        ".pypirc",
         "dockerfile",
-        "docker-compose",
-        "terraform/",
-        "k8s/",
-        "kubernetes/",
-        "helm/",
-        "auth/",
-        "security/",
-        "crypto/",
-        "billing/",
+        "docker-compose.yml",
+        "docker-compose.yaml",
+        "makefile",
+        "jenkinsfile",
+        "claude.md",
+        "agents.md",
+        ".gitlab-ci.yml",
+        "azure-pipelines.yml",
+        "bitbucket-pipelines.yml",
+    }
+    SECURITY_SENSITIVE_SEGMENTS = {
+        ".github",
+        ".circleci",
+        "terraform",
+        "k8s",
+        "kubernetes",
+        "helm",
+        "auth",
+        "security",
+        "crypto",
+        "billing",
         "payment",
-    )
+        "payments",
+        "rbac",
+        "iam",
+        "oauth",
+        "jwt",
+        "session",
+        "sessions",
+        "middleware",
+    }
 
     RISK_KEYWORDS = (
         "eval",
@@ -118,14 +112,20 @@ class BatchReviewEngine:
         "subprocess",
         "os.system",
         "os.popen",
+        "os.remove",
+        "importlib",
+        "getattr",
         "pickle",
         "yaml.load",
         "marshal",
         "chmod",
         "chown",
         "cors",
+        "allow_origins",
         "verify=false",
         "shell=true",
+        "tls",
+        "debug",
         "innerhtml",
         "dangerouslysetinnerhtml",
         "redirect",
@@ -140,134 +140,167 @@ class BatchReviewEngine:
         "mktemp",
         "privileged",
         "hostnetwork",
+        "postinstall",
+        "preinstall",
+        "install",
         "run:",
         "script:",
         "permissions:",
         "id-token",
     )
 
+    def __init__(
+        self,
+        engine: Optional[BaseReviewEngine] = None,
+        max_concurrency: int = 5,
+        max_files_per_diff: Optional[int] = None,
+    ) -> None:
+        self.engine = engine or get_review_engine()
+        self.max_concurrency = max(1, int(max_concurrency))
+        self.max_files_per_diff = (
+            max(1, int(max_files_per_diff))
+            if max_files_per_diff is not None
+            else get_settings().max_files_per_diff
+        )
+        self.pruner = DiffPruner()
+        self._lang_detector = LanguageDetector()
+        self._sanitizer = CodeSanitizer()
+
+    def detect_language(self, filename: str) -> str:
+        """Determines programming language using the canonical LanguageDetector."""
+        lang = self._lang_detector.detect_from_filename(filename)
+        if lang:
+            return lang
+        _, ext = os.path.splitext(filename.lower())
+        if ext in self.DOC_EXTENSIONS:
+            return "markdown" if ext in (".md", ".markdown") else "text"
+        return "text"
+
+    def _is_security_sensitive_path(self, fname_lower: str) -> bool:
+        path_obj = PurePosixPath(fname_lower)
+        basename = path_obj.name
+        if basename in self.SENSITIVE_CONFIG_FILENAMES:
+            return True
+        if basename.startswith(("requirements", "dockerfile", "docker-compose", ".env")):
+            return True
+        if any(basename.endswith(suf) for suf in (".tf", ".tfvars", ".hcl")):
+            return True
+        for part in path_obj.parts:
+            stem = os.path.splitext(part)[0]
+            if part in self.SECURITY_SENSITIVE_SEGMENTS or stem in self.SECURITY_SENSITIVE_SEGMENTS:
+                return True
+        return False
+
     def classify_file_unit(self, filename: str, content: str) -> Tuple[bool, Optional[str]]:
-        """Determines if a file qualifies for fast-path evaluation without bypassing security review."""
+        """Only fast-paths pure documentation and non-sensitive lightweight config edits."""
         fname_lower = filename.strip().replace("\\", "/").lower()
         _, ext = os.path.splitext(fname_lower)
 
-        # Never fast-path CI/CD workflows, IaC, Dockerfiles, or security/auth/billing modules
-        if any(seg in fname_lower for seg in self.SECURITY_SENSITIVE_PATHS) or ext in (".tf", ".tfvars", ".hcl"):
+        if self._is_security_sensitive_path(fname_lower):
             return False, None
 
-        added_lines = [l for l in content.splitlines() if l.startswith("+") and not l.startswith("+++")]
+        lines = split_lines_lf(content)
+        added_lines = extract_added_lines(lines)
         raw_added_lower = " ".join(added_lines).lower()
         if any(kw in raw_added_lower for kw in self.RISK_KEYWORDS):
             return False, None
 
-        # 1. Documentation fast-path
+        # 1. Pure documentation fast-path (excluding agent instruction files checked above)
         if ext in self.DOC_EXTENSIONS:
             return True, f"Documentation file ({ext})"
 
-        # 2. Non-sensitive config & static markup fast-path
-        if ext in {".json", ".yaml", ".yml", ".toml", ".ini", ".env.example"}:
+        # 2. Non-sensitive lightweight config fast-path (manifests/CI/IaC excluded above)
+        if ext in {".json", ".yaml", ".yml", ".toml", ".ini"}:
             if len(added_lines) <= 20:
                 return True, f"Lightweight configuration edit ({len(added_lines)} lines)"
 
-        # 3. Micro patches (<= 3 added lines with zero risk keywords)
-        if len(added_lines) <= 3:
-            return True, f"Micro patch ({len(added_lines)} added lines)"
-
+        # Executable source files (including deletions and micro-patches) ALWAYS receive full review
         return False, None
 
-    def split_diff_into_units(self, raw_diff: str, skip_pruning: bool = False) -> List[FileDiffUnit]:
-        """Parses a multi-file unified git diff into individual FileDiffUnits."""
+    def _split_with_warnings(
+        self, raw_diff: str, skip_pruning: bool = False
+    ) -> Tuple[List[FileDiffUnit], List[str]]:
         if not raw_diff or not raw_diff.strip():
-            return []
+            return [], []
 
+        supply_chain_warnings: List[str] = []
         if skip_pruning:
             clean_diff = raw_diff
         else:
             prune_res = self.pruner.prune_diff(raw_diff)
+            supply_chain_warnings = list(prune_res.supply_chain_warnings)
             clean_diff = prune_res.clean_diff if prune_res.pruned_files_count > 0 else raw_diff
             if not clean_diff.strip():
-                return []
+                return [], supply_chain_warnings
 
-        lines = clean_diff.splitlines()
-        chunks: List[Tuple[str, List[str]]] = []
-        current_file: Optional[str] = None
-        current_lines: List[str] = []
-
-        header_re = re.compile(r"^diff --git a/(.*?) b/(.*)$")
-        alt_re = re.compile(r"^\+\+\+ b/(.*)$")
-
-        for line in lines:
-            m = header_re.match(line)
-            if m:
-                if current_file is not None:
-                    chunks.append((current_file, current_lines))
-                current_file = m.group(2)
-                current_lines = [line]
-                continue
-
-            if current_file is None:
-                alt_m = alt_re.match(line)
-                if alt_m:
-                    current_file = alt_m.group(1)
-                    current_lines = [line]
-                    continue
-
-            current_lines.append(line)
-
-        if current_file is not None and current_lines:
-            chunks.append((current_file, current_lines))
-
-        # Fallback if no git diff header found (treat as single file)
-        if not chunks:
-            chunks.append(("unknown.py", lines))
+        parsed_files = split_unified_diff(clean_diff)
+        if not parsed_files:
+            fallback_lines = split_lines_lf(clean_diff)
+            detected = self._lang_detector.detect(clean_diff).detected_language
+            fcontent = "\n".join(fallback_lines)
+            return [
+                FileDiffUnit(
+                    filename="unknown.txt",
+                    diff_content=fcontent,
+                    language=detected,
+                    line_count=len(fallback_lines),
+                    is_fast_path=False,
+                )
+            ], supply_chain_warnings
 
         units: List[FileDiffUnit] = []
-        for fname, flines in chunks:
-            fcontent = "\n".join(flines)
+        for parsed in parsed_files:
+            fname = parsed.display_path or "unknown.txt"
+            fcontent = "\n".join(parsed.lines)
             is_fast, reason = self.classify_file_unit(fname, fcontent)
             units.append(
                 FileDiffUnit(
                     filename=fname,
                     diff_content=fcontent,
                     language=self.detect_language(fname),
-                    line_count=len(flines),
+                    line_count=len(parsed.lines),
                     is_fast_path=is_fast,
                     fast_path_reason=reason,
                 )
             )
+        return units, supply_chain_warnings
 
+    def split_diff_into_units(self, raw_diff: str, skip_pruning: bool = False) -> List[FileDiffUnit]:
+        """Parses a multi-file unified git diff into individual FileDiffUnits."""
+        units, _ = self._split_with_warnings(raw_diff, skip_pruning=skip_pruning)
         return units
 
     async def _evaluate_fast_path(self, unit: FileDiffUnit) -> ReviewAnalysisResult:
-        """Deterministic sub-2s local heuristic evaluation for docs and minor edits."""
+        """Deterministic fast local heuristic evaluation for docs and lightweight config."""
         start_time = time.time()
         findings: List[ReviewFinding] = []
-        lines = unit.diff_content.splitlines()
+        lines = split_lines_lf(unit.diff_content)
 
-        for idx, line in enumerate(lines, start=1):
-            if line.startswith("+") and not line.startswith("+++"):
-                stripped = line[1:].strip()
-                # Check for empty markdown links [text]()
-                if "[" in stripped and "](" in stripped and "]()" in stripped:
-                    findings.append(
-                        ReviewFinding(
-                            category=FindingCategory.MAINTAINABILITY,
-                            severity=FindingSeverity.LOW,
-                            title="Empty Markdown Link Target",
-                            description="Markdown hyperlink contains an empty URL destination.",
-                            line_start=idx,
-                            suggested_fix=None,
-                            fix_explanation="Provide the intended destination URL inside the parentheses.",
-                            rule_id="DOC-001",
+        if unit.language == "markdown":
+            for idx, line in enumerate(lines, start=1):
+                if line.startswith("+") and not line.startswith(("+++ b/", "+++ /dev/null")):
+                    stripped = line[1:].strip()
+                    if "[" in stripped and "](" in stripped and "]()" in stripped:
+                        findings.append(
+                            ReviewFinding(
+                                category=FindingCategory.MAINTAINABILITY,
+                                severity=FindingSeverity.LOW,
+                                title="Empty Markdown Link Target",
+                                description="Markdown hyperlink contains an empty URL destination.",
+                                line_start=idx,
+                                suggested_fix=None,
+                                fix_explanation="Provide the intended destination URL inside the parentheses.",
+                                rule_id="DOC-001",
+                            )
                         )
-                    )
 
+        safe_name = self._sanitizer.sanitize_metadata(unit.filename) or unit.filename
         latency_ms = (time.time() - start_time) * 1000
         overall_score = 98 if not findings else 88
 
         return ReviewAnalysisResult(
             overall_score=overall_score,
-            summary=f"Fast-path heuristic evaluation completed for {unit.filename} ({unit.fast_path_reason or 'Trivial patch'}).",
+            summary=f"Fast-path heuristic evaluation completed for {safe_name} ({unit.fast_path_reason or 'Lightweight edit'}).",
             category_scores={
                 "bugs": 100,
                 "architecture": 95,
@@ -290,62 +323,108 @@ class BatchReviewEngine:
         semaphore: asyncio.Semaphore,
         rules: Optional[List[str]] = None,
         min_severity: Optional[str] = "low",
+        context: Optional[str] = None,
     ) -> ReviewAnalysisResult:
-        """Evaluates a single file diff unit with concurrency management."""
+        """Evaluates a single file diff unit with per-file PromptGuard and concurrency control."""
         if unit.is_fast_path:
             return await self._evaluate_fast_path(unit)
 
+        safe_name = self._sanitizer.sanitize_metadata(unit.filename) or "file"
+        safe_ctx = self._sanitizer.sanitize_metadata(context) if context else None
+
         async with semaphore:
-            # Wrap EACH split file unit individually so PromptGuard boundaries stay intact
             unit_guard = PromptGuard()
             wrapped_unit = unit_guard.inspect_and_wrap(
                 code=unit.diff_content,
                 language=unit.language,
+                context=safe_ctx or "",
             )
+
+            # High-risk injection (>= 0.9) blocks the LLM call and returns a warning finding
+            if wrapped_unit.risk_score >= 0.9:
+                return canonicalize_review_result(
+                    ReviewAnalysisResult(
+                        overall_score=40,
+                        summary=f"[{safe_name}] Automated AI call blocked due to high-risk prompt injection pattern.",
+                        verdict="REQUEST_CHANGES",
+                        findings=[
+                            ReviewFinding(
+                                category=FindingCategory.SECURITY,
+                                severity=FindingSeverity.HIGH,
+                                title=f"[{safe_name}] Prompt Injection Pattern Blocked",
+                                description=f"Flags detected: {', '.join(wrapped_unit.flags)}. Manual review required.",
+                                rule_id="SEC-PROMPT-GUARD-001",
+                            )
+                        ],
+                        model_used="prompt-guard-blocked",
+                        is_fallback=True,
+                    )
+                )
+
             res = await self.engine.analyze(
                 code=wrapped_unit.secured_prompt,
                 language=unit.language,
-                filename=unit.filename,
+                filename=safe_name,
+                context=wrapped_unit.sanitized_context or None,
                 rules=rules,
                 min_severity=min_severity,
             )
-            # Prefix finding titles with filename if multiple files are reviewed
+
+            if not wrapped_unit.is_safe and wrapped_unit.flags:
+                res.findings.append(
+                    ReviewFinding(
+                        category=FindingCategory.SECURITY,
+                        severity=FindingSeverity.MEDIUM,
+                        title=f"[{safe_name}] Potential Prompt Injection Pattern Detected",
+                        description=f"Suspicious pattern flags: {', '.join(wrapped_unit.flags)}.",
+                        rule_id="SEC-PROMPT-GUARD-002",
+                    )
+                )
+
             for f in res.findings:
-                if unit.filename and not f.title.startswith(f"[{unit.filename}]"):
-                    f.title = f"[{unit.filename}] {f.title}"
+                if safe_name and not f.title.startswith(f"[{safe_name}]"):
+                    f.title = f"[{safe_name}] {f.title}"
+            for n in res.style_nits:
+                if safe_name and not n.title.startswith(f"[{safe_name}]"):
+                    n.title = f"[{safe_name}] {n.title}"
             return res
 
     def aggregate_batch_results(
         self,
         results: List[Tuple[FileDiffUnit, ReviewAnalysisResult]],
         total_wall_time_ms: float,
+        extra_findings: Optional[List[ReviewFinding]] = None,
     ) -> ReviewAnalysisResult:
-        """Combines multiple per-file reviews into a unified PR review report."""
+        """Combines per-file reviews without fast-path doc dilution or dropped error flags."""
         if not results:
-            return ReviewAnalysisResult(
-                overall_score=100,
-                summary="No reviewable files in diff.",
-                category_scores={},
-                findings=[],
-                model_used="batch-coordinator",
-                evaluation_latency_ms=0.0,
+            return canonicalize_review_result(
+                ReviewAnalysisResult(
+                    overall_score=100 if not extra_findings else 70,
+                    summary="No reviewable files in diff.",
+                    category_scores={},
+                    findings=list(extra_findings or []),
+                    model_used="batch-coordinator",
+                    evaluation_latency_ms=0.0,
+                )
             )
 
-        if len(results) == 1:
+        if len(results) == 1 and not extra_findings:
             unit, single_res = results[0]
             single_res.total_files_reviewed = 1
             single_res.fast_path_files_count = 1 if unit.is_fast_path else 0
             single_res.parallel_speedup_factor = 1.0
             single_res.evaluation_latency_ms = round(total_wall_time_ms, 2)
-            return single_res
+            return canonicalize_review_result(single_res)
 
-        all_findings: List[ReviewFinding] = []
+        all_findings: List[ReviewFinding] = list(extra_findings or [])
         all_style_nits: List[ReviewFinding] = []
         seen_tips = set()
         all_tips: List[GrowthTip] = []
-        category_totals: Dict[str, List[int]] = {}
         cumulative_latency_ms = 0.0
         fast_path_count = 0
+        any_truncated = False
+        any_fallback = False
+        truncation_notes: List[str] = []
 
         for unit, res in results:
             if unit.is_fast_path:
@@ -353,41 +432,32 @@ class BatchReviewEngine:
             cumulative_latency_ms += res.evaluation_latency_ms
             all_findings.extend(res.findings)
             all_style_nits.extend(res.style_nits)
-
+            if res.is_truncated:
+                any_truncated = True
+                if res.truncation_warning and res.truncation_warning not in truncation_notes:
+                    truncation_notes.append(res.truncation_warning)
+            if res.is_fallback:
+                any_fallback = True
             for tip in res.growth_tips:
                 if tip.topic not in seen_tips:
                     seen_tips.add(tip.topic)
                     all_tips.append(tip)
 
-            for cat, val in res.category_scores.items():
-                category_totals.setdefault(cat, []).append(val)
-
-        # Average category scores across non-fast-path files when present (avoid doc dilution)
+        # Average both overall AND category scores across non-fast-path files when present
         logic_results = [(u, r) for u, r in results if not u.is_fast_path]
         score_basis = logic_results if logic_results else results
+
+        category_totals: Dict[str, List[int]] = {}
+        for _, res in score_basis:
+            for cat, val in res.category_scores.items():
+                category_totals.setdefault(cat, []).append(val)
 
         merged_scores = {
             cat: int(sum(vals) / len(vals)) for cat, vals in category_totals.items()
         }
-
         base_scores = [res.overall_score for _, res in score_basis]
         overall_score = int(sum(base_scores) / len(base_scores)) if base_scores else 90
 
-        has_critical = any(f.severity == FindingSeverity.CRITICAL for f in all_findings)
-        has_high = any(f.severity == FindingSeverity.HIGH for f in all_findings)
-        if has_critical:
-            overall_score = min(overall_score, 45)
-        elif has_high:
-            overall_score = min(overall_score, 70)
-
-        # Sort findings by severity (critical first)
-        severity_order = {"critical": 5, "high": 4, "medium": 3, "low": 2, "info": 1}
-        all_findings.sort(
-            key=lambda x: severity_order.get(x.severity.value, 0),
-            reverse=True,
-        )
-
-        # Compute parallel speedup factor
         speedup = (
             round(cumulative_latency_ms / max(total_wall_time_ms, 1.0), 2)
             if cumulative_latency_ms > 0
@@ -400,9 +470,8 @@ class BatchReviewEngine:
             f"Achieved ~{speedup}x concurrent throughput speedup."
         )
 
-        # Compute composite verdict and executive metadata
-        merged_quick_wins = []
-        merged_key_risks = []
+        merged_quick_wins: List[str] = []
+        merged_key_risks: List[str] = []
         for _, res in results:
             for qw in (res.quick_wins or []):
                 if qw not in merged_quick_wins:
@@ -411,33 +480,12 @@ class BatchReviewEngine:
                 if kr not in merged_key_risks:
                     merged_key_risks.append(kr)
 
-        has_critical = any(f.severity.value == "critical" for f in all_findings)
-        has_high = any(f.severity.value == "high" for f in all_findings)
-        if has_critical:
-            verdict = "REQUEST_CHANGES"
-            verdict_rationale = f"Action required: Critical issues identified across {len(results)} files must be remediated."
-            effort_estimate = "1 - 2 hours"
-        elif has_high:
-            verdict = "REQUEST_CHANGES"
-            verdict_rationale = f"High-priority defects identified across {len(results)} files require remediation."
-            effort_estimate = "30 - 45 minutes"
-        elif len(all_findings) > 0:
-            verdict = "COMMENT"
-            verdict_rationale = f"{len(all_findings)} non-blocking suggestions for code optimization."
-            effort_estimate = "15 minutes"
-        else:
-            verdict = "APPROVE"
-            verdict_rationale = "All files meet engineering standards with zero blocking issues."
-            effort_estimate = "0 minutes"
-
         merged_result = ReviewAnalysisResult(
             overall_score=overall_score,
             summary=summary,
-            verdict=verdict,
-            verdict_rationale=verdict_rationale,
+            verdict=None,  # canonicalize_review_result sets authoritative verdict & caps
             quick_wins=merged_quick_wins[:5],
             key_risks=merged_key_risks[:5],
-            effort_estimate=effort_estimate,
             category_scores=merged_scores,
             findings=all_findings,
             style_nits=all_style_nits,
@@ -448,6 +496,9 @@ class BatchReviewEngine:
             total_files_reviewed=len(results),
             fast_path_files_count=fast_path_count,
             parallel_speedup_factor=speedup,
+            is_truncated=any_truncated,
+            is_fallback=any_fallback,
+            truncation_warning=" | ".join(truncation_notes) if truncation_notes else None,
         )
         return canonicalize_review_result(merged_result)
 
@@ -457,23 +508,63 @@ class BatchReviewEngine:
         rules: Optional[List[str]] = None,
         min_severity: Optional[str] = "low",
         skip_pruning: bool = False,
+        context: Optional[str] = None,
     ) -> ReviewAnalysisResult:
-        """Main entrypoint: parses, triages, wraps per-file, reviews in parallel, and aggregates."""
+        """Parses, bounds file count, triages, wraps per-file, reviews in parallel, and aggregates."""
         start_time = time.time()
-        units = self.split_diff_into_units(raw_diff, skip_pruning=skip_pruning)
+        units, supply_chain_warnings = self._split_with_warnings(
+            raw_diff, skip_pruning=skip_pruning
+        )
+
+        extra_findings: List[ReviewFinding] = []
+        for warn in supply_chain_warnings:
+            safe_warn = self._sanitizer.sanitize_metadata(warn) or warn
+            extra_findings.append(
+                ReviewFinding(
+                    category=FindingCategory.SECURITY,
+                    severity=FindingSeverity.HIGH,
+                    title="Lockfile Supply-Chain Warning",
+                    description=safe_warn,
+                    rule_id="SEC-SUPPLY-CHAIN-001",
+                )
+            )
 
         if not units:
-            return ReviewAnalysisResult(
-                overall_score=100,
-                summary="Empty or non-code diff submitted.",
-                evaluation_latency_ms=0.0,
+            return canonicalize_review_result(
+                ReviewAnalysisResult(
+                    overall_score=100 if not extra_findings else 70,
+                    summary="Empty or non-code diff submitted.",
+                    findings=extra_findings,
+                    evaluation_latency_ms=0.0,
+                )
+            )
+
+        # Enforce hard max_files_per_diff cap to prevent LLM cost amplification
+        if len(units) > self.max_files_per_diff:
+            skipped_names = [
+                self._sanitizer.sanitize_metadata(u.filename) or u.filename
+                for u in units[self.max_files_per_diff :]
+            ]
+            units = units[: self.max_files_per_diff]
+            extra_findings.append(
+                ReviewFinding(
+                    category=FindingCategory.MAINTAINABILITY,
+                    severity=FindingSeverity.MEDIUM,
+                    title="Diff File Limit Reached",
+                    description=(
+                        f"Only the first {self.max_files_per_diff} file(s) were reviewed; "
+                        f"{len(skipped_names)} additional file(s) were skipped ({', '.join(skipped_names[:5])})."
+                    ),
+                    rule_id="SYS-BATCH-LIMIT-001",
+                )
             )
 
         semaphore = asyncio.Semaphore(self.max_concurrency)
 
-        # Concurrently review each file
         async def _run_unit(u: FileDiffUnit) -> Tuple[FileDiffUnit, ReviewAnalysisResult]:
-            res = await self.review_file_unit(u, semaphore, rules=rules, min_severity=min_severity)
+            res = await self.review_file_unit(
+                u, semaphore, rules=rules, min_severity=min_severity, context=context
+            )
             return u, res
 
         tasks = [_run_unit(u) for u in units]
@@ -482,16 +573,20 @@ class BatchReviewEngine:
         results: List[Tuple[FileDiffUnit, ReviewAnalysisResult]] = []
         for unit, outcome in zip(units, raw_results):
             if isinstance(outcome, Exception):
+                safe_name = self._sanitizer.sanitize_metadata(unit.filename) or "file"
+                logger.exception(
+                    "Batch review failed for file=%s (%s)", safe_name, type(outcome).__name__
+                )
                 err_result = ReviewAnalysisResult(
-                    overall_score=60,
-                    summary=f"Partial review failure on {unit.filename}; manual inspection recommended.",
-                    verdict="COMMENT",
+                    overall_score=50,
+                    summary=f"Review failure on {safe_name}; manual inspection required.",
+                    verdict="REQUEST_CHANGES",
                     findings=[
                         ReviewFinding(
-                            category=FindingCategory.MAINTAINABILITY,
-                            severity=FindingSeverity.MEDIUM,
-                            title=f"[{unit.filename}] File Review Unavailable",
-                            description="An unexpected error prevented automated review of this file.",
+                            category=FindingCategory.SECURITY,
+                            severity=FindingSeverity.HIGH,
+                            title=f"[{safe_name}] File Review Unavailable",
+                            description="An unexpected error prevented automated review of this file. Perform manual review.",
                             rule_id="SYS-BATCH-ERR-001",
                         )
                     ],
@@ -503,5 +598,6 @@ class BatchReviewEngine:
                 results.append(outcome)
 
         total_wall_time_ms = (time.time() - start_time) * 1000
-        return self.aggregate_batch_results(results, total_wall_time_ms)
-
+        return self.aggregate_batch_results(
+            results, total_wall_time_ms, extra_findings=extra_findings
+        )

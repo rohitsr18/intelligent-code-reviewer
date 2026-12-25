@@ -59,7 +59,7 @@ def test_should_prune_binary_and_media_assets(pruner: DiffPruner):
     assets = [
         "assets/logo.png",
         "public/hero.jpg",
-        "images/icon.svg",
+        "images/icon.webp",
         "fonts/inter.woff2",
         "docs/whitepaper.pdf",
     ]
@@ -67,6 +67,8 @@ def test_should_prune_binary_and_media_assets(pruner: DiffPruner):
         should_prune, reason = pruner.should_prune_file(path)
         assert should_prune is True, f"Expected {path} to be pruned"
         assert "media/asset" in reason.lower()
+    # SVGs may contain executable <script> XSS and must NOT be pruned
+    assert pruner.should_prune_file("images/icon.svg")[0] is False
 
 
 def test_should_preserve_core_source_code(pruner: DiffPruner):

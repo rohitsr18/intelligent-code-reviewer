@@ -30,10 +30,9 @@ def test_classify_file_unit_fast_path():
     assert is_fast_cfg is True
     assert "configuration" in reason_cfg.lower()
 
-    # Micro patch (< 4 added lines without risk keywords) is fast-pathed
-    is_fast_micro, reason_micro = engine.classify_file_unit("utils.py", "+# Add comment\n+x = 1\n")
-    assert is_fast_micro is True
-    assert "Micro patch" in reason_micro
+    # Executable source micro-patches must NOT be fast-pathed (prevents auth bypass/deletion blind spots)
+    is_fast_micro, _ = engine.classify_file_unit("utils.py", "+# Add comment\n+x = 1\n")
+    assert is_fast_micro is False
 
     # Logic change with functions or security risk is NOT fast-pathed
     complex_code = (
