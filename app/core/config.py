@@ -118,6 +118,76 @@ class Settings(BaseSettings):
         default_factory=list, alias="ALLOWED_CORS_ORIGINS"
     )
 
+    # Native GitHub App Integration (fail-closed disabled by default)
+    github_app_enabled: bool = Field(default=False, alias="GITHUB_APP_ENABLED")
+    github_app_id: Optional[str] = Field(default=None, alias="GITHUB_APP_ID")
+    github_app_private_key_pem: Optional[SecretStr] = Field(
+        default=None, alias="GITHUB_APP_PRIVATE_KEY_PEM"
+    )
+    github_webhook_secret: Optional[SecretStr] = Field(
+        default=None, alias="GITHUB_WEBHOOK_SECRET"
+    )
+    github_api_base_url: str = Field(
+        default="https://api.github.com", alias="GITHUB_API_BASE_URL"
+    )
+    github_allowed_hosts: List[str] = Field(
+        default_factory=lambda: ["api.github.com"], alias="GITHUB_ALLOWED_HOSTS"
+    )
+    github_allowed_repos: List[str] = Field(
+        default_factory=list, alias="GITHUB_ALLOWED_REPOS"
+    )
+
+    # Native GitLab Integration (fail-closed disabled by default)
+    gitlab_integration_enabled: bool = Field(
+        default=False, alias="GITLAB_INTEGRATION_ENABLED"
+    )
+    gitlab_access_token: Optional[SecretStr] = Field(
+        default=None, alias="GITLAB_ACCESS_TOKEN"
+    )
+    gitlab_webhook_secret: Optional[SecretStr] = Field(
+        default=None, alias="GITLAB_WEBHOOK_SECRET"
+    )
+    gitlab_api_base_url: str = Field(
+        default="https://gitlab.com/api/v4", alias="GITLAB_API_BASE_URL"
+    )
+    gitlab_allowed_hosts: List[str] = Field(
+        default_factory=lambda: ["gitlab.com"], alias="GITLAB_ALLOWED_HOSTS"
+    )
+    gitlab_allowed_projects: List[str] = Field(
+        default_factory=list, alias="GITLAB_ALLOWED_PROJECTS"
+    )
+
+    # Agentic Auto-PRs (strictly opt-in & human-gated; never auto-merges)
+    auto_pr_enabled: bool = Field(default=False, alias="AUTO_PR_ENABLED")
+    auto_pr_max_files: int = Field(default=10, ge=1, le=50, alias="AUTO_PR_MAX_FILES")
+    auto_pr_max_patch_bytes: int = Field(
+        default=200_000, ge=1024, le=1_000_000, alias="AUTO_PR_MAX_PATCH_BYTES"
+    )
+    auto_pr_branch_prefix: str = Field(
+        default="code-sarathi/fix", alias="AUTO_PR_BRANCH_PREFIX"
+    )
+
+    # Vertex AI Model Garden Enterprise Adapter Tuning (opt-in, admin-gated)
+    vertex_tuning_enabled: bool = Field(default=False, alias="VERTEX_TUNING_ENABLED")
+    vertex_tuning_gcs_bucket: Optional[str] = Field(
+        default=None, alias="VERTEX_TUNING_GCS_BUCKET"
+    )
+    vertex_tuning_max_examples: int = Field(
+        default=5000, ge=10, le=50_000, alias="VERTEX_TUNING_MAX_EXAMPLES"
+    )
+    vertex_adapter_min_precision: float = Field(
+        default=0.80, ge=0.0, le=1.0, alias="VERTEX_ADAPTER_MIN_PRECISION"
+    )
+    vertex_adapter_min_recall: float = Field(
+        default=0.75, ge=0.0, le=1.0, alias="VERTEX_ADAPTER_MIN_RECALL"
+    )
+    vertex_adapter_min_schema_validity: float = Field(
+        default=0.98, ge=0.0, le=1.0, alias="VERTEX_ADAPTER_MIN_SCHEMA_VALIDITY"
+    )
+    vertex_adapter_max_latency_ms: float = Field(
+        default=5000.0, gt=0.0, alias="VERTEX_ADAPTER_MAX_LATENCY_MS"
+    )
+
     @property
     def is_local_env(self) -> bool:
         return self.environment.strip().lower() in ("development", "test", "testing")
