@@ -1,6 +1,7 @@
 import ipaddress
 import math
 import re
+from functools import lru_cache
 from typing import Dict, List, Optional, Tuple
 
 from app.security.models import (
@@ -52,8 +53,20 @@ _NON_SECRET_PLACEHOLDER_PREFIXES = (
 _EXACT_REDACTION_TOKEN_RE = re.compile(
     r"^<REDACTED_(?:SECRET|DB_PWD|CREDENTIAL|PII)(?::[A-Z0-9_]+)*:\d+>$"
 )
-_SAFE_REDACTED_URI_RE = re.compile(r"://[^/\s:@]*:<REDACTED_DB_PWD:\d+>@")
+_SAFE_REDACTED_URI_RE = re.compile(
+    r"^(?:jdbc:)?[a-z][a-z0-9+.-]*://[^/\s:@]*:<REDACTED_DB_PWD:\d+>@[^\s]+$",
+    re.IGNORECASE,
+)
 _ENV_VAR_PLACEHOLDER_RE = re.compile(r"^(?:\$[A-Za-z_][A-Za-z0-9_]*|\$\{[A-Za-z0-9_.:-]+\})$")
+_SAFE_TEMPLATE_RE = re.compile(r"^(?:\{\{[A-Za-z0-9_.\s-]+\}\}|<[A-Z][A-Z0-9_-]{1,32}>)$")
+_SAFE_ENV_CALL_RE = re.compile(
+    r"^(?:os\.environ(?:\.get)?|os\.getenv|process\.env|env)\b[^;|]*$",
+)
+_FALLBACK_LITERAL_RE = re.compile(r"(?:\bor\b|\|\||\?\?)")
+_SAFE_PLACEHOLDER_WORD_RE = re.compile(
+    r"^(?:YOUR|REPLACE|CHANGE_?ME|CHANGEME|DUMMY|PLACEHOLDER)(?:_[A-Z0-9]{1,12}){0,3}$"
+)
+_SAFE_FUNC_CALL_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]*\(")
 _KEY_NAME_RE = re.compile(
     r"(?i)(?:password|passwd|pwd|secret|api[-_]?key|apikey|access[-_]?key|auth[-_]?key|"
     r"private[-_]?key|signing[-_]?key|encryption[-_]?key|client[-_]?secret|token|"
@@ -82,17 +95,17 @@ def _is_placeholder(val: str) -> bool:
         return True
     if _EXACT_REDACTION_TOKEN_RE.fullmatch(stripped):
         return True
-    if _SAFE_REDACTED_URI_RE.search(stripped):
+    if _SAFE_REDACTED_URI_RE.fullmatch(stripped):
         return True
     if _ENV_VAR_PLACEHOLDER_RE.fullmatch(stripped):
         return True
+    if _SAFE_TEMPLATE_RE.fullmatch(stripped):
+        return True
     if stripped.lower() in _NON_SECRET_LITERALS:
         return True
-    upper = stripped.upper()
-    if any(
-        stripped.startswith(p) or upper.startswith(p.upper())
-        for p in _NON_SECRET_PLACEHOLDER_PREFIXES
-    ):
+    if _SAFE_PLACEHOLDER_WORD_RE.fullmatch(stripped):
+        return True
+    if _SAFE_ENV_CALL_RE.fullmatch(stripped) and not _FALLBACK_LITERAL_RE.search(stripped):
         return True
     return False
 
@@ -248,22 +261,33 @@ class CodeSanitizer:
             r"""(?i)((?:authorization|proxy-authorization)["']?\s*[:=]\s*["']?(?:bearer|basic|token|digest|apikey|bot|aws4-hmac-sha256|negotiate|ntlm)\s+)([A-Za-z0-9._~+/=,-]{8,})"""
         )
 
-        # Credentials embedded inside connection URIs (handles passwords with '@' and empty usernames)
+        # Credentials embedded inside connection URIs (handles passwords with '@' or '/' and empty usernames)
         self._db_uri_pattern = re.compile(
-            r"""((?:jdbc:)?(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?|mssql|sqlserver|oracle|s?ftp|https?)://[^/\s:@]*:)([^\s/]+)(@[a-zA-Z0-9_.\-\[\]:]+)""",
+            r"""((?:jdbc:)?(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?|mssql|sqlserver|oracle|s?ftp|https?)://[^/\s:@]*:)([^\r\n\s]{1,256})(@[a-zA-Z0-9_.\-\[\]:]+)""",
             re.IGNORECASE,
         )
+        # Credential query-string parameters (?password=..., &api_key=..., &token=...)
+        self._query_secret_pattern = re.compile(
+            r"""(?i)([?&](?:password|passwd|pwd|api_key|apikey|token|secret|access_token)=)([^&#\s"'<>]{4,})"""
+        )
 
-        # Boundary-anchored quoted credential assignments (O(N), supports hyphenated keys, backticks, triple quotes, inner quotes)
+        # Boundary-anchored quoted credential assignments (O(N), handles prefixes, Go :=, kwargs, escapes)
         self._quoted_assignment_pattern = re.compile(
-            r"""(?im)(?<![A-Za-z0-9_-])(["']?)([A-Za-z0-9_-]{1,64})(\1\s*[:=]\s*)(\"\"\"|'''|["'`])([^\r\n]{4,}?)\4"""
+            r"""(?im)(?<![A-Za-z0-9_-])(["']?)([A-Za-z0-9_-]{1,64})(\1\s*(?::=|:|=)\s*[brufBRUF]{0,2})(\"\"\"|'''|["'`])((?:\\.|(?!\4)[^\r\n]){4,}?)\4"""
         )
-        # Unquoted assignments (.env, YAML, Dockerfile ENV, shell export, unified diff + lines, mid-line DSN pairs)
+        # Bounded multiline triple-quoted credential assignments (prevents ReDoS while catching PEM/multi-line secrets)
+        self._multiline_triple_assign_pattern = re.compile(
+            r"""(?im)(?<![A-Za-z0-9_-])([A-Za-z0-9_-]{1,64})(\s*(?::=|:|=)\s*[brufBRUF]{0,2})(\"\"\"|''')((?:(?!\3)[\s\S]){4,4096}?)\3"""
+        )
+        # Unquoted assignments (.env, YAML, Dockerfile ENV, shell export, diff + lines, kwargs)
         self._unquoted_assignment_pattern = re.compile(
-            r"""(?im)(?:^([+-]?[ \t]*(?:export[ \t]+|ENV[ \t]+)?)|(?<=[ \t]))([A-Za-z0-9_-]{1,64})([ \t]*[:=][ \t]*)(?!["'`])([^\s;"'<>]{6,})"""
+            r"""(?im)(?:^([+-]?[ \t]*(?:export[ \t]+|ENV[ \t]+)?)|(?<=[ \t(,\[{]))([A-Za-z0-9_-]{1,64})([ \t]*(?::=|:|=)[ \t]*)(?!["'`])([^\s,"']{6,})"""
         )
 
-        self._email_pattern = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+        # Bounded non-backtracking email regex (local part starts with alnum so diff -@decorator never matches)
+        self._email_pattern = re.compile(
+            r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9][A-Za-z0-9._%+-]{0,63}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?){0,6}\.[A-Za-z]{2,24}(?![A-Za-z0-9.-])"
+        )
         self._ipv4_pattern = re.compile(
             r"\b(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\b"
         )
@@ -301,6 +325,50 @@ class CodeSanitizer:
                 break
             end = self._pem_end_pattern.search(text, begin.end())
             if not end:
+                # Truncated/unclosed PEM block: redact contiguous key-body lines and stop (O(N))
+                prefix = text[pos : begin.start()]
+                out_parts.append(prefix)
+                for _ in range(prefix.count("\n")):
+                    new_line_map.append(line_map[min(cur_line, len(line_map) - 1)])
+                    cur_line += 1
+                body_pos = begin.end()
+                if body_pos < text_len and text[body_pos] == "\r":
+                    body_pos += 1
+                if body_pos < text_len and text[body_pos] == "\n":
+                    body_pos += 1
+                body_end = body_pos
+                while body_end < text_len:
+                    nl_idx = text.find("\n", body_end)
+                    line_end = text_len if nl_idx == -1 else nl_idx
+                    ln = text[body_end:line_end].strip()
+                    if not ln or self._pem_begin_pattern.search(ln):
+                        break
+                    if not re.fullmatch(r"[A-Za-z0-9+/=._:-]{8,128}", ln):
+                        break
+                    body_end = text_len if nl_idx == -1 else nl_idx + 1
+                if body_end > body_pos:
+                    orig_line = line_map[min(cur_line, len(line_map) - 1)] if line_map else 1
+                    found = True
+                    token = next_token("REDACTED_SECRET", "PRIVATE_KEY")
+                    redactions.append(
+                        RedactedSecret(
+                            secret_type="PRIVATE_KEY",
+                            severity=SecuritySeverity.CRITICAL,
+                            redaction_token=token,
+                            line_number=orig_line,
+                        )
+                    )
+                    out_parts.append(
+                        token + ("\n" if text[body_end - 1 : body_end] == "\n" else "")
+                    )
+                    cur_line += text[begin.start() : body_end].count("\n")
+                    if text[body_end - 1 : body_end] == "\n":
+                        new_line_map.append(orig_line)
+                    pos = body_end
+                else:
+                    raw_begin = text[begin.start() : begin.end()]
+                    out_parts.append(raw_begin)
+                    pos = begin.end()
                 break
 
             prefix = text[pos : begin.start()]
@@ -478,6 +546,29 @@ class CodeSanitizer:
                 sanitized, line_map, self._db_uri_pattern, _replace_db_pwd
             )
 
+            # 3b. Query-string credential parameters (?password=..., &api_key=...)
+            def _replace_query_secret(match: re.Match, orig_line: int) -> str:
+                nonlocal has_secrets, redaction_counter
+                prefix, val = match.group(1), match.group(2)
+                if _is_placeholder(val):
+                    return match.group(0)
+                redaction_counter += 1
+                has_secrets = True
+                token = f"<REDACTED_CREDENTIAL:{redaction_counter}>"
+                redactions.append(
+                    RedactedSecret(
+                        secret_type="QUERY_CREDENTIAL",
+                        severity=SecuritySeverity.HIGH,
+                        redaction_token=token,
+                        line_number=orig_line,
+                    )
+                )
+                return f"{prefix}{token}"
+
+            sanitized, line_map = self._sub_with_orig_lines(
+                sanitized, line_map, self._query_secret_pattern, _replace_query_secret
+            )
+
             # 4. Quoted credential variable assignments
             def _replace_quoted_assign(match: re.Match, orig_line: int) -> str:
                 nonlocal has_secrets, redaction_counter
@@ -501,12 +592,42 @@ class CodeSanitizer:
                 sanitized, line_map, self._quoted_assignment_pattern, _replace_quoted_assign
             )
 
+            # 4b. Multiline triple-quoted credential assignments
+            def _replace_triple_assign(match: re.Match, orig_line: int) -> str:
+                nonlocal has_secrets, redaction_counter
+                key_name, sep, q2, val = match.groups()
+                if not _KEY_NAME_RE.search(key_name) or _is_placeholder(val):
+                    return match.group(0)
+                redaction_counter += 1
+                has_secrets = True
+                token = f"<REDACTED_CREDENTIAL:{redaction_counter}>"
+                redactions.append(
+                    RedactedSecret(
+                        secret_type="ASSIGNED_CREDENTIAL",
+                        severity=SecuritySeverity.HIGH,
+                        redaction_token=token,
+                        line_number=orig_line,
+                    )
+                )
+                return f"{key_name}{sep}{q2}{token}{q2}"
+
+            sanitized, line_map = self._sub_with_orig_lines(
+                sanitized,
+                line_map,
+                self._multiline_triple_assign_pattern,
+                _replace_triple_assign,
+            )
+
             # 5. Unquoted .env / YAML / Dockerfile / shell / diff assignments
             def _replace_unquoted_assign(match: re.Match, orig_line: int) -> str:
                 nonlocal has_secrets, redaction_counter
                 lead, key_name, sep, val = match.groups()
                 lead = lead or ""
-                if not _KEY_NAME_RE.search(key_name) or _is_placeholder(val):
+                if (
+                    not _KEY_NAME_RE.search(key_name)
+                    or _is_placeholder(val)
+                    or _SAFE_FUNC_CALL_RE.match(val)
+                ):
                     return match.group(0)
                 redaction_counter += 1
                 has_secrets = True
@@ -710,6 +831,11 @@ class CodeSanitizer:
         return self.sanitize(value).sanitized_code
 
 
+@lru_cache(maxsize=8)
+def get_cached_sanitizer(entropy_threshold: float = 4.5) -> CodeSanitizer:
+    return CodeSanitizer(entropy_threshold=entropy_threshold)
+
+
 def redact_snippet(text: Optional[str]) -> Optional[str]:
     """Convenience helper to guarantee emitted snippets never expose raw secrets/PII."""
     if not text:
@@ -720,4 +846,4 @@ def redact_snippet(text: Optional[str]) -> Optional[str]:
         threshold = float(get_settings().entropy_threshold)
     except Exception:
         threshold = 4.5
-    return CodeSanitizer(entropy_threshold=threshold).sanitize(text).sanitized_code
+    return get_cached_sanitizer(threshold).sanitize(text).sanitized_code
