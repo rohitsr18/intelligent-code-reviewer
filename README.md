@@ -108,7 +108,16 @@ Python, JavaScript, TypeScript, Go, Rust, Java, C++, C, C#, Kotlin, Swift, PHP, 
 | `POST` | `/api/v1/sessions/{session_id}/revise` | Submit a revised snippet within a session. |
 | `GET` | `/api/v1/growth/me` | Fetch the authenticated user's growth profile. |
 | `GET` | `/api/v1/growth/user/{user_id}` | Fetch a specific user's growth profile (reviewer/admin). |
+| `POST` | `/api/v1/review/compress-packet` | Build a DLP-scrubbed, token-compressed Review Packet (zero LLM cost). |
+| `POST` | `/api/v1/review/auto-resolve` | Compute auto-resolved findings across previous and current review snapshots. |
+| `POST` | `/api/v1/review/detect-slop` | Detect AI slop: dead code, thin wrappers, duplication, hallucinated APIs, untested branches. |
+| `POST` | `/api/v1/review/blast-radius` | Compute merge risk score (`LOW`/`MEDIUM`/`HIGH`) and reviewer routing recommendation. |
+| `POST` | `/api/v1/review/scan-mcp` | Scan MCP servers and agentic tools for prompt-injection, scope, and auth/IAP bypasses. |
+| `GET` | `/api/v1/review/plan-info` | Return flat-pricing, BYOK, and self-hosted VPC deployment metadata (zero secrets). |
 | `GET` | `/api/v1/rules` | List active team coding rules (masks creator email for non-reviewers). |
+| `GET` | `/api/v1/rules/memory` | List persistent Team Memory rules (postmortems and dismissed PR replies). |
+| `POST` | `/api/v1/rules/postmortem` | Convert an incident postmortem note into a sanitized Team Memory rule (reviewer/admin). |
+| `POST` | `/api/v1/rules/dismissed-reply` | Save a dismissed PR reply as a repo-level Team Memory suppression rule (reviewer/admin). |
 | `GET` | `/api/v1/rules/analytics` | Retrieve review analytics events (engineers see own events; reviewers/admins can query across users). |
 | `POST` | `/api/v1/rules/upload-csv` | Upload validated UTF-8 team rules CSV (admin/reviewer). |
 | `GET` | `/api/v1/privacy/export` | Export caller's stored Firestore & BigQuery data as JSON (GDPR Art. 15/20). |
@@ -186,6 +195,7 @@ In addition to the default single-service entrypoint (`app.main:app`), Code Sara
 ## Documentation, Security & Legal
 
 - [Microservices Architecture Guide](docs/MICROSERVICES_ARCHITECTURE.md)
+- [Self-Hosted VPC, BYOK & Flat Pricing](docs/SELF_HOSTED_AND_PRICING.md)
 - [Privacy Notice & Data Handling](docs/PRIVACY.md)
 - [Terms of Use & Advisory Disclaimer](docs/TERMS.md)
 - [Security Policy](SECURITY.md)
