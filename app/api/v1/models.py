@@ -32,7 +32,7 @@ SUPPORTED_LANGUAGES = {
 
 class LanguageDetectRequest(BaseModel):
     code: str = Field(..., min_length=1)
-    filename: Optional[str] = None
+    filename: Optional[str] = Field(default=None, max_length=255)
 
 
 class LanguageDetectResponse(BaseModel):
@@ -46,7 +46,7 @@ class LanguageDetectResponse(BaseModel):
 
 class DependencyAuditRequest(BaseModel):
     manifest_content: str = Field(..., min_length=1)
-    filename: Optional[str] = None
+    filename: Optional[str] = Field(default=None, max_length=255)
 
 
 class DependencyAuditResponse(BaseModel):
@@ -61,8 +61,8 @@ class DependencyAuditResponse(BaseModel):
 
 class SASTScanRequest(BaseModel):
     code: str = Field(..., min_length=1)
-    language: str = Field(default="auto")
-    filename: Optional[str] = None
+    language: str = Field(default="auto", max_length=32)
+    filename: Optional[str] = Field(default=None, max_length=255)
 
 
 class SASTScanResponse(BaseModel):
@@ -77,8 +77,8 @@ class SASTScanResponse(BaseModel):
 
 class TestAuditRequest(BaseModel):
     code: str = Field(..., min_length=1)
-    filename: Optional[str] = None
-    language: str = Field(default="auto")
+    filename: Optional[str] = Field(default=None, max_length=255)
+    language: str = Field(default="auto", max_length=32)
 
 
 class TestAuditResponse(BaseModel):
@@ -91,9 +91,9 @@ class TestAuditResponse(BaseModel):
 
 class IntentSweepRequest(BaseModel):
     code: str = Field(..., min_length=1)
-    context: Optional[str] = None
-    filename: Optional[str] = None
-    language: str = Field(default="auto")
+    context: Optional[str] = Field(default=None, max_length=4000)
+    filename: Optional[str] = Field(default=None, max_length=255)
+    language: str = Field(default="auto", max_length=32)
 
 
 class IntentSweepResponse(BaseModel):
@@ -109,8 +109,8 @@ class IntentSweepResponse(BaseModel):
 
 class ContractDriftRequest(BaseModel):
     code: str = Field(..., min_length=1)
-    filename: Optional[str] = None
-    language: str = Field(default="auto")
+    filename: Optional[str] = Field(default=None, max_length=255)
+    language: str = Field(default="auto", max_length=32)
 
 
 class ContractDriftResponse(BaseModel):
@@ -123,8 +123,8 @@ class ContractDriftResponse(BaseModel):
 
 class ArchLintRequest(BaseModel):
     code: str = Field(..., min_length=1)
-    filename: Optional[str] = None
-    language: str = Field(default="auto")
+    filename: Optional[str] = Field(default=None, max_length=255)
+    language: str = Field(default="auto", max_length=32)
 
 
 class ArchLintResponse(BaseModel):
@@ -136,14 +136,17 @@ class ArchLintResponse(BaseModel):
     findings: List[Dict[str, Any]] = Field(default_factory=list)
 
 
+ALLOWED_SEVERITIES = {"info", "low", "medium", "high", "critical"}
+
+
 class ReviewSubmissionRequest(BaseModel):
     code: str = Field(..., min_length=1)
-    language: str = Field(default="auto")
-    filename: Optional[str] = None
-    repo_name: Optional[str] = None
-    branch: Optional[str] = None
-    context: Optional[str] = None
-    min_severity: Optional[str] = "low"
+    language: str = Field(default="auto", max_length=32)
+    filename: Optional[str] = Field(default=None, max_length=255)
+    repo_name: Optional[str] = Field(default=None, max_length=200)
+    branch: Optional[str] = Field(default=None, max_length=200)
+    context: Optional[str] = Field(default=None, max_length=4000)
+    min_severity: Optional[str] = Field(default="low", max_length=16)
 
     @field_validator("language")
     @classmethod
@@ -154,6 +157,16 @@ class ReviewSubmissionRequest(BaseModel):
                 f"Unsupported language: '{v}'. Supported: {', '.join(sorted(SUPPORTED_LANGUAGES))}"
             )
         return lang
+
+    @field_validator("min_severity")
+    @classmethod
+    def validate_min_severity(cls, v: Optional[str]) -> str:
+        sev = (v or "low").strip().lower()
+        if sev not in ALLOWED_SEVERITIES:
+            raise ValueError(
+                f"Unsupported min_severity: '{v}'. Supported: {', '.join(sorted(ALLOWED_SEVERITIES))}"
+            )
+        return sev
 
 
 class RedactionSummary(BaseModel):

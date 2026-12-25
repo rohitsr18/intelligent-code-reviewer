@@ -3,6 +3,8 @@ from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, s
 from app.auth.models import AuthenticatedUser, Role
 from app.auth.iap import get_current_user
 from app.auth.rbac import require_role
+from app.core.config import get_settings
+from app.core.rate_limiter import check_api_rate_limit
 from app.analytics.models import HistoricalRule, RuleIngestResult
 from app.analytics.service import HistoricalLearningService, get_historical_learning_service
 
@@ -14,6 +16,7 @@ router = APIRouter(prefix="/rules", tags=["Historical Rules & Learning"])
     response_model=RuleIngestResult,
     status_code=status.HTTP_201_CREATED,
     summary="Upload CSV of team historical coding rules",
+    dependencies=[Depends(check_api_rate_limit)],
 )
 async def upload_rules_csv(
     file: UploadFile = File(..., description="CSV file with columns: rule_id,title,language,category,severity,pattern_or_anti_pattern,guidance,tags"),
@@ -24,13 +27,21 @@ async def upload_rules_csv(
 
     Requires REVIEWER or ADMIN privileges.
     """
-    if not file.filename.lower().endswith(".csv"):
+    filename = file.filename or ""
+    if not filename.lower().endswith(".csv"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="File must be a valid .csv file",
         )
 
-    content_bytes = await file.read()
+    settings = get_settings()
+    # Read at most limit + 1 bytes to prevent unbounded memory exhaustion
+    content_bytes = await file.read(settings.max_csv_upload_bytes + 1)
+    if len(content_bytes) > settings.max_csv_upload_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=f"CSV file exceeds maximum allowed size of {settings.max_csv_upload_bytes} bytes",
+        )
     try:
         csv_text = content_bytes.decode("utf-8")
     except UnicodeDecodeError:
@@ -57,6 +68,7 @@ async def upload_rules_csv(
     "",
     response_model=List[HistoricalRule],
     summary="List active historical rules",
+    dependencies=[Depends(check_api_rate_limit)],
 )
 async def list_rules(
     language: Optional[str] = Query(None, description="Filter rules by programming language (e.g. python, typescript)"),
@@ -74,6 +86,7 @@ async def list_rules(
     "/analytics",
     response_model=List[Dict[str, Any]],
     summary="Retrieve review analytical events",
+    dependencies=[Depends(check_api_rate_limit)],
 )
 async def get_review_analytics(
     user_id: Optional[str] = Query(None, description="Filter by user ID (reviewer/admin only)"),

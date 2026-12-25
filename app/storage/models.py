@@ -82,13 +82,13 @@ class ReviewSessionDocument(BaseModel):
 
 class CreateSessionRequest(BaseModel):
     title: str = Field(..., min_length=1, max_length=120)
-    language: str = Field(default="python")
+    language: str = Field(default="python", max_length=32)
 
 
 class ReviseSessionRequest(BaseModel):
     code: str = Field(..., min_length=1)
-    filename: Optional[str] = None
-    context: Optional[str] = None
+    filename: Optional[str] = Field(default=None, max_length=255)
+    context: Optional[str] = Field(default=None, max_length=4000)
 
 
 class PaginatedReviewsResponse(BaseModel):

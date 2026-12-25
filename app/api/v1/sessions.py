@@ -6,6 +6,7 @@ from app.api.v1.models import UserSessionResponse, RedactionSummary
 from app.auth.models import AuthenticatedUser
 from app.auth.iap import get_current_user
 from app.core.config import get_settings
+from app.core.rate_limiter import check_api_rate_limit
 from app.security.sanitizer import CodeSanitizer
 from app.security.prompt_guard import PromptGuard
 from app.reviewer.engine import BaseReviewEngine, get_review_engine
@@ -34,7 +35,12 @@ def get_prompt_guard() -> PromptGuard:
     return PromptGuard()
 
 
-@router.get("/me", response_model=UserSessionResponse, summary="Get current user IAP session info")
+@router.get(
+    "/me",
+    response_model=UserSessionResponse,
+    summary="Get current user IAP session info",
+    dependencies=[Depends(check_api_rate_limit)],
+)
 async def get_current_session(
     user: AuthenticatedUser = Depends(get_current_user),
 ) -> UserSessionResponse:
@@ -52,6 +58,7 @@ async def get_current_session(
     response_model=ReviewSessionDocument,
     status_code=status.HTTP_201_CREATED,
     summary="Create an interactive multi-round code review session",
+    dependencies=[Depends(check_api_rate_limit)],
 )
 async def create_review_session(
     req: CreateSessionRequest,
@@ -70,6 +77,7 @@ async def create_review_session(
     "/{session_id}",
     response_model=ReviewSessionDocument,
     summary="Get review session details and revision history replay",
+    dependencies=[Depends(check_api_rate_limit)],
 )
 async def get_review_session(
     session_id: str,
@@ -98,6 +106,7 @@ async def get_review_session(
     response_model=ReviewSessionDocument,
     status_code=status.HTTP_200_OK,
     summary="Submit a code revision in an ongoing review session",
+    dependencies=[Depends(check_api_rate_limit)],
 )
 async def submit_session_revision(
     session_id: str,
@@ -120,6 +129,21 @@ async def submit_session_revision(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access forbidden: you can only revise your own review sessions",
+        )
+
+    # Enforce payload size and line limits before processing
+    settings = get_settings()
+    code_bytes = len(req.code.encode("utf-8"))
+    if code_bytes > settings.max_code_size_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=f"Code payload ({code_bytes} bytes) exceeds limit of {settings.max_code_size_bytes} bytes",
+        )
+    code_lines = len(req.code.splitlines())
+    if code_lines > settings.max_code_lines:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=f"Code length ({code_lines} lines) exceeds limit of {settings.max_code_lines} lines",
         )
 
     # 1. Sanitize & guard code

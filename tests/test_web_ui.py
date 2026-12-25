@@ -35,7 +35,8 @@ def test_security_headers_present_on_web_ui(client: TestClient):
     response = client.get("/")
     assert response.headers.get("x-content-type-options") == "nosniff"
     assert response.headers.get("x-frame-options") == "DENY"
-    assert "1; mode=block" in response.headers.get("x-xss-protection", "")
+    assert response.headers.get("x-xss-protection") == "0"
+    assert "default-src 'self'" in response.headers.get("content-security-policy", "")
     assert "max-age=" in response.headers.get("strict-transport-security", "")
 
 
