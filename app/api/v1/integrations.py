@@ -5,6 +5,7 @@ import logging
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from pydantic import ValidationError
 
 from app.auth.iap import get_current_user
 from app.auth.models import AuthenticatedUser
@@ -94,6 +95,12 @@ async def github_webhook(
             detail="Invalid JSON webhook payload",
         ) from exc
 
+    if not isinstance(payload, dict):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Webhook payload must be a JSON object",
+        )
+
     action = str(payload.get("action") or "").lower()
     if action not in _SUPPORTED_GH_ACTIONS:
         return WebhookProcessResult(
@@ -113,20 +120,26 @@ async def github_webhook(
     is_fork = bool(head_repo.get("fork")) or (head_full_name.lower() != full_name.lower())
     inst_id = (payload.get("installation") or {}).get("id")
 
-    pr_ref = PullRequestRef(
-        provider=SCMProvider.GITHUB,
-        repo_full_name=full_name,
-        number=int(pr.get("number") or 0),
-        head_sha=str(head.get("sha") or ""),
-        base_sha=str(base.get("sha") or "") or None,
-        base_ref=str(base.get("ref") or "main"),
-        head_ref=str(head.get("ref") or "feature"),
-        title=str(pr.get("title") or "")[:500],
-        installation_id=(
-            int(inst_id) if isinstance(inst_id, int) and not isinstance(inst_id, bool) else None
-        ),
-        is_fork=is_fork,
-    )
+    try:
+        pr_ref = PullRequestRef(
+            provider=SCMProvider.GITHUB,
+            repo_full_name=full_name,
+            number=int(pr.get("number") or 0),
+            head_sha=str(head.get("sha") or ""),
+            base_sha=str(base.get("sha") or "") or None,
+            base_ref=str(base.get("ref") or "main"),
+            head_ref=str(head.get("ref") or "feature"),
+            title=str(pr.get("title") or "")[:500],
+            installation_id=(
+                int(inst_id) if isinstance(inst_id, int) and not isinstance(inst_id, bool) else None
+            ),
+            is_fork=is_fork,
+        )
+    except (ValidationError, ValueError, TypeError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid GitHub pull request webhook metadata",
+        ) from exc
     return await service.process_github_pr(pr_ref=pr_ref, delivery_id=delivery_id)
 
 
@@ -182,6 +195,12 @@ async def gitlab_webhook(
             detail="Invalid JSON webhook payload",
         ) from exc
 
+    if not isinstance(payload, dict):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Webhook payload must be a JSON object",
+        )
+
     attrs = payload.get("object_attributes") or {}
     action = str(attrs.get("action") or "").lower()
     if action not in _SUPPORTED_GL_ACTIONS:
@@ -198,14 +217,20 @@ async def gitlab_webhook(
     is_fork = bool(source_pid and target_pid and source_pid != target_pid)
     last_commit = attrs.get("last_commit") or {}
 
-    pr_ref = PullRequestRef(
-        provider=SCMProvider.GITLAB,
-        repo_full_name=str(project.get("path_with_namespace") or ""),
-        number=int(attrs.get("iid") or 0),
-        head_sha=str(last_commit.get("id") or ""),
-        base_ref=str(attrs.get("target_branch") or "main"),
-        head_ref=str(attrs.get("source_branch") or "feature"),
-        title=str(attrs.get("title") or "")[:500],
-        is_fork=is_fork,
-    )
+    try:
+        pr_ref = PullRequestRef(
+            provider=SCMProvider.GITLAB,
+            repo_full_name=str(project.get("path_with_namespace") or ""),
+            number=int(attrs.get("iid") or 0),
+            head_sha=str(last_commit.get("id") or ""),
+            base_ref=str(attrs.get("target_branch") or "main"),
+            head_ref=str(attrs.get("source_branch") or "feature"),
+            title=str(attrs.get("title") or "")[:500],
+            is_fork=is_fork,
+        )
+    except (ValidationError, ValueError, TypeError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid GitLab merge request webhook metadata",
+        ) from exc
     return await service.process_gitlab_mr(pr_ref=pr_ref, delivery_id=delivery_id)
