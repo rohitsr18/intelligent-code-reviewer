@@ -465,7 +465,13 @@ def test_readme_api_table_matches_registered_routes():
     readme_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "README.md")
     with open(readme_path, encoding="utf-8") as readme_file:
         readme = readme_file.read()
-    registered = {(m, r.path) for r in app.routes if hasattr(r, "methods") for m in r.methods}
+    schema = app.openapi()
+    registered = {
+        (method.upper(), path)
+        for path, ops in schema["paths"].items()
+        for method in ops
+        if method.upper() in {"GET", "POST", "PUT", "DELETE", "PATCH"}
+    }
     documented = re.findall(r"\|\s*`(GET|POST|PUT|DELETE)`\s*\|\s*`(/[^`]+)`\s*\|", readme)
     assert len(documented) >= 20
     for method, path in documented:

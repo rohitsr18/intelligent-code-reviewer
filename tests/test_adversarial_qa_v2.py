@@ -217,11 +217,8 @@ def test_docs_links_and_readme_openapi_parity():
             assert (path.parent / target).resolve().exists(), f"Broken link {target} in {rel}"
 
     readme = Path("README.md").read_text(encoding="utf-8")
-    routes = {
-        r.path
-        for r in app.routes
-        if hasattr(r, "methods") and (r.path.startswith("/api/") or r.path.startswith("/health"))
-    }
+    routes = {path for path in app.openapi()["paths"] if path.startswith(("/api/", "/health"))}
+    assert len(routes) >= 20
     for route in sorted(routes):
         assert route in readme, f"API route {route} missing from README.md"
 
