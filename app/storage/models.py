@@ -11,8 +11,9 @@ class ReviewFeedbackRequest(BaseModel):
 
 class ReviewFeedback(BaseModel):
     rating: int = Field(..., ge=1, le=5)
-    feedback: Optional[str] = None
+    feedback: Optional[str] = Field(default=None, max_length=1000)
     helpful: bool = True
+    author_user_id: Optional[str] = None
     submitted_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
@@ -21,6 +22,7 @@ class ReviewDocument(BaseModel):
     user_id: str
     submitted_by: str
     submitted_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    expires_at: Optional[datetime] = None
     status: str
     filename: Optional[str] = None
     language: str
@@ -65,7 +67,7 @@ class SessionRevisionItem(BaseModel):
     filename: Optional[str] = None
     overall_score: int
     findings_count: int
-    summary: str
+    summary: str = Field(..., max_length=500)
 
 
 class ReviewSessionDocument(BaseModel):
@@ -76,6 +78,7 @@ class ReviewSessionDocument(BaseModel):
     language: str
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    expires_at: Optional[datetime] = None
     status: str = "active"
     revisions: List[SessionRevisionItem] = Field(default_factory=list)
 
@@ -89,13 +92,13 @@ class CreateSessionRequest(BaseModel):
     def validate_session_language(cls, v: str) -> str:
         from app.api.v1.models import SUPPORTED_LANGUAGES
         lang = v.strip().lower()
-        if lang not in SUPPORTED_LANGUAGES:
-            raise ValueError(f"Unsupported language: '{v}'")
+        if lang == "auto" or lang not in SUPPORTED_LANGUAGES:
+            raise ValueError(f"Unsupported session language: '{v}'")
         return lang
 
 
 class ReviseSessionRequest(BaseModel):
-    code: str = Field(..., min_length=1)
+    code: str = Field(..., min_length=1, max_length=500_000)
     filename: Optional[str] = Field(default=None, max_length=255)
     context: Optional[str] = Field(default=None, max_length=4000)
 

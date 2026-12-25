@@ -157,7 +157,8 @@ async def test_bigquery_identifier_validation_and_parameterized_limit():
     await backend.get_analytics_events(user_id="u1", limit=25)
     called_sql, kwargs = fake_client.query.call_args.args[0], fake_client.query.call_args.kwargs
     assert "LIMIT @limit" in called_sql
-    assert "WHERE user_id = @user_id" in called_sql
+    assert "timestamp >= @since" in called_sql
+    assert "user_id = @user_id" in called_sql
     param_names = {p.name for p in kwargs["job_config"].query_parameters}
     assert {"limit", "user_id"}.issubset(param_names)
 

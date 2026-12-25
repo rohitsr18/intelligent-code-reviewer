@@ -1,7 +1,19 @@
+import hashlib
+import re
 from datetime import datetime, timezone
 from enum import Enum
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Tuple, Dict, Any
 from pydantic import BaseModel, Field, field_validator
+
+_RULE_ID_RE = re.compile(r"^[A-Z0-9][A-Z0-9._-]{1,63}\Z")
+
+
+def pseudonymize_email(email: Optional[str]) -> str:
+    """Returns a non-reversible pseudonymous identifier for BI telemetry."""
+    if not email:
+        return ""
+    digest = hashlib.sha256(email.strip().lower().encode("utf-8")).hexdigest()[:16]
+    return f"pseudo-{digest}"
 
 
 class RuleCategory(str, Enum):
@@ -41,7 +53,10 @@ class HistoricalRule(BaseModel):
     @field_validator("rule_id")
     @classmethod
     def normalize_rule_id(cls, v: str) -> str:
-        return v.strip().upper()
+        norm = v.strip().upper()
+        if not _RULE_ID_RE.fullmatch(norm):
+            raise ValueError(f"Invalid rule_id format: {v[:40]!r}")
+        return norm
 
     def to_prompt_instruction(self) -> str:
         return f"[{self.rule_id}] {self.title} ({self.severity.value.upper()}): {self.guidance}"
@@ -58,23 +73,23 @@ class RuleIngestResult(BaseModel):
 class ReviewAnalyticsEvent(BaseModel):
     review_id: str
     user_id: str
-    user_email: str
+    user_email: str = ""
     timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     filename: Optional[str] = None
     language: str
-    original_line_count: int = 0
-    sanitized_secrets_count: int = 0
-    prompt_risk_score: float = 0.0
-    overall_score: int = 0
-    total_findings: int = 0
-    findings_critical: int = 0
-    findings_high: int = 0
-    findings_medium: int = 0
-    findings_low: int = 0
-    findings_info: int = 0
+    original_line_count: int = Field(default=0, ge=0)
+    sanitized_secrets_count: int = Field(default=0, ge=0)
+    prompt_risk_score: float = Field(default=0.0, ge=0.0, le=1.0)
+    overall_score: int = Field(default=0, ge=0, le=100)
+    total_findings: int = Field(default=0, ge=0)
+    findings_critical: int = Field(default=0, ge=0)
+    findings_high: int = Field(default=0, ge=0)
+    findings_medium: int = Field(default=0, ge=0)
+    findings_low: int = Field(default=0, ge=0)
+    findings_info: int = Field(default=0, ge=0)
     model_used: str = "mock-engine"
-    evaluation_latency_ms: float = 0.0
-    rules_applied_count: int = 0
+    evaluation_latency_ms: float = Field(default=0.0, ge=0.0)
+    rules_applied_count: int = Field(default=0, ge=0)
     matched_rule_ids: List[str] = Field(default_factory=list)
     review_status: str = "accepted"
 
@@ -82,9 +97,9 @@ class ReviewAnalyticsEvent(BaseModel):
         return {
             "review_id": self.review_id,
             "user_id": self.user_id,
-            "user_email": self.user_email,
+            "user_email": pseudonymize_email(self.user_email),
             "timestamp": self.timestamp.isoformat(),
-            "filename": self.filename or "",
+            "filename": self.filename,
             "language": self.language.lower(),
             "original_line_count": self.original_line_count,
             "sanitized_secrets_count": self.sanitized_secrets_count,

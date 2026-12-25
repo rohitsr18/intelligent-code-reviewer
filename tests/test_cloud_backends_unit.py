@@ -228,8 +228,8 @@ async def test_production_firestore_falls_back_in_dev_and_evicts_bounded_emulato
 
 
 def test_validate_bq_identifier_rejects_sql_injection():
-    assert _validate_bq_identifier("my_dataset-1", "dataset") == "my_dataset-1"
-    for bad in ("", "a.b", "ds; DROP TABLE x", "ds`"):
+    assert _validate_bq_identifier("my_dataset_1", "dataset") == "my_dataset_1"
+    for bad in ("", "a.b", "my_dataset-1", "ds\n", "ds; DROP TABLE x", "ds`"):
         with pytest.raises(ValueError):
             _validate_bq_identifier(bad, "dataset")
 

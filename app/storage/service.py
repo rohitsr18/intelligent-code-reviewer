@@ -35,14 +35,16 @@ class StorageService:
         limit: int = 20,
         offset: int = 0,
     ) -> PaginatedReviewsResponse:
+        safe_limit = max(1, min(int(limit), 100))
+        safe_offset = max(0, int(offset))
         items, total = await self.backend.list_reviews(
             user_id=user_id,
             language=language,
             status=status,
-            limit=limit,
-            offset=offset,
+            limit=safe_limit,
+            offset=safe_offset,
         )
-        has_next = (offset + len(items)) < total
+        has_next = (safe_offset + len(items)) < total
         summaries = [
             ReviewSummaryItem(
                 review_id=doc.review_id,
@@ -67,8 +69,8 @@ class StorageService:
         return PaginatedReviewsResponse(
             items=summaries,
             total=total,
-            limit=limit,
-            offset=offset,
+            limit=safe_limit,
+            offset=safe_offset,
             has_next=has_next,
         )
 
@@ -78,12 +80,14 @@ class StorageService:
         rating: int,
         feedback: Optional[str] = None,
         helpful: bool = True,
+        author_user_id: Optional[str] = None,
     ) -> Optional[ReviewDocument]:
         return await self.backend.save_review_feedback(
             review_id=review_id,
             rating=rating,
             feedback=feedback,
             helpful=helpful,
+            author_user_id=author_user_id,
         )
 
     async def get_growth_profile(self, user_id: str) -> Optional[DeveloperGrowthProfile]:
