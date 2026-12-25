@@ -229,3 +229,35 @@ def test_pr_bot_renders_style_nits():
     assert "Style & Minor Suggestions (1)" in markdown
     assert "Trailing whitespace" in markdown
 
+
+def test_long_filename_prefix_does_not_drop_distinct_critical_findings():
+    nf = NoiseFilter()
+    f1 = ReviewFinding(
+        category=FindingCategory.SECURITY,
+        severity=FindingSeverity.CRITICAL,
+        title="[app/services/enterprise_payment_gateway_v2.py] SQL Injection",
+        description="d1",
+        line_start=10,
+    )
+    f2 = ReviewFinding(
+        category=FindingCategory.SECURITY,
+        severity=FindingSeverity.CRITICAL,
+        title="[app/services/enterprise_payment_gateway_v2.py] Command Injection",
+        description="d2",
+        line_start=10,
+    )
+    deduped = nf.deduplicate_findings([f1, f2])
+    assert len(deduped) == 2
+
+
+def test_architecture_finding_mentioning_naming_not_demoted_to_nit():
+    nf = NoiseFilter()
+    arch_f = ReviewFinding(
+        category=FindingCategory.ARCHITECTURE,
+        severity=FindingSeverity.MEDIUM,
+        title="Tight Coupling Between Services",
+        description="Inconsistent naming of IAM roles causes boundary confusion.",
+        line_start=5,
+    )
+    assert nf.is_style_nit(arch_f) is False
+

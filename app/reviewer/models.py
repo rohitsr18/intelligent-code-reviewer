@@ -66,6 +66,9 @@ class ReviewAnalysisResult(BaseModel):
     total_files_reviewed: Optional[int] = 1
     fast_path_files_count: Optional[int] = 0
     parallel_speedup_factor: Optional[float] = 1.0
+    is_truncated: bool = False
+    is_fallback: bool = False
+    truncation_warning: Optional[str] = None
 
     @property
     def total_findings(self) -> int:

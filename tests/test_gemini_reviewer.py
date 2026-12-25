@@ -279,8 +279,9 @@ async def test_deterministic_review_cache_returns_identical_result(monkeypatch):
     # Underlying LLM generate_content must NOT be called again
     assert mock_client.models.generate_content.call_count == 1
 
-    # Both findings and scores must be 100% identical
-    assert result1.overall_score == result2.overall_score == 87
+    # Both findings and scores must be 100% identical AND capped at <= 70 due to HIGH finding
+    assert result1.overall_score == result2.overall_score == 70
+    assert result1.verdict == result2.verdict == "REQUEST_CHANGES"
     assert len(result1.findings) == len(result2.findings) == 1
     assert result1.findings[0].title == result2.findings[0].title
     assert result1.category_scores == result2.category_scores
@@ -527,6 +528,62 @@ async def test_gemini_engine_retries_if_thinking_config_unsupported(monkeypatch)
     assert len(attempts) == 2
     assert attempts[0].thinking_config is not None
     assert getattr(attempts[1], "thinking_config", None) is None
+
+
+@pytest.mark.asyncio
+async def test_fallback_error_is_sanitized_and_not_cached(monkeypatch):
+    from app.reviewer.engine import ReviewDeterministicCache
+
+    cache = ReviewDeterministicCache(capacity=10)
+    engine = GeminiReviewEngine()
+    engine.cache = cache
+
+    mock_client = MagicMock()
+    mock_client.models.generate_content.side_effect = RuntimeError("internal-project-12345 quota blew up")
+    monkeypatch.setattr(engine, "_get_client", lambda: mock_client)
+
+    res = await engine.analyze(code="def test_fn(): return 1", language="python")
+    assert res.is_fallback is True
+    assert "internal-project-12345" not in res.summary
+    assert len(cache) == 0
+
+
+def test_canonicalize_enforces_hard_score_caps_and_verdict():
+    from app.reviewer.engine import canonicalize_review_result
+
+    inflated = ReviewAnalysisResult(
+        overall_score=95,
+        summary="Looks great!",
+        verdict="APPROVE",
+        findings=[
+            ReviewFinding(
+                category=FindingCategory.SECURITY,
+                severity=FindingSeverity.CRITICAL,
+                title="RCE",
+                description="eval call",
+            )
+        ],
+    )
+    out = canonicalize_review_result(inflated)
+    assert out.overall_score <= 45
+    assert out.verdict == "REQUEST_CHANGES"
+
+    inflated_high = ReviewAnalysisResult(
+        overall_score=90,
+        summary="High defect",
+        verdict="APPROVE",
+        findings=[
+            ReviewFinding(
+                category=FindingCategory.BUG,
+                severity=FindingSeverity.HIGH,
+                title="Race condition",
+                description="Unlocked shared map",
+            )
+        ],
+    )
+    out_high = canonicalize_review_result(inflated_high)
+    assert out_high.overall_score <= 70
+    assert out_high.verdict == "REQUEST_CHANGES"
 
 
 

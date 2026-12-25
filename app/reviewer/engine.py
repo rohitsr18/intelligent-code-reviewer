@@ -3,10 +3,12 @@ import hashlib
 import json
 import logging
 import os
+import random
+import re
 import time
 from abc import ABC, abstractmethod
 from collections import OrderedDict
-from typing import List, Optional
+from typing import List, Optional, Tuple
 from app.core.config import get_settings
 from app.reviewer.models import (
     ReviewAnalysisResult,
@@ -29,13 +31,14 @@ SEVERITY_ORDER = {
     FindingSeverity.INFO: 4,
 }
 
-# Valid and stable officially released Gemini models from https://ai.google.dev/gemini-api/docs/models
+# Valid and stable officially released Gemini models
 VALID_STABLE_GEMINI_MODELS = [
     "gemini-3.8-flash",
     "gemini-3.6-flash",
     "gemini-3.5-flash-lite",
     "gemini-2.5-flash",
     "gemini-2.5-pro",
+    "gemini-4-argon",
 ]
 
 
@@ -52,15 +55,10 @@ SUPPORTED_GEMINI_35_PLUS_MODELS = VALID_STABLE_GEMINI_MODELS
 is_gemini_35_plus = is_valid_gemini_model
 
 
-def repair_truncated_json(raw: str) -> str:
-    """Repairs partially truncated JSON strings resulting from LLM max_output_tokens limits.
-
-    Ensures that if generation was cut off mid-string or mid-object, open strings and
-    matching delimiters ('{', '[') are properly closed in LIFO order so that Pydantic
-    can successfully deserialize valid completed findings.
-    """
+def repair_truncated_json_with_status(raw: str) -> Tuple[str, bool]:
+    """Repairs partially truncated JSON strings and reports whether recovery occurred."""
     if not raw or not isinstance(raw, str):
-        return raw
+        return raw, False
 
     cleaned = raw.strip()
 
@@ -75,14 +73,16 @@ def repair_truncated_json(raw: str) -> str:
     # Fast path: already valid JSON
     try:
         json.loads(cleaned)
-        return cleaned
+        return cleaned, False
     except Exception:
         pass
 
-    # Step 1: Detect if cut off inside a string literal
+    repaired = cleaned
+
+    # Step 1: Detect if cut off inside a string literal and strip odd trailing escape backslash
     in_string = False
     escape = False
-    for ch in cleaned:
+    for ch in repaired:
         if in_string:
             if escape:
                 escape = False
@@ -94,23 +94,31 @@ def repair_truncated_json(raw: str) -> str:
             if ch == '"':
                 in_string = True
 
-    repaired = cleaned
     if in_string:
+        # Count trailing backslashes so we don't produce an escaped closing quote '\"'
+        bs_count = 0
+        for ch in reversed(repaired):
+            if ch == "\\":
+                bs_count += 1
+            else:
+                break
+        if bs_count % 2 == 1:
+            repaired = repaired[:-1]
         repaired += '"'
 
-    # Step 2: Remove trailing incomplete property keys or colons/commas before closing brackets
-    while True:
+    # Step 2: Strip trailing incomplete tokens (partial bool/null, dangling keys, colons, commas)
+    repaired = re.sub(r'([:\[,]\s*)(?:tru|tr|t|fals|fal|fa|f|nul|nu|n|-)$', r'\1null', repaired)
+    for _ in range(10):
         trimmed = repaired.rstrip()
         if trimmed.endswith(","):
             repaired = trimmed[:-1]
         elif trimmed.endswith(":"):
             repaired = trimmed[:-1].rstrip()
             if repaired.endswith('"'):
-                idx = repaired.rfind('"', 0, -1)
-                if idx != -1:
-                    repaired = repaired[:idx].rstrip()
-                    if repaired.endswith(","):
-                        repaired = repaired[:-1]
+                # Remove dangling property key
+                m_key = re.search(r',?\s*"(?:\\.|[^"\\])*"\s*$', repaired)
+                if m_key:
+                    repaired = repaired[: m_key.start()]
         else:
             break
 
@@ -131,12 +139,10 @@ def repair_truncated_json(raw: str) -> str:
                 in_string = True
             elif ch in ("{", "["):
                 stack.append(ch)
-            elif ch == "}":
-                if stack and stack[-1] == "{":
-                    stack.pop()
-            elif ch == "]":
-                if stack and stack[-1] == "[":
-                    stack.pop()
+            elif ch == "}" and stack and stack[-1] == "{":
+                stack.pop()
+            elif ch == "]" and stack and stack[-1] == "[":
+                stack.pop()
 
     # Step 4: Close all remaining open brackets in reverse LIFO order
     while stack:
@@ -144,24 +150,25 @@ def repair_truncated_json(raw: str) -> str:
         repaired = repaired.rstrip()
         if repaired.endswith(","):
             repaired = repaired[:-1]
-        if opener == "{":
-            repaired += "}"
-        elif opener == "[":
-            repaired += "]"
+        repaired += "}" if opener == "{" else "]"
 
-    # Test if valid JSON
     try:
         json.loads(repaired)
-        logger.info("Successfully repaired truncated LLM JSON response.")
-        return repaired
+        logger.warning("Recovered partially truncated LLM JSON response; flagging is_truncated=True.")
+        return repaired, True
     except Exception as e:
         logger.warning("Could not automatically repair truncated JSON: %s", e)
-        return cleaned
+        return cleaned, False
+
+
+def repair_truncated_json(raw: str) -> str:
+    """Repairs partially truncated JSON strings resulting from LLM max_output_tokens limits."""
+    repaired, _ = repair_truncated_json_with_status(raw)
+    return repaired
 
 
 def canonicalize_review_result(result: ReviewAnalysisResult) -> ReviewAnalysisResult:
-    """Sorts, deduplicates, and deterministically normalizes findings, style nits, and executive metadata."""
-    # Deduplicate findings by title, line range, category, and severity
+    """Sorts, deduplicates, enforces hard score caps, and calibrates verdicts deterministically."""
     seen_findings = set()
     deduped_findings = []
     for f in result.findings:
@@ -170,7 +177,6 @@ def canonicalize_review_result(result: ReviewAnalysisResult) -> ReviewAnalysisRe
             seen_findings.add(sig)
             deduped_findings.append(f)
 
-    # Sort deterministically: severity first (CRITICAL -> INFO), then line_start, then title
     deduped_findings.sort(
         key=lambda x: (
             SEVERITY_ORDER.get(x.severity, 5),
@@ -181,7 +187,6 @@ def canonicalize_review_result(result: ReviewAnalysisResult) -> ReviewAnalysisRe
     )
     result.findings = deduped_findings
 
-    # Deduplicate and sort style nits
     seen_nits = set()
     deduped_nits = []
     for n in result.style_nits:
@@ -192,16 +197,18 @@ def canonicalize_review_result(result: ReviewAnalysisResult) -> ReviewAnalysisRe
     deduped_nits.sort(key=lambda x: (x.line_start or 0, x.title.strip().lower()))
     result.style_nits = deduped_nits
 
-    # Ensure verdict is calibrated
-    if not result.verdict:
-        if result.critical_count > 0 or result.high_count > 0:
-            result.verdict = "REQUEST_CHANGES"
-        elif len(result.findings) > 0:
-            result.verdict = "COMMENT"
-        else:
-            result.verdict = "APPROVE"
+    # Enforce hard objective score ceilings programmatically (never trust LLM self-scoring)
+    if result.critical_count > 0:
+        result.overall_score = min(result.overall_score, 45)
+        result.verdict = "REQUEST_CHANGES"
+    elif result.high_count > 0:
+        result.overall_score = min(result.overall_score, 70)
+        result.verdict = "REQUEST_CHANGES"
+    elif not result.verdict:
+        result.verdict = "COMMENT" if len(result.findings) > 0 else "APPROVE"
+    elif result.verdict == "APPROVE" and result.is_truncated:
+        result.verdict = "COMMENT"
 
-    # Ensure verdict_rationale is present
     if not result.verdict_rationale:
         if result.verdict == "REQUEST_CHANGES":
             result.verdict_rationale = (
@@ -216,7 +223,6 @@ def canonicalize_review_result(result: ReviewAnalysisResult) -> ReviewAnalysisRe
         else:
             result.verdict_rationale = "Code meets engineering quality standards and is ready for production merge."
 
-    # Ensure effort_estimate is present
     if not result.effort_estimate:
         if result.critical_count > 0:
             result.effort_estimate = "1 - 2 hours"
@@ -227,13 +233,11 @@ def canonicalize_review_result(result: ReviewAnalysisResult) -> ReviewAnalysisRe
         else:
             result.effort_estimate = "0 minutes"
 
-    # Ensure key_risks populated if empty
     if not result.key_risks and result.findings:
         result.key_risks = [
             f.title for f in result.findings if f.severity in (FindingSeverity.CRITICAL, FindingSeverity.HIGH)
         ][:3]
 
-    # Ensure quick_wins populated if empty
     if not result.quick_wins:
         candidates = [
             f.title for f in result.findings if f.severity in (FindingSeverity.LOW, FindingSeverity.MEDIUM)
@@ -286,10 +290,11 @@ class ReviewDeterministicCache:
         return len(self._cache)
 
 
-_global_review_cache = ReviewDeterministicCache()
+_global_review_cache = ReviewDeterministicCache(capacity=get_settings().review_cache_capacity)
 
 
 def get_review_cache() -> ReviewDeterministicCache:
+    _global_review_cache.capacity = max(1, get_settings().review_cache_capacity)
     return _global_review_cache
 
 
@@ -332,9 +337,17 @@ class MockReviewEngine(BaseReviewEngine):
 
         lines = code.splitlines()
 
-        # Heuristic checks for test verification & offline review
+        # Heuristic checks for test verification & offline review (skip PromptGuard boundary tags & comments)
         for idx, line in enumerate(lines, start=1):
             stripped = line.strip()
+            if (
+                not stripped
+                or stripped.startswith("#")
+                or stripped.startswith("//")
+                or stripped.startswith("<untrusted_source_code")
+                or stripped == "</untrusted_source_code>"
+            ):
+                continue
 
             # Security: eval or exec
             if "eval(" in stripped or "exec(" in stripped:
@@ -355,8 +368,9 @@ class MockReviewEngine(BaseReviewEngine):
                 scores["security"] = max(20, scores["security"] - 40)
 
             # Security: raw SQL concatenation
-            if any(sql in stripped.upper() for sql in ["SELECT ", "INSERT INTO ", "DELETE FROM "]) and (
-                " % " in stripped or " + " in stripped or f'f"' in stripped or f"f'" in stripped
+            upper_line = stripped.upper()
+            if any(sql in upper_line for sql in ("SELECT ", "INSERT INTO ", "UPDATE ", "DELETE FROM ")) and (
+                " % " in stripped or " + " in stripped or 'f"' in stripped or "f'" in stripped
             ):
                 findings.append(
                     ReviewFinding(
@@ -374,23 +388,33 @@ class MockReviewEngine(BaseReviewEngine):
                 )
                 scores["security"] = max(30, scores["security"] - 35)
 
-            # Bugs: except Exception: pass
-            if "except Exception:" in stripped or "except:" in stripped:
-                findings.append(
-                    ReviewFinding(
-                        category=FindingCategory.BUG,
-                        severity=FindingSeverity.HIGH,
-                        title="Silent Exception Swallowing",
-                        description="Catching generic Exception without logging or re-raising hides critical errors and causes silent corruption.",
-                        line_start=idx,
-                        line_end=idx,
-                        suggested_fix="except SpecificError as e:\n    logger.error('Operation failed', exc_info=e)\n    raise",
-                        rule_id="BUG-001",
-                        impact="Masks unexpected crashes, operational outages, and bugs; creates corrupted state downstream with zero diagnostic trail.",
-                        fix_explanation="Explicitly capture the anticipated error class and log full stack trace with exc_info=True or re-raise.",
+            # Bugs: silent except Exception / bare except with pass or ellipsis (handles unified diff '+' prefixes)
+            code_stripped = stripped[1:].strip() if (stripped.startswith("+") and not stripped.startswith("+++")) else stripped
+            if code_stripped.startswith(("except Exception:", "except:")):
+                next_non_empty = ""
+                for nxt in lines[idx:]:
+                    ns = nxt.strip()
+                    if ns.startswith("+") and not ns.startswith("+++"):
+                        ns = ns[1:].strip()
+                    if ns and not ns.startswith("#"):
+                        next_non_empty = ns
+                        break
+                if next_non_empty in ("pass", "...") or not next_non_empty:
+                    findings.append(
+                        ReviewFinding(
+                            category=FindingCategory.BUG,
+                            severity=FindingSeverity.HIGH,
+                            title="Silent Exception Swallowing",
+                            description="Catching generic Exception without logging or re-raising hides critical errors and causes silent corruption.",
+                            line_start=idx,
+                            line_end=idx,
+                            suggested_fix="except SpecificError as e:\n    logger.error('Operation failed', exc_info=e)\n    raise",
+                            rule_id="BUG-001",
+                            impact="Masks unexpected crashes, operational outages, and bugs; creates corrupted state downstream with zero diagnostic trail.",
+                            fix_explanation="Explicitly capture the anticipated error class and log full stack trace with exc_info=True or re-raise.",
+                        )
                     )
-                )
-                scores["bugs"] = max(40, scores["bugs"] - 25)
+                    scores["bugs"] = max(40, scores["bugs"] - 25)
 
             # Performance: range(len())
             if "for i in range(len(" in stripped:
@@ -437,7 +461,6 @@ class MockReviewEngine(BaseReviewEngine):
             key_risks = []
             effort_estimate = "0 minutes"
         else:
-            worst_score = min(scores.values())
             overall_score = max(30, int(sum(scores.values()) / len(scores)))
             has_critical = any(f.severity == FindingSeverity.CRITICAL for f in findings)
             has_high = any(f.severity == FindingSeverity.HIGH for f in findings)
@@ -616,10 +639,11 @@ class GeminiReviewEngine(BaseReviewEngine):
             max_retries = 2
             model_not_found = False
             use_thinking = True
+            thinking_fallback_used = False
+            attempt = 0
 
-            for attempt in range(max_retries):
+            while attempt < max_retries:
                 try:
-                    # Expand output token limit to prevent mid-JSON cutoff
                     base_max_tokens = max(self.settings.gemini_max_output_tokens, 8192)
                     current_max_tokens = min(base_max_tokens * (attempt + 1), 16384)
 
@@ -633,7 +657,6 @@ class GeminiReviewEngine(BaseReviewEngine):
                     if self.settings.gemini_seed is not None:
                         config_kwargs["seed"] = self.settings.gemini_seed
 
-                    # Attach ThinkingConfig if configured (0 disables extended reasoning for sub-second review speed)
                     if use_thinking and self.settings.gemini_thinking_budget is not None and hasattr(types, "ThinkingConfig"):
                         try:
                             config_kwargs["thinking_config"] = types.ThinkingConfig(
@@ -654,29 +677,28 @@ class GeminiReviewEngine(BaseReviewEngine):
                     )
                     latency_ms = (time.time() - start_time) * 1000
 
-                    # Parse with robust repair in case model generation was truncated at EOF
                     raw_text = response.text or ""
-                    repaired_text = repair_truncated_json(raw_text)
+                    repaired_text, was_truncated = repair_truncated_json_with_status(raw_text)
                     result = ReviewAnalysisResult.model_validate_json(repaired_text)
                     result.evaluation_latency_ms = round(latency_ms, 2)
                     result.model_used = model_to_try
+                    if was_truncated:
+                        result.is_truncated = True
+                        result.truncation_warning = (
+                            "Upstream model response reached the output token limit and was "
+                            "partially recovered; review findings may be incomplete."
+                        )
 
-                    # Mark model as discovered working model for future calls
                     self._discovered_working_model = model_to_try
 
-                    # Validate syntax of all suggested fixes to eliminate hallucinated/broken code
                     validator = FixValidator()
                     result.findings = validator.validate_and_sanitize_findings(result.findings, language)
 
-                    # Apply intelligent noise reduction and nitpick consolidation
                     noise_filter = NoiseFilter()
                     result = noise_filter.filter_and_consolidate(result, min_severity=min_severity)
-
-                    # Canonicalize finding order and remove any duplicate reports
                     result = canonicalize_review_result(result)
 
-                    # Cache deterministic output for future identical requests
-                    if self.settings.review_cache_enabled and cache_key:
+                    if self.settings.review_cache_enabled and cache_key and not result.is_truncated:
                         self.cache.put(cache_key, result)
 
                     return result
@@ -685,55 +707,57 @@ class GeminiReviewEngine(BaseReviewEngine):
                     last_exception = e
                     err_msg = str(e).lower()
 
-                    # If model rejected thinking_config, retry immediately without it
-                    if "thinking" in err_msg and use_thinking:
-                        logger.warning(f"Model {model_to_try} does not support thinking_config. Retrying without it...")
+                    if "thinking" in err_msg and use_thinking and not thinking_fallback_used:
+                        logger.warning("Model %s does not support thinking_config; retrying cleanly without it.", model_to_try)
                         use_thinking = False
+                        thinking_fallback_used = True
+                        # Do NOT consume retry attempt or double token budget
                         continue
 
                     if "404" in err_msg and ("not_found" in err_msg or "was not found" in err_msg or "not found" in err_msg):
-                        logger.warning(f"Model {model_to_try} returned 404 Not Found. Marking unavailable and attempting fallback...")
+                        logger.warning("Model %s returned 404; marking unavailable and trying fallback.", model_to_try)
                         model_not_found = True
                         self._unavailable_models.add(model_to_try)
                         if self._discovered_working_model == model_to_try:
                             self._discovered_working_model = None
                         break
 
-                    if "credentials were not found" in err_msg or "default credentials" in err_msg:
-                        logger.info("ADC credentials not configured; falling back immediately to local review engine.")
+                    try:
+                        from google.auth.exceptions import DefaultCredentialsError
+                        is_cred_err = isinstance(e, DefaultCredentialsError)
+                    except ImportError:
+                        is_cred_err = False
+
+                    if is_cred_err or "credentials were not found" in err_msg or "default credentials" in err_msg:
+                        logger.info("ADC credentials not configured; falling back to local heuristic engine.")
                         fallback = MockReviewEngine()
                         fallback_res = await fallback.analyze(code, language, filename, context, rules, min_severity=min_severity)
-                        if self.settings.review_cache_enabled and cache_key:
-                            self.cache.put(cache_key, fallback_res)
+                        fallback_res.is_fallback = True
                         return fallback_res
 
-                    if "json" in err_msg or "eof" in err_msg or "validation error" in err_msg:
-                        logger.warning(
-                            f"Attempt {attempt + 1} with {model_to_try} produced invalid or truncated JSON. "
-                            f"Retrying with expanded token budget..."
-                        )
-
-                    logger.warning(f"Gemini API attempt {attempt + 1} with {model_to_try} failed: {e}")
-                    if attempt < max_retries - 1:
-                        await asyncio.sleep(0.5)
+                    attempt += 1
+                    logger.warning("Gemini attempt %d with %s failed: %s", attempt, model_to_try, e)
+                    if attempt < max_retries:
+                        backoff = (0.5 * (2 ** (attempt - 1))) + random.uniform(0.0, 0.25)
+                        await asyncio.sleep(backoff)
 
             if not model_not_found and last_exception:
                 err_str = str(last_exception).lower()
-                # If error was JSON truncation, don't abort all models; allow fallback to next candidate model
-                if "json" in err_str or "eof" in err_str or "validation error" in err_str:
-                    logger.warning(f"Model {model_to_try} failed with JSON truncation. Trying fallback model...")
+                if any(tok in err_str for tok in ("json", "eof", "validation error", "429", "503", "resourceexhausted", "unavailable", "timeout")):
+                    logger.warning("Model %s failed transiently/truncation; trying next candidate model.", model_to_try)
                     continue
                 break
 
-        logger.error(f"Gemini analysis failed: {last_exception}")
-        # Graceful fallback so API caller still gets structured feedback
+        logger.error("Gemini analysis failed across candidates: %s", last_exception)
+        # Never leak raw internal exception details or poison the deterministic cache!
         fallback = MockReviewEngine()
         res = await fallback.analyze(code, language, filename, context, rules, min_severity=min_severity)
-        res.summary = f"[Fallback Review] Upstream model error: {str(last_exception)}. Heuristic review generated."
-        res = canonicalize_review_result(res)
-        if self.settings.review_cache_enabled and cache_key:
-            self.cache.put(cache_key, res)
-        return res
+        res.is_fallback = True
+        res.summary = (
+            "[Fallback Review] Upstream AI review service is temporarily unavailable; "
+            "deterministic local heuristic review generated."
+        )
+        return canonicalize_review_result(res)
 
 
 _engine_instance: Optional[BaseReviewEngine] = None

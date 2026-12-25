@@ -1,7 +1,10 @@
+import logging
 from functools import lru_cache
 from typing import List, Optional
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+logger = logging.getLogger(__name__)
 
 
 class Settings(BaseSettings):
@@ -40,7 +43,9 @@ class Settings(BaseSettings):
                 "gemini-4-argon",
             )
             if not any(name.startswith(base) for base in valid_bases):
-                # Fall back safely to stable default if an invalid/unreleased model is provided
+                logger.warning(
+                    "Unrecognized GEMINI_MODEL '%s'; falling back to 'gemini-3.8-flash'.", v
+                )
                 return "gemini-3.8-flash"
         return v
 

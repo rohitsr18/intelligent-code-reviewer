@@ -20,7 +20,7 @@ from app.reviewer.models import (
     FindingSeverity,
     GrowthTip,
 )
-from app.reviewer.engine import BaseReviewEngine, get_review_engine
+from app.reviewer.engine import BaseReviewEngine, canonicalize_review_result, get_review_engine
 from app.reviewer.diff_pruner import DiffPruner
 from app.security.prompt_guard import PromptGuard
 
@@ -76,7 +76,9 @@ class BatchReviewEngine:
     def detect_language(self, filename: str) -> str:
         """Determines programming language based on file extension."""
         _, ext = os.path.splitext(filename.lower())
-        return self.LANGUAGE_MAP.get(ext, "python")
+        if ext in self.DOC_EXTENSIONS:
+            return "markdown" if ext in (".md", ".markdown") else "text"
+        return self.LANGUAGE_MAP.get(ext, "text")
 
     SECURITY_SENSITIVE_PATHS = (
         ".github/",
@@ -254,7 +256,8 @@ class BatchReviewEngine:
                             title="Empty Markdown Link Target",
                             description="Markdown hyperlink contains an empty URL destination.",
                             line_start=idx,
-                            suggested_fix=stripped.replace("]()", "](https://example.com)"),
+                            suggested_fix=None,
+                            fix_explanation="Provide the intended destination URL inside the parentheses.",
                             rule_id="DOC-001",
                         )
                     )
@@ -359,14 +362,23 @@ class BatchReviewEngine:
             for cat, val in res.category_scores.items():
                 category_totals.setdefault(cat, []).append(val)
 
-        # Average category scores across files
+        # Average category scores across non-fast-path files when present (avoid doc dilution)
+        logic_results = [(u, r) for u, r in results if not u.is_fast_path]
+        score_basis = logic_results if logic_results else results
+
         merged_scores = {
             cat: int(sum(vals) / len(vals)) for cat, vals in category_totals.items()
         }
 
-        # Calculate composite overall score
-        all_scores = [res.overall_score for _, res in results]
-        overall_score = int(sum(all_scores) / len(all_scores)) if all_scores else 90
+        base_scores = [res.overall_score for _, res in score_basis]
+        overall_score = int(sum(base_scores) / len(base_scores)) if base_scores else 90
+
+        has_critical = any(f.severity == FindingSeverity.CRITICAL for f in all_findings)
+        has_high = any(f.severity == FindingSeverity.HIGH for f in all_findings)
+        if has_critical:
+            overall_score = min(overall_score, 45)
+        elif has_high:
+            overall_score = min(overall_score, 70)
 
         # Sort findings by severity (critical first)
         severity_order = {"critical": 5, "high": 4, "medium": 3, "low": 2, "info": 1}
@@ -418,7 +430,7 @@ class BatchReviewEngine:
             verdict_rationale = "All files meet engineering standards with zero blocking issues."
             effort_estimate = "0 minutes"
 
-        return ReviewAnalysisResult(
+        merged_result = ReviewAnalysisResult(
             overall_score=overall_score,
             summary=summary,
             verdict=verdict,
@@ -437,6 +449,7 @@ class BatchReviewEngine:
             fast_path_files_count=fast_path_count,
             parallel_speedup_factor=speedup,
         )
+        return canonicalize_review_result(merged_result)
 
     async def analyze_diff_parallel(
         self,
@@ -464,7 +477,30 @@ class BatchReviewEngine:
             return u, res
 
         tasks = [_run_unit(u) for u in units]
-        results = await asyncio.gather(*tasks)
+        raw_results = await asyncio.gather(*tasks, return_exceptions=True)
+
+        results: List[Tuple[FileDiffUnit, ReviewAnalysisResult]] = []
+        for unit, outcome in zip(units, raw_results):
+            if isinstance(outcome, Exception):
+                err_result = ReviewAnalysisResult(
+                    overall_score=60,
+                    summary=f"Partial review failure on {unit.filename}; manual inspection recommended.",
+                    verdict="COMMENT",
+                    findings=[
+                        ReviewFinding(
+                            category=FindingCategory.MAINTAINABILITY,
+                            severity=FindingSeverity.MEDIUM,
+                            title=f"[{unit.filename}] File Review Unavailable",
+                            description="An unexpected error prevented automated review of this file.",
+                            rule_id="SYS-BATCH-ERR-001",
+                        )
+                    ],
+                    is_fallback=True,
+                    model_used="batch-error-handler",
+                )
+                results.append((unit, err_result))
+            else:
+                results.append(outcome)
 
         total_wall_time_ms = (time.time() - start_time) * 1000
         return self.aggregate_batch_results(results, total_wall_time_ms)
