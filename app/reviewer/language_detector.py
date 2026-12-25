@@ -93,7 +93,7 @@ class LanguageDetector:
     # All patterns are bounded / single-line to avoid O(N^2) backtracking
     PATTERNS: Dict[str, List[Tuple[str, int]]] = {
         "python": [
-            (r"\bdef\s+[a-zA-Z_]\w*\s*\([^)\n]{0,200}\)\s*:", 4),
+            (r"\bdef\s+[a-zA-Z_]\w*\s*\([^)\n]{0,200}\)(?:\s*->\s*[^:\n]{1,120})?\s*:", 4),
             (r"\b(?:import\s+[a-zA-Z_]|from\s+[a-zA-Z_]\w*\s+import\b)", 3),
             (r"\bclass\s+[a-zA-Z_]\w*(?:\([^)\n]{0,120}\))?\s*:", 3),
             (r"\belif\b", 3),

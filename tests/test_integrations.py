@@ -435,5 +435,43 @@ async def test_webhook_endpoints_security_and_end_to_end(async_client: AsyncClie
             assert gl_ok.status_code == 200
             assert gl_ok.json()["status"] == "processed"
             assert gl_ok.json()["publish_result"]["summary_posted"] is True
+
+            # Malformed webhook metadata & non-object JSON return 400 (never unhandled 500)
+            bad_gh_meta = b'{"action":"opened"}'
+            bad_gh_sig = (
+                "sha256=" + hmac.new(b"gh-wh-secret", bad_gh_meta, hashlib.sha256).hexdigest()
+            )
+            r_gh_400 = await async_client.post(
+                "/api/v1/integrations/webhooks/github",
+                content=bad_gh_meta,
+                headers={
+                    "X-GitHub-Event": "pull_request",
+                    "X-GitHub-Delivery": "del-bad-meta",
+                    "X-Hub-Signature-256": bad_gh_sig,
+                },
+            )
+            assert r_gh_400.status_code == 400
+
+            r_gl_400 = await async_client.post(
+                "/api/v1/integrations/webhooks/gitlab",
+                content=b'{"object_attributes":{"action":"update"}}',
+                headers={
+                    "X-Gitlab-Event": "Merge Request Hook",
+                    "X-Gitlab-Token": "gl-wh-secret",
+                    "X-Gitlab-Event-UUID": "gl-bad-meta",
+                },
+            )
+            assert r_gl_400.status_code == 400
+
+            r_gl_arr = await async_client.post(
+                "/api/v1/integrations/webhooks/gitlab",
+                content=b"[1,2,3]",
+                headers={
+                    "X-Gitlab-Event": "Merge Request Hook",
+                    "X-Gitlab-Token": "gl-wh-secret",
+                    "X-Gitlab-Event-UUID": "gl-bad-arr",
+                },
+            )
+            assert r_gl_arr.status_code == 400
     finally:
         app.dependency_overrides.pop(get_integration_service, None)

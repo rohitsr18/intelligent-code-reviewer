@@ -166,3 +166,15 @@ async def test_review_submit_with_auto_language():
         data = resp.json()
         assert data["language"] == "go"
         assert data["detected_by"] in ("extension", "syntax_heuristic")
+
+
+def test_detect_typed_python_functions_without_filename():
+    detector = LanguageDetector()
+    for snippet in (
+        "def foo(x: int) -> int:\n    return x + 1\n",
+        "async def fetch(url: str) -> Optional[str]:\n    return None\n",
+    ):
+        res = detector.detect(snippet)
+        assert res.detected_language == "python"
+        assert res.detected_by == "syntax_heuristic"
+        assert res.confidence >= 0.7
