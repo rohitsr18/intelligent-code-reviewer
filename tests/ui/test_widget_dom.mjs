@@ -344,3 +344,81 @@ test("widget keyboard nav, star radiogroup glyphs, clearEditor disposal, and XSS
   assert.equal(h.byId.get("code-language").value, "auto");
   assert.equal(h.byId.get("code-input").value, "");
 });
+
+test("Branch 40: fail-closed CSV controls, line-1 indent preservation, safe delete dialog & BQ deferral banner", async () => {
+  let submittedCode = "";
+  let detectCodeLen = 0;
+  const h = createHarness(async (url, init = {}) => {
+    const s = String(url);
+    if (s.includes("/health/ready")) return new Response(JSON.stringify({ status: "ready" }), { status: 200 });
+    if (s.includes("/api/v1/sessions/me")) return new Response("Unauthorized", { status: 401 });
+    if (s.includes("/api/v1/review/detect-language")) {
+      detectCodeLen = JSON.parse(init.body).code.length;
+      return new Response(JSON.stringify({ detected_language: "python", confidence: 0.9, detected_by: "heuristic", is_ambiguous: false }), { status: 200 });
+    }
+    if (s.includes("/api/v1/review/submit")) {
+      submittedCode = JSON.parse(init.body).code;
+      return new Response(
+        JSON.stringify({
+          review_id: "rev-ind",
+          redactions_count: 1,
+          redactions: [{ secret_type: "API_KEY" }],
+          sanitized_code: "    x = '<REDACTED_CREDENTIAL:1>'",
+          pruning_summary: { pruned_files_count: 1, reviewed_files_count: 0, reduction_percentage: 100, tokens_saved_estimate: 50 },
+          analysis: { overall_score: 80, verdict: "COMMENT", summary: "ok", model_used: "mock", findings: [] },
+        }),
+        { status: 201 }
+      );
+    }
+    if (s.includes("/api/v1/privacy/me") && init.method === "DELETE") {
+      return new Response(
+        JSON.stringify({
+          status: "pending_erasure",
+          reviews_deleted: 2,
+          sessions_deleted: 1,
+          profiles_deleted: 1,
+          bigquery: { review_events: { status: "pending_streaming_buffer" } },
+        }),
+        { status: 202 }
+      );
+    }
+    return new Response(JSON.stringify({ items: [], total: 0, has_next: false }), { status: 200 });
+  });
+  await new Promise((r) => setTimeout(r, 30));
+
+  // Fail-closed: 401 keeps CSV upload disabled
+  assert.equal(h.byId.get("rules-csv-input").disabled, true);
+  assert.equal(h.byId.get("upload-rules-btn").disabled, true);
+
+  // Leading indentation on line 1 preserved on submit
+  h.byId.get("code-input").value = "    def indented():\n        return 1";
+  h.byId.get("submit-btn").click();
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(submittedCode, "    def indented():\n        return 1");
+  assert.match(collectText(h.byId.get("analyzer-chips")), /SAST: N\/A/);
+  assert.match(collectText(h.byId.get("alerts-container")), /Inspect Redacted Payload/);
+
+  // Auto-detect caps payload to 16,384 chars
+  h.byId.get("code-input").value = "a".repeat(30000);
+  h.ctx.triggerAutoDetect();
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(detectCodeLen, 16384);
+
+  // Delete confirmation dialog focuses Cancel safely and closes on Escape
+  h.byId.get("delete-data-btn").click();
+  assert.equal(h.byId.get("cancel-delete-btn").focused, true);
+  assert.equal(h.byId.get("confirm-delete-btn").focused, false);
+  h.byId.get("delete-confirm-row").dispatchEvent({ type: "keydown", key: "Escape" });
+  assert.equal(h.byId.get("delete-confirm-row").classList.contains("hidden"), true);
+  assert.equal(h.byId.get("delete-data-btn").focused, true);
+
+  // Confirmed deletion with 202 pending_streaming_buffer shows warn banner and clears editor/growth
+  h.byId.get("growth-langs").textContent = "python";
+  h.byId.get("delete-data-btn").click();
+  h.byId.get("confirm-delete-btn").click();
+  await new Promise((r) => setTimeout(r, 30));
+  assert.match(h.byId.get("history-banner").className, /alert-warn/);
+  assert.match(h.byId.get("history-banner").textContent, /pending streaming-buffer flush/);
+  assert.equal(h.byId.get("code-input").value, "");
+  assert.equal(h.byId.get("growth-langs").textContent, "—");
+});

@@ -49,7 +49,7 @@
         <section class="panel" aria-label="Code submission editor">
           <div class="panel-header">
             <h2 class="panel-title">Code Submission</h2>
-            <div class="preset-row" aria-label="Load sample snippet">
+            <div class="preset-row" role="group" aria-label="Load sample snippet">
               <button type="button" class="btn btn-sm" data-sample="secrets">Secrets Sample</button>
               <button type="button" class="btn btn-sm" data-sample="perf">Perf Sample</button>
               <button type="button" class="btn btn-sm" data-sample="multidiff">Diff Sample</button>
@@ -84,9 +84,12 @@
                 <option value="json">JSON</option>
                 <option value="toml">TOML</option>
                 <option value="bash">Shell / Bash</option>
+                <option value="shell">Shell</option>
+                <option value="ini">INI</option>
                 <option value="kotlin">Kotlin</option>
                 <option value="swift">Swift</option>
                 <option value="markdown">Markdown</option>
+                <option value="text">Plain Text</option>
               </select>
             </div>
 
@@ -158,7 +161,7 @@
           </div>
 
           <div class="privacy-note">
-            <strong>Privacy Notice:</strong> Local regex and entropy redaction attempts to mask credentials and PII before AI calls. Do not submit regulated production secrets or unauthorized third-party code. Automated reviews do not replace human peer approval.
+            <strong>Privacy Notice:</strong> Server-side regex and entropy redaction attempts to mask credentials and PII after HTTPS upload and before AI calls. Do not submit regulated production secrets or unauthorized third-party code. Automated reviews do not replace human peer approval.
           </div>
 
           <div id="studio-error-banner" class="alert alert-danger hidden" role="alert"></div>
@@ -313,8 +316,8 @@
             </select>
           </div>
         </div>
-        <div id="delete-confirm-row" class="alert alert-danger hidden" role="alertdialog" aria-label="Confirm data deletion">
-          <span>Permanently delete all your stored reviews, sessions, growth profile, and analytics telemetry? </span>
+        <div id="delete-confirm-row" class="alert alert-danger hidden" role="alertdialog" aria-label="Confirm data deletion" aria-describedby="delete-confirm-desc">
+          <span id="delete-confirm-desc">Permanently delete all your stored reviews, sessions, growth profile, and analytics telemetry? </span>
           <button type="button" id="confirm-delete-btn" class="btn btn-sm btn-danger">Confirm Delete</button>
           <button type="button" id="cancel-delete-btn" class="btn btn-sm">Cancel</button>
         </div>
@@ -381,8 +384,8 @@
         <div class="panel-header">
           <h2 class="panel-title">Active Team Rules</h2>
           <div id="rules-upload-controls" class="meta-chips">
-            <input type="file" id="rules-csv-input" accept=".csv" aria-label="Upload team rules CSV">
-            <button type="button" id="upload-rules-btn" class="btn btn-sm btn-primary">Upload CSV</button>
+            <input type="file" id="rules-csv-input" accept=".csv" aria-label="Upload team rules CSV" disabled>
+            <button type="button" id="upload-rules-btn" class="btn btn-sm btn-primary" disabled>Upload CSV</button>
           </div>
         </div>
         <p id="rules-role-note" class="hint-text hidden">CSV rule uploads require Reviewer or Admin role.</p>

@@ -44,6 +44,12 @@ html {
   scroll-padding-top: 7.5rem;
 }
 
+@media (max-width: 640px) {
+  html {
+    scroll-padding-top: 10.5rem;
+  }
+}
+
 html, body {
   margin: 0;
   padding: 0;
@@ -84,6 +90,14 @@ body {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.header-status-group .badge {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .sr-only {
@@ -348,6 +362,11 @@ textarea.code-editor {
   tab-size: 4;
 }
 
+.drop-zone {
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+}
+
 .drop-zone.is-dragover {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
@@ -396,8 +415,8 @@ textarea.code-editor {
 
 .btn-danger {
   background: var(--danger-soft);
-  border-color: rgba(251, 113, 133, 0.45);
-  color: var(--danger);
+  border-color: #fb7185;
+  color: #fecdd3;
 }
 
 .btn-sm {
@@ -438,10 +457,10 @@ textarea.code-editor {
   color: var(--text-primary);
 }
 
-.alert-ok { background: var(--ok-soft); border-color: rgba(52, 211, 153, 0.4); color: #d1fae5; }
-.alert-warn { background: var(--warn-soft); border-color: rgba(251, 191, 36, 0.45); color: #fef3c7; }
-.alert-danger { background: var(--danger-soft); border-color: rgba(251, 113, 133, 0.45); color: #ffe4e6; }
-.alert-info { background: var(--info-soft); border-color: rgba(56, 189, 248, 0.4); color: #e0f2fe; }
+.alert-ok { background: var(--ok-soft); border-color: #34d399; color: #d1fae5; }
+.alert-warn { background: var(--warn-soft); border-color: #fbbf24; color: #fef3c7; }
+.alert-danger { background: var(--danger-soft); border-color: #fb7185; color: #ffe4e6; }
+.alert-info { background: var(--info-soft); border-color: #38bdf8; color: #e0f2fe; }
 
 /* Score & HUD */
 .empty-state {
@@ -575,9 +594,10 @@ textarea.code-editor {
 
 .progress-track {
   width: 100%;
-  height: 6px;
+  height: 8px;
   border-radius: 999px;
-  background: #5b6b82;
+  background: #1e293b;
+  border: 1px solid #64748b;
   overflow: hidden;
 }
 
@@ -691,8 +711,22 @@ textarea.code-editor {
   color: #94a3b8;
   font-size: 1.3rem;
   cursor: pointer;
+  min-width: 44px;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   padding: 0.1rem 0.2rem;
   line-height: 1;
+}
+
+@media (pointer: coarse) {
+  .btn-sm,
+  .tab-btn {
+    min-height: 44px;
+    padding-top: 0.55rem;
+    padding-bottom: 0.55rem;
+  }
 }
 
 .star-btn.is-active {
@@ -777,14 +811,68 @@ th {
   .report-actions,
   #star-rating,
   #feedback-comment-container,
+  #delete-confirm-row,
+  #rules-upload-controls,
+  section[aria-label="Code submission editor"],
   .app-footer {
     display: none !important;
   }
 
-  body, .panel, .finding-card, .hud, .cat-card {
+  body,
+  .panel,
+  .finding-card,
+  .hud,
+  .cat-card,
+  .triage-card,
+  .kpi-card,
+  .accordion-btn,
+  .accordion-body,
+  .alert,
+  .alert-ok,
+  .alert-warn,
+  .alert-danger,
+  .alert-info,
+  .badge,
+  .verdict-pill,
+  .sev-pill,
+  .sev-critical,
+  .sev-high,
+  .sev-medium,
+  .sev-low,
+  .sev-info,
+  .code-block,
+  .hint-text,
+  .growth-link,
+  th,
+  td {
     background: #fff !important;
-    color: #000 !important;
-    border-color: #999 !important;
+    color: #111 !important;
+    border-color: #555 !important;
+  }
+
+  .alert-danger,
+  .sev-critical,
+  .sev-high {
+    border-left: 4px solid #111 !important;
+    font-weight: 700 !important;
+  }
+
+  .alert-warn,
+  .sev-medium {
+    border-left: 3px dashed #333 !important;
+  }
+
+  .alert-ok {
+    border-left: 3px solid #555 !important;
+  }
+
+  .progress-track {
+    background: #e5e7eb !important;
+    border: 1px solid #333 !important;
+  }
+
+  .progress-fill {
+    background: #111 !important;
   }
 
   .studio-grid {
