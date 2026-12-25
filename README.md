@@ -112,6 +112,17 @@ Python, JavaScript, TypeScript, Go, Rust, Java, C++, C, C#, Kotlin, Swift, PHP, 
 | `POST` | `/api/v1/rules/upload-csv` | Upload validated UTF-8 team rules CSV (admin/reviewer). |
 | `GET` | `/api/v1/privacy/export` | Export caller's stored Firestore & BigQuery data as JSON (GDPR Art. 15/20). |
 | `DELETE` | `/api/v1/privacy/me` | Erase caller's Firestore records, clear cache, delete BigQuery telemetry, and anonymize rule creator (GDPR Art. 17). |
+| `GET` | `/api/v1/integrations/status` | Report configured GitHub App / GitLab integration status (no secrets exposed). |
+| `POST` | `/api/v1/integrations/webhooks/github` | Signed GitHub App webhook posting inline PR comments (HMAC-SHA256 + replay guard). |
+| `POST` | `/api/v1/integrations/webhooks/gitlab` | Verified GitLab webhook posting inline MR discussions (constant-time token + replay guard). |
+| `POST` | `/api/v1/autofix/plan` | Build and verify a multi-step Auto-PR patch plan for a stored review. |
+| `POST` | `/api/v1/autofix/create-pr` | Open an isolated Draft PR/MR for AST/JSON-verified fixes (reviewer/admin, opt-in). |
+| `GET` | `/api/v1/adapters` | List Vertex AI Model Garden enterprise adapters (masks URI/creator for non-admins). |
+| `POST` | `/api/v1/adapters/datasets/build` | Curate IP-attested, DLP-scrubbed, prompt-guarded tuning JSONL (admin only). |
+| `POST` | `/api/v1/adapters/jobs` | Validate or submit a Vertex AI supervised tuning job (admin only, opt-in). |
+| `POST` | `/api/v1/adapters/{adapter_id}/evaluate` | Record adapter evaluation metrics against promotion gate thresholds (admin only). |
+| `POST` | `/api/v1/adapters/{adapter_id}/promote` | Promote an eval-passed enterprise adapter to active routing (admin only). |
+| `POST` | `/api/v1/adapters/{adapter_id}/rollback` | Roll back an active adapter to previous approved version or base model (admin only). |
 | `GET` | `/health` | Service health alias (minimal disclosure). |
 | `GET` | `/health/live` | Liveness probe. |
 | `GET` | `/health/ready` | Readiness probe (version and status). |
@@ -175,6 +186,8 @@ Production deployments must use **Vertex AI IAM/ADC**, **Google Cloud IAP behind
 - [Third-Party Notices](THIRD_PARTY_NOTICES.md)
 - [Deployment Runbook](docs/DEPLOYMENT_RUNBOOK.md)
 - [Looker Studio Setup Guide](docs/LOOKER_STUDIO_SETUP.md)
+- [Enterprise Features Guide](docs/ENTERPRISE_FEATURES.md)
+- [VS Code & Cloud Shell Extension](extensions/vscode-code-sarathi/README.md)
 - [Contributing Guide](CONTRIBUTING.md)
 - [Code of Conduct](CODE_OF_CONDUCT.md)
 - [Changelog](CHANGELOG.md)
