@@ -6,6 +6,7 @@ to prune SVGs (XSS vector), symlinks, or renames from source files, and scanning
 pruned lockfiles linearly for suspicious supply-chain URLs or integrity removals.
 """
 
+import posixpath
 import re
 from pathlib import PurePosixPath
 from typing import List, Optional, Pattern, Set, Tuple
@@ -39,23 +40,28 @@ class PrunedDiffResult(BaseModel):
     reduction_percentage: float
 
 
-# Linear (no leading \s*.*) URL scanner matching insecure or non-standard dependency sources
+# Linear URL scanner matching insecure or non-standard dependency sources (incl. file:/// & github:)
 _LOCKFILE_SUSPICIOUS_URL_RE = re.compile(
-    r"""(?i)(?:http://[^\s"'\\]+|git\+(?:ssh|http|https)://[^\s"'\\]+|git://[^\s"'\\]+|ssh://[^\s"'\\]+|ftp://[^\s"'\\]+|file:\.\.?/[^\s"'\\]*)"""
+    r"""(?i)(?:http://[^\s"'\\]+|git\+(?:ssh|http|https)://[^\s"'\\]+|git://[^\s"'\\]+|ssh://[^\s"'\\]+|ftp://[^\s"'\\]+|file:(?:///|\.\.?/)[^\s"'\\]*|"(?:github|link|portal):[^\s"']+)"""
 )
-_LOCKFILE_INTEGRITY_RE = re.compile(r'(?i)"integrity"\s*:\s*"(?:sha\d+-|md5-)')
+_LOCKFILE_INTEGRITY_RE = re.compile(
+    r"""(?i)(?:"integrity"\s*:\s*"(?:sha\d+-|md5-)|integrity\s+(?:sha\d+-|md5-)|integrity:\s*(?:sha\d+-|md5-)|checksum\s*=\s*"|h1:[A-Za-z0-9+/=]{20,})"""
+)
+_LOCKFILE_WEAK_HASH_RE = re.compile(r"(?i)(?:sha1-|md5-)")
+_LOCKFILE_STRONG_HASH_RE = re.compile(r"(?i)sha(?:256|384|512)-")
 _UNICODE_ESCAPE_RE = re.compile(r"\\u([0-9a-fA-F]{4})")
 _MAX_WARNINGS_PER_LOCKFILE = 10
 
 
 def _decode_json_escapes_safe(line: str) -> str:
-    """Best-effort decode of \\uXXXX escapes inside lockfile lines (prevents ht\\u0074p:// bypass)."""
-    if "\\u" not in line:
-        return line
+    """Best-effort decode of \\/ and \\uXXXX escapes inside lockfile lines."""
+    decoded = line.replace("\\/", "/") if "\\/" in line else line
+    if "\\u" not in decoded:
+        return decoded
     try:
-        return _UNICODE_ESCAPE_RE.sub(lambda m: chr(int(m.group(1), 16)), line)
+        return _UNICODE_ESCAPE_RE.sub(lambda m: chr(int(m.group(1), 16)), decoded)
     except Exception:
-        return line
+        return decoded
 
 
 class DiffPruner:
@@ -128,12 +134,20 @@ class DiffPruner:
 
     def should_prune_file(self, filename: str) -> Tuple[bool, Optional[str]]:
         """Determines if a file path qualifies for pruning from LLM evaluation."""
-        clean_name = filename.strip().replace("\\", "/").lower()
-        if not clean_name:
+        raw_name = filename.strip().replace("\\", "/")
+        if not raw_name:
+            return False, None
+        # Refuse to prune path-traversal or protected CI/IaC paths (e.g. dist/../src/auth.py)
+        if "/../" in raw_name or raw_name.startswith("../"):
+            return False, None
+        clean_name = posixpath.normpath(raw_name).lower()
+        if clean_name in (".", "..") or clean_name.startswith("../"):
             return False, None
         path_obj = PurePosixPath(clean_name)
         basename = path_obj.name
         dir_parts = path_obj.parts[:-1]
+        if any(p in (".github", ".circleci", "terraform", "k8s", "helm") for p in dir_parts):
+            return False, None
 
         if basename in self.LOCKFILES:
             return True, "Lockfile (auto-generated dependency tree)"
@@ -183,6 +197,8 @@ class DiffPruner:
         warnings: List[str] = []
         removed_integrity = 0
         added_integrity = 0
+        removed_strong = 0
+        added_weak = 0
         for ln in lines:
             if ln.startswith("+") and not ln.startswith(("+++ b/", "+++ /dev/null")):
                 decoded = _decode_json_escapes_safe(ln[1:])
@@ -194,10 +210,19 @@ class DiffPruner:
                         break
                 if _LOCKFILE_INTEGRITY_RE.search(decoded):
                     added_integrity += 1
+                    if _LOCKFILE_WEAK_HASH_RE.search(decoded):
+                        added_weak += 1
             elif ln.startswith("-") and not ln.startswith(("--- a/", "--- /dev/null")):
-                if _LOCKFILE_INTEGRITY_RE.search(ln[1:]):
+                decoded_rem = _decode_json_escapes_safe(ln[1:])
+                if _LOCKFILE_INTEGRITY_RE.search(decoded_rem):
                     removed_integrity += 1
+                    if _LOCKFILE_STRONG_HASH_RE.search(decoded_rem):
+                        removed_strong += 1
 
+        if removed_strong > 0 and added_weak > 0 and len(warnings) < _MAX_WARNINGS_PER_LOCKFILE:
+            warnings.append(
+                f"Lockfile '{fname}' downgraded strong integrity hash (sha256/384/512) to weak hash (sha1/md5)."
+            )
         if removed_integrity > added_integrity and len(warnings) < _MAX_WARNINGS_PER_LOCKFILE:
             warnings.append(
                 f"Lockfile '{fname}' removed {removed_integrity - added_integrity} integrity hash(es) without replacement."

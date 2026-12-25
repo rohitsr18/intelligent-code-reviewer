@@ -192,18 +192,45 @@ class BatchReviewEngine:
                 return True
         return False
 
-    def classify_file_unit(self, filename: str, content: str) -> Tuple[bool, Optional[str]]:
-        """Only fast-paths pure documentation and non-sensitive lightweight config edits."""
+    def classify_file_unit(
+        self,
+        filename: str,
+        content: str,
+        *,
+        is_symlink: bool = False,
+        is_binary: bool = False,
+    ) -> Tuple[bool, Optional[str]]:
+        """Only fast-paths pure documentation and non-sensitive additive lightweight config edits."""
+        if is_symlink or is_binary:
+            return False, None
         fname_lower = filename.strip().replace("\\", "/").lower()
+        basename = PurePosixPath(fname_lower).name
         _, ext = os.path.splitext(fname_lower)
 
-        if self._is_security_sensitive_path(fname_lower):
+        if self._is_security_sensitive_path(fname_lower) or basename in (
+            ".yarnrc.yml",
+            "composer.json",
+            "compose.yaml",
+            "compose.yml",
+            "gemini.md",
+            "copilot-instructions.md",
+        ):
+            return False, None
+        if basename.endswith(".tf.json"):
             return False, None
 
         lines = split_lines_lf(content)
         added_lines = extract_added_lines(lines)
-        raw_added_lower = " ".join(added_lines).lower()
-        if any(kw in raw_added_lower for kw in self.RISK_KEYWORDS):
+        removed_lines = [
+            ln[1:]
+            for ln in lines
+            if ln.startswith("-") and not ln.startswith(("--- a/", "--- /dev/null"))
+        ]
+        # Never fast-path deletions of config/policy lines
+        if removed_lines:
+            return False, None
+        raw_changed_lower = " ".join(added_lines + removed_lines).lower()
+        if any(kw in raw_changed_lower for kw in self.RISK_KEYWORDS):
             return False, None
 
         # 1. Pure documentation fast-path (excluding agent instruction files checked above)
@@ -253,7 +280,12 @@ class BatchReviewEngine:
         for parsed in parsed_files:
             fname = parsed.display_path or "unknown.txt"
             fcontent = "\n".join(parsed.lines)
-            is_fast, reason = self.classify_file_unit(fname, fcontent)
+            is_fast, reason = self.classify_file_unit(
+                fname,
+                fcontent,
+                is_symlink=parsed.is_symlink,
+                is_binary=parsed.is_binary,
+            )
             units.append(
                 FileDiffUnit(
                     filename=fname,
@@ -341,7 +373,7 @@ class BatchReviewEngine:
             wrapped_unit = unit_guard.inspect_and_wrap(
                 code=unit.diff_content,
                 language=unit.language,
-                context=safe_ctx or "",
+                context=f"{safe_name}\n{safe_ctx or ''}".strip(),
             )
 
             # High-risk injection (>= 0.9) blocks the LLM call and returns a warning finding
@@ -553,20 +585,35 @@ class BatchReviewEngine:
                 )
             )
 
-        # Enforce hard max_files_per_diff cap to prevent LLM cost amplification
+        # Enforce hard max_files_per_diff cap — prioritize executable/security files over docs/fast-path
         if len(units) > self.max_files_per_diff:
+            prioritized = sorted(
+                enumerate(units),
+                key=lambda item: (
+                    1 if item[1].is_fast_path else 0,
+                    0 if self._is_security_sensitive_path(item[1].filename.lower()) else 1,
+                    item[0],
+                ),
+            )
+            kept_idx = {idx for idx, _ in prioritized[: self.max_files_per_diff]}
+            kept_units = [u for idx, u in enumerate(units) if idx in kept_idx]
+            skipped_units = [u for idx, u in enumerate(units) if idx not in kept_idx]
             skipped_names = [
-                self._sanitizer.sanitize_metadata(u.filename) or u.filename
-                for u in units[self.max_files_per_diff :]
+                self._sanitizer.sanitize_metadata(u.filename) or u.filename for u in skipped_units
             ]
-            units = units[: self.max_files_per_diff]
+            skipped_exec = any(not u.is_fast_path for u in skipped_units)
+            units = kept_units
             extra_findings.append(
                 ReviewFinding(
-                    category=FindingCategory.MAINTAINABILITY,
-                    severity=FindingSeverity.MEDIUM,
+                    category=(
+                        FindingCategory.SECURITY
+                        if skipped_exec
+                        else FindingCategory.MAINTAINABILITY
+                    ),
+                    severity=FindingSeverity.HIGH if skipped_exec else FindingSeverity.MEDIUM,
                     title="Diff File Limit Reached",
                     description=(
-                        f"Only the first {self.max_files_per_diff} file(s) were reviewed; "
+                        f"Only {self.max_files_per_diff} prioritized file(s) were reviewed; "
                         f"{len(skipped_names)} additional file(s) were skipped ({', '.join(skipped_names[:5])})."
                     ),
                     rule_id="SYS-BATCH-LIMIT-001",
@@ -592,8 +639,12 @@ class BatchReviewEngine:
         results: List[Tuple[FileDiffUnit, ReviewAnalysisResult]] = []
         for unit, outcome in zip(units, raw_results):
             if isinstance(outcome, BaseException):
-                safe_name = self._sanitizer.sanitize_metadata(unit.filename) or "file"
-                logger.exception(
+                safe_name = (
+                    (self._sanitizer.sanitize_metadata(unit.filename) or "file")
+                    .replace("\r", " ")
+                    .replace("\n", " ")
+                )
+                logger.error(
                     "Batch review failed for file=%s (%s)", safe_name, type(outcome).__name__
                 )
                 err_result = ReviewAnalysisResult(

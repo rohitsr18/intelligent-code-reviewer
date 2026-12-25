@@ -55,6 +55,27 @@ SUPPORTED_GEMINI_35_PLUS_MODELS = VALID_STABLE_GEMINI_MODELS
 is_gemini_35_plus = is_valid_gemini_model
 
 
+def _strip_trailing_json_string(text: str) -> Optional[Tuple[int, int]]:
+    """Finds the start index of a trailing JSON string literal in O(N) without regex ReDoS."""
+    end = len(text) - 1
+    while end >= 0 and text[end].isspace():
+        end -= 1
+    if end < 0 or text[end] != '"':
+        return None
+    i = end - 1
+    while i >= 0:
+        if text[i] == '"':
+            bs = 0
+            j = i - 1
+            while j >= 0 and text[j] == "\\":
+                bs += 1
+                j -= 1
+            if bs % 2 == 0:
+                return i, end
+        i -= 1
+    return None
+
+
 def repair_truncated_json_with_status(raw: str) -> Tuple[str, bool]:
     """Repairs partially truncated JSON strings and reports whether recovery occurred."""
     if not raw or not isinstance(raw, str):
@@ -128,37 +149,47 @@ def repair_truncated_json_with_status(raw: str) -> Tuple[str, bool]:
             repaired = trimmed[:-1]
         elif trimmed.endswith(":"):
             repaired = trimmed[:-1].rstrip()
-            if repaired.endswith('"'):
-                m_key = re.search(r',?\s*"(?:\\.|[^"\\])*"\s*$', repaired)
-                if m_key:
-                    repaired = repaired[: m_key.start()]
+            span = _strip_trailing_json_string(repaired)
+            if span is not None:
+                start_q = span[0] - 1
+                while start_q >= 0 and repaired[start_q].isspace():
+                    start_q -= 1
+                if start_q >= 0 and repaired[start_q] == ",":
+                    repaired = repaired[:start_q]
+                else:
+                    repaired = repaired[: span[0]]
         elif trimmed.endswith('"'):
-            # Check whether this string is a dangling object key with no colon (e.g. `{"a":1, "fin"`)
-            m_dangling = re.search(r'([,{]\s*)"(?:\\.|[^"\\])*"\s*$', trimmed)
-            if m_dangling and m_dangling.group(1).lstrip().startswith("{"):
-                repaired = trimmed[: m_dangling.start() + 1]
-            elif m_dangling and m_dangling.group(1).lstrip().startswith(","):
-                # Inside an object (not an array) a comma-followed key without colon is dangling
-                depth_obj = []
-                in_s = False
-                esc = False
-                for ch in trimmed[: m_dangling.start()]:
-                    if in_s:
-                        if esc:
-                            esc = False
-                        elif ch == "\\":
-                            esc = True
-                        elif ch == '"':
-                            in_s = False
+            # Check whether this string is a dangling object key with no colon (O(N) backward scan)
+            span = _strip_trailing_json_string(trimmed)
+            if span is not None:
+                prev = span[0] - 1
+                while prev >= 0 and trimmed[prev].isspace():
+                    prev -= 1
+                if prev >= 0 and trimmed[prev] == "{":
+                    repaired = trimmed[: prev + 1]
+                elif prev >= 0 and trimmed[prev] == ",":
+                    depth_obj = []
+                    in_s = False
+                    esc = False
+                    for ch in trimmed[:prev]:
+                        if in_s:
+                            if esc:
+                                esc = False
+                            elif ch == "\\":
+                                esc = True
+                            elif ch == '"':
+                                in_s = False
+                        else:
+                            if ch == '"':
+                                in_s = True
+                            elif ch in ("{", "["):
+                                depth_obj.append(ch)
+                            elif ch in ("}", "]") and depth_obj:
+                                depth_obj.pop()
+                    if depth_obj and depth_obj[-1] == "{":
+                        repaired = trimmed[:prev]
                     else:
-                        if ch == '"':
-                            in_s = True
-                        elif ch in ("{", "["):
-                            depth_obj.append(ch)
-                        elif ch in ("}", "]") and depth_obj:
-                            depth_obj.pop()
-                if depth_obj and depth_obj[-1] == "{":
-                    repaired = trimmed[: m_dangling.start()]
+                        break
                 else:
                     break
             else:
@@ -223,6 +254,8 @@ def canonicalize_review_result(result: ReviewAnalysisResult) -> ReviewAnalysisRe
             f.line_end or 0,
             str(f.category),
             str(f.severity),
+            f.rule_id or "",
+            (f.description or "")[:120].strip().lower(),
         )
         if sig not in seen_findings:
             seen_findings.add(sig)
@@ -274,6 +307,14 @@ def canonicalize_review_result(result: ReviewAnalysisResult) -> ReviewAnalysisRe
     elif result.high_count > 0:
         result.overall_score = min(result.overall_score, 70)
         result.verdict = "REQUEST_CHANGES"
+    elif result.is_fallback:
+        result.overall_score = min(result.overall_score, 75)
+        if not result.verdict or result.verdict == "APPROVE":
+            result.verdict = "COMMENT"
+        if not result.verdict_rationale:
+            result.verdict_rationale = (
+                "AI review service unavailable; fallback heuristic review cannot grant APPROVE."
+            )
     elif result.is_truncated:
         result.overall_score = min(result.overall_score, 75)
         if not result.verdict or result.verdict == "APPROVE":
@@ -904,14 +945,6 @@ class GeminiReviewEngine(BaseReviewEngine):
             res.summary = "[Fallback Review] AI SDK unavailable; deterministic local heuristic review generated."
             return canonicalize_review_result(res)
 
-        candidate_models = []
-        if (
-            model is None
-            and self._discovered_working_model
-            and not self._is_model_unavailable(self._discovered_working_model)
-        ):
-            candidate_models.append(self._discovered_working_model)
-
         primary_model = effective_gemini_model or DEFAULT_GEMINI_MODEL
         if not is_valid_gemini_model(primary_model):
             logger.warning(
@@ -921,8 +954,17 @@ class GeminiReviewEngine(BaseReviewEngine):
             )
             primary_model = DEFAULT_GEMINI_MODEL
 
-        if primary_model not in candidate_models and not self._is_model_unavailable(primary_model):
+        # Always prefer primary_model whenever healthy/TTL-expired to avoid permanent downgrade
+        candidate_models = []
+        if not self._is_model_unavailable(primary_model):
             candidate_models.append(primary_model)
+        if (
+            model is None
+            and self._discovered_working_model
+            and self._discovered_working_model not in candidate_models
+            and not self._is_model_unavailable(self._discovered_working_model)
+        ):
+            candidate_models.append(self._discovered_working_model)
 
         for fallback_model in VALID_STABLE_GEMINI_MODELS:
             if fallback_model not in candidate_models and not self._is_model_unavailable(
@@ -948,7 +990,7 @@ class GeminiReviewEngine(BaseReviewEngine):
             while attempt < max_retries:
                 try:
                     base_max_tokens = max(self.settings.gemini_max_output_tokens, 8192)
-                    current_max_tokens = min(base_max_tokens * (attempt + 1), 16384)
+                    current_max_tokens = min(base_max_tokens * (attempt + 1), 65536)
 
                     config_kwargs: Dict[str, Any] = {
                         "system_instruction": SYSTEM_INSTRUCTION,
@@ -1122,8 +1164,14 @@ class GeminiReviewEngine(BaseReviewEngine):
                         await asyncio.sleep(backoff)
 
             if not model_not_found and last_exception:
+                last_status = getattr(last_exception, "code", None) or getattr(
+                    last_exception, "status_code", None
+                )
+                if last_status in _NON_RETRYABLE_STATUS_CODES:
+                    break
                 err_str = str(last_exception).lower()
-                if any(
+                is_timeout = isinstance(last_exception, (asyncio.TimeoutError, TimeoutError))
+                if is_timeout or any(
                     tok in err_str
                     for tok in (
                         "json",
