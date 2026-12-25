@@ -1,14 +1,22 @@
 """Intelligent Diff Pruner & Token Optimizer.
 
-Automatically detects, classifies, and prunes generated lockfiles, minified bundles,
-vendored directories (strict path-segment matching), and binary assets from git diffs,
-while preserving source files and scanning pruned lockfiles for suspicious registry URLs.
+Uses the hardened shared git diff parser to prune lockfiles, minified bundles,
+vendored directories (exact path segments), and binary assets — while refusing
+to prune SVGs (XSS vector), symlinks, or renames from source files, and scanning
+pruned lockfiles linearly for suspicious supply-chain URLs or integrity removals.
 """
 
+import json
 import re
 from pathlib import PurePosixPath
-from typing import List, Optional, Set, Tuple
+from typing import List, Optional, Pattern, Set, Tuple
 from pydantic import BaseModel, Field
+
+from app.reviewer.diff_utils import (
+    ParsedDiffFile,
+    split_lines_lf,
+    split_unified_diff,
+)
 
 
 class PrunedFileInfo(BaseModel):
@@ -31,13 +39,27 @@ class PrunedDiffResult(BaseModel):
     reduction_percentage: float
 
 
-_SUSPICIOUS_LOCKFILE_URL_RE = re.compile(
-    r"""(?i)^\+\s*.*(?:http://[^\s"']+|git\+(?:ssh|http)://[^\s"']+)"""
+# Linear (no leading \s*.*) URL scanner matching insecure or non-standard dependency sources
+_LOCKFILE_SUSPICIOUS_URL_RE = re.compile(
+    r"""(?i)(?:http://[^\s"'\\]+|git\+(?:ssh|http|https)://[^\s"'\\]+|git://[^\s"'\\]+|ssh://[^\s"'\\]+|ftp://[^\s"'\\]+|file:\.\.?/[^\s"'\\]*)"""
 )
+_LOCKFILE_INTEGRITY_RE = re.compile(r'(?i)"integrity"\s*:\s*"(?:sha\d+-|md5-)')
+_UNICODE_ESCAPE_RE = re.compile(r"\\u([0-9a-fA-F]{4})")
+_MAX_WARNINGS_PER_LOCKFILE = 10
+
+
+def _decode_json_escapes_safe(line: str) -> str:
+    """Best-effort decode of \\uXXXX escapes inside lockfile lines (prevents ht\\u0074p:// bypass)."""
+    if "\\u" not in line:
+        return line
+    try:
+        return _UNICODE_ESCAPE_RE.sub(lambda m: chr(int(m.group(1), 16)), line)
+    except Exception:
+        return line
 
 
 class DiffPruner:
-    """Git differential parser and token optimization engine with path-segment matching."""
+    """Git differential parser and token optimization engine."""
 
     LOCKFILES: Set[str] = {
         "package-lock.json",
@@ -62,13 +84,13 @@ class DiffPruner:
         ".chunk.css",
     }
 
+    # Note: .svg intentionally excluded because SVGs can contain executable <script> XSS payloads
     NON_SOURCE_EXTENSIONS: Set[str] = {
         ".png",
         ".jpg",
         ".jpeg",
         ".gif",
         ".ico",
-        ".svg",
         ".webp",
         ".pdf",
         ".zip",
@@ -86,7 +108,6 @@ class DiffPruner:
         ".dylib",
     }
 
-    # Matched ONLY against complete directory path segments (never substrings like 'rebuild/')
     VENDOR_DIR_NAMES: Set[str] = {
         "node_modules",
         "vendor",
@@ -101,40 +122,87 @@ class DiffPruner:
     }
 
     def __init__(self, custom_exclude_patterns: Optional[List[str]] = None) -> None:
-        self.custom_excludes = custom_exclude_patterns or []
+        self._compiled_excludes: List[Tuple[str, Pattern[str]]] = []
+        for pat in custom_exclude_patterns or []:
+            self._compiled_excludes.append((pat, re.compile(pat)))
 
     def should_prune_file(self, filename: str) -> Tuple[bool, Optional[str]]:
-        """Determines if a file should be pruned from LLM evaluation."""
+        """Determines if a file path qualifies for pruning from LLM evaluation."""
         clean_name = filename.strip().replace("\\", "/").lower()
+        if not clean_name:
+            return False, None
         path_obj = PurePosixPath(clean_name)
         basename = path_obj.name
         dir_parts = path_obj.parts[:-1]
 
-        # 1. Check lockfiles
         if basename in self.LOCKFILES:
             return True, "Lockfile (auto-generated dependency tree)"
 
-        # 2. Check vendor/build directories by exact path segment only
         for part in dir_parts:
             if part in self.VENDOR_DIR_NAMES:
                 return True, f"Vendored dependency in {part}"
 
-        # 3. Check minified / compiled bundles
         for m_ext in self.MINIFIED_EXTENSIONS:
             if clean_name.endswith(m_ext):
                 return True, f"Compiled / minified bundle ({m_ext})"
 
-        # 4. Check binary & media assets
         for b_ext in self.NON_SOURCE_EXTENSIONS:
             if clean_name.endswith(b_ext):
                 return True, f"Non-code media/asset ({b_ext})"
 
-        # 5. Check custom user exclusions
-        for pat in self.custom_excludes:
-            if re.search(pat, clean_name):
-                return True, f"Matches custom exclusion: {pat}"
+        for raw_pat, compiled in self._compiled_excludes:
+            if compiled.search(clean_name):
+                return True, f"Matches custom exclusion: {raw_pat}"
 
         return False, None
+
+    def _should_prune_parsed(self, parsed: ParsedDiffFile) -> Tuple[bool, Optional[str]]:
+        fname = parsed.display_path
+        if not fname:
+            return False, None
+
+        # Never prune symlinks (mode 120000) — target swap can bypass review
+        if parsed.is_symlink:
+            return False, None
+
+        # Always prune genuine git binary patches (covers .pkl, .wasm, .sqlite, .jar, .pyc)
+        if parsed.is_binary:
+            return True, "Binary patch"
+
+        # Refuse to prune if renamed from an active source file into a pruned dir/extension
+        if parsed.a_path and parsed.b_path and parsed.a_path != parsed.b_path:
+            a_prune, _ = self.should_prune_file(parsed.a_path)
+            b_prune, b_reason = self.should_prune_file(parsed.b_path)
+            if not a_prune and b_prune:
+                return False, None
+            return b_prune, b_reason
+
+        return self.should_prune_file(fname)
+
+    def _scan_lockfile_warnings(self, fname: str, lines: List[str]) -> List[str]:
+        warnings: List[str] = []
+        removed_integrity = 0
+        added_integrity = 0
+        for ln in lines:
+            if ln.startswith("+") and not ln.startswith(("+++ b/", "+++ /dev/null")):
+                decoded = _decode_json_escapes_safe(ln[1:])
+                if _LOCKFILE_SUSPICIOUS_URL_RE.search(decoded):
+                    warnings.append(
+                        f"Suspicious non-HTTPS, git, ssh, or file dependency URL added in lockfile '{fname}'"
+                    )
+                    if len(warnings) >= _MAX_WARNINGS_PER_LOCKFILE:
+                        break
+                if _LOCKFILE_INTEGRITY_RE.search(decoded):
+                    added_integrity += 1
+            elif ln.startswith("-") and not ln.startswith(("--- a/", "--- /dev/null")):
+                if _LOCKFILE_INTEGRITY_RE.search(ln[1:]):
+                    removed_integrity += 1
+
+        if removed_integrity > added_integrity and len(warnings) < _MAX_WARNINGS_PER_LOCKFILE:
+            warnings.append(
+                f"Lockfile '{fname}' removed {removed_integrity - added_integrity} integrity hash(es) without replacement."
+            )
+        return warnings
 
     def prune_diff(self, raw_diff: str) -> PrunedDiffResult:
         """Parses a unified git diff and strips generated, vendor, and lockfile blocks."""
@@ -150,34 +218,9 @@ class DiffPruner:
                 reduction_percentage=0.0,
             )
 
-        original_lines = raw_diff.splitlines()
+        original_lines = split_lines_lf(raw_diff)
         original_line_count = len(original_lines)
-
-        file_chunks: List[Tuple[str, List[str]]] = []
-        current_file: Optional[str] = None
-        current_lines: List[str] = []
-
-        diff_header_regex = re.compile(r"^diff --git a/(.*?) b/(.*)$")
-        alt_header_regex = re.compile(r"^\+\+\+ b/(.*)$")
-
-        for line in original_lines:
-            match = diff_header_regex.match(line)
-            if match:
-                if current_file is not None:
-                    file_chunks.append((current_file, current_lines))
-                current_file = match.group(2)
-                current_lines = [line]
-                continue
-
-            if current_file is None:
-                alt_match = alt_header_regex.match(line)
-                if alt_match:
-                    current_file = alt_match.group(1)
-
-            current_lines.append(line)
-
-        if current_file is not None:
-            file_chunks.append((current_file, current_lines))
+        file_chunks = split_unified_diff(raw_diff)
 
         if not file_chunks:
             return PrunedDiffResult(
@@ -197,31 +240,26 @@ class DiffPruner:
         pruned_files: List[PrunedFileInfo] = []
         supply_chain_warnings: List[str] = []
 
-        for fname, lines in file_chunks:
-            should_prune, reason = self.should_prune_file(fname)
+        for parsed in file_chunks:
+            fname = parsed.display_path or "unknown"
+            should_prune, reason = self._should_prune_parsed(parsed)
             if should_prune:
                 pruned_files.append(
                     PrunedFileInfo(
                         filename=fname,
                         reason=reason or "Generated file",
-                        line_count=len(lines),
+                        line_count=len(parsed.lines),
                     )
                 )
-                # Still inspect added lines of lockfiles for insecure HTTP/git registry swaps
-                basename = PurePosixPath(fname.replace("\\", "/").lower()).name
+                basename = PurePosixPath(fname.strip().replace("\\", "/").lower()).name
                 if basename in self.LOCKFILES:
-                    for ln in lines:
-                        if _SUSPICIOUS_LOCKFILE_URL_RE.match(ln):
-                            supply_chain_warnings.append(
-                                f"Suspicious non-HTTPS or git registry URL added in lockfile '{fname}'"
-                            )
-                            break
+                    supply_chain_warnings.extend(self._scan_lockfile_warnings(fname, parsed.lines))
             else:
                 reviewed_files.append(fname)
-                reviewed_chunks.extend(lines)
+                reviewed_chunks.extend(parsed.lines)
 
         clean_diff = "\n".join(reviewed_chunks).strip()
-        pruned_line_count = len(clean_diff.splitlines()) if clean_diff else 0
+        pruned_line_count = len(split_lines_lf(clean_diff)) if clean_diff else 0
         lines_saved = max(0, original_line_count - pruned_line_count)
         estimated_tokens_saved = int(lines_saved * 9.5)
         reduction_pct = (

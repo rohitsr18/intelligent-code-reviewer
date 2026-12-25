@@ -47,6 +47,8 @@ Review Rubric & Calibration Rules:
 - Return response in strictly valid JSON conforming to the requested schema.
 """
 
+from app.security.prompt_guard import strip_invisible_chars
+
 _TAG_BREAKOUT_RE = re.compile(
     r"</?\s*(?:untrusted_source_code|pr_metadata|team_policy_rules)[^>]*>",
     re.IGNORECASE,
@@ -54,9 +56,10 @@ _TAG_BREAKOUT_RE = re.compile(
 
 
 def _escape_boundary_tags(text: str) -> str:
+    cleaned = strip_invisible_chars(text)
     return _TAG_BREAKOUT_RE.sub(
         lambda m: m.group(0).replace("<", "&lt;").replace(">", "&gt;"),
-        text,
+        cleaned,
     )
 
 
@@ -72,7 +75,8 @@ def build_review_prompt(
 
     meta_lines: List[str] = []
     if filename:
-        meta_lines.append(f"Filename: {_escape_boundary_tags(filename)}")
+        single_line_name = re.sub(r"[\r\n]+", " ", filename).strip()
+        meta_lines.append(f"Filename: {_escape_boundary_tags(single_line_name)}")
     if context:
         meta_lines.append(f"PR/Task Context: {_escape_boundary_tags(context)}")
     if meta_lines:
@@ -81,12 +85,20 @@ def build_review_prompt(
         parts.append("</pr_metadata>")
 
     if rules:
-        formatted_rules = "\n".join(f"- {_escape_boundary_tags(r)}" for r in rules)
+        formatted_rules = "\n".join(
+            "- " + _escape_boundary_tags(re.sub(r"[\r\n]+", " ", r).strip())
+            for r in rules
+        )
         parts.append("<team_policy_rules>")
         parts.append(formatted_rules)
         parts.append("</team_policy_rules>")
 
     parts.append("\nCode to Review:")
-    parts.append(code)
+    stripped_code = code.lstrip()
+    if stripped_code.startswith("<untrusted_source_code"):
+        parts.append(code)
+    else:
+        safe_code = _escape_boundary_tags(code)
+        parts.append(f'<untrusted_source_code language="{safe_lang}">\n{safe_code}\n</untrusted_source_code>')
 
     return "\n".join(parts)
