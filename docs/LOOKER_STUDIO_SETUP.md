@@ -2,7 +2,7 @@
 
 This guide explains how to connect **Google Looker Studio** to the BigQuery analytical views provisioned for **Code Sarathi** (`code_reviewer_analytics`).
 
-> **Privacy & Employee Monitoring Notice:** Start with **team-aggregated dashboards** (`vw_code_quality_trends`, `vw_recurring_anti_patterns`) by default. Before exposing individual-level metrics (`vw_developer_scorecard`, which groups strictly on pseudonymous `user_id` with no raw `user_email`), review applicability of GDPR, Works Council consultation requirements, and internal engineering-culture guidelines. Do not use automated review scores as punitive HR performance rankings. See [docs/PRIVACY.md](PRIVACY.md).
+> **Privacy & Employee Monitoring Notice:** Start with **team-aggregated dashboards** (`vw_code_quality_trends`, `vw_recurring_anti_patterns`) by default. Before exposing individual-level metrics (`vw_developer_scorecard`, which groups strictly on pseudonymous `user_id` — sourced from IAP `sub`, falling back to email only if `sub` is absent — with no raw `user_email`), review applicability of GDPR, Works Council consultation requirements, and internal engineering-culture guidelines. Do not use automated review scores as punitive HR performance rankings. See [docs/PRIVACY.md](PRIVACY.md).
 
 ---
 
@@ -54,7 +54,7 @@ Uses **only** `vw_code_quality_trends` (no individual user identifiers):
   - Dimension: `language`, Metric: `SUM(reviews_submitted)`
 
 ### Dashboard 2: Recurring Anti-Pattern & Policy Radar (Default — `vw_recurring_anti_patterns`)
-Shows active rules only (deactivated rule versions are excluded after ranking all versions in SQL):
+Shows active rules only (deactivated rule versions are excluded after ranking all versions with fail-closed `is_active ASC` tie-breaking in SQL):
 - **Table:**
   - Dimensions: `rule_id`, `title`, `category`, `severity`
   - Metrics: `total_enforcements`, `engineers_affected`, `last_detected_at`
@@ -80,4 +80,6 @@ Shows active rules only (deactivated rule versions are excluded after ranking al
 
 ## 5. Access Control & Retention
 - Restrict dashboard access to your Google Workspace organization domain with least-privilege sharing.
-- BigQuery `review_events` partitions expire automatically per `telemetry_retention_days` (default `365` days), and all views filter to the trailing 365 days.
+- BigQuery `review_events` partitions expire automatically per `telemetry_retention_days` (default `365` days), and all views filter to the trailing 365 days using explicit column projections (no `SELECT *`).
+- Views intentionally omit top-level `ORDER BY` clauses so Looker Studio applies sorting per chart without redundant query sort cost.
+- For small teams, consider adding a k-anonymity filter (for example `active_engineers >= 5`) directly in Looker Studio charts built on `vw_code_quality_trends` so team trends cannot indirectly single out an individual contributor.

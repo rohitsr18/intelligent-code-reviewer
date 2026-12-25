@@ -56,15 +56,38 @@ terraform apply \
   -var='allowed_hosted_domains=["<YOUR_WORKSPACE_DOMAIN>"]'
 ```
 
-To provision the optional HTTPS Load Balancer + Cloud Armor + Managed SSL + IAP resources in the same apply, also pass:
-```bash
-  -var="provision_load_balancer=true" \
-  -var="lb_domain=<YOUR_APP_DOMAIN>" \
-  -var="iap_oauth_client_id=<OAUTH_CLIENT_ID>" \
-  -var="iap_oauth_client_secret=<OAUTH_CLIENT_SECRET>" \
-  -var='iap_allowed_members=["domain:<YOUR_WORKSPACE_DOMAIN>"]' \
-  -var="lb_iap_service_account_email=service-<PROJECT_NUMBER>@gcp-sa-iap.iam.gserviceaccount.com"
-```
+To provision the optional HTTPS Load Balancer + Cloud Armor + Managed SSL + IAP resources, use a **two-phase bootstrap** (keeps the Terraform dependency graph cycle-free):
+
+1. **Phase 1 — Provision infrastructure and obtain the backend service ID** (leave `iap_audience=""` and omit `lb_iap_service_account_email`; Terraform provisions `google_project_service_identity.iap_sa` automatically when `provision_load_balancer=true`):
+   ```bash
+   terraform apply \
+     -var="project_id=<YOUR_GCP_PROJECT_ID>" \
+     -var="region=us-central1" \
+     -var="environment=production" \
+     -var="container_image=us-central1-docker.pkg.dev/<YOUR_GCP_PROJECT_ID>/reviewer-repo/intelligent-code-reviewer@sha256:<DIGEST>" \
+     -var="iap_enabled=true" \
+     -var="iap_audience=" \
+     -var="provision_load_balancer=true" \
+     -var="lb_domain=<YOUR_APP_DOMAIN>" \
+     -var="iap_oauth_client_id=<OAUTH_CLIENT_ID>" \
+     -var="iap_oauth_client_secret=<OAUTH_CLIENT_SECRET>" \
+     -var='iap_allowed_members=["domain:<YOUR_WORKSPACE_DOMAIN>"]' \
+     -var='admin_emails=["admin@your-org.example"]' \
+     -var='allowed_cors_origins=["https://<YOUR_APP_DOMAIN>"]' \
+     -var='allowed_hosted_domains=["<YOUR_WORKSPACE_DOMAIN>"]'
+   ```
+   Read the generated backend service ID:
+   ```bash
+   terraform output -raw iap_backend_service_id
+   ```
+2. **Phase 2 — Re-apply with the concrete `iap_audience`** (and ensure `ANALYTICS_PSEUDONYM_KEY` is configured via Secret Manager or GitHub Actions `cd.yml` before serving live traffic):
+   ```bash
+   terraform apply \
+     ...same variables as Phase 1... \
+     -var="iap_audience=/projects/<PROJECT_NUMBER>/global/backendServices/<BACKEND_SERVICE_ID>"
+   ```
+
+> **Note:** When `provision_load_balancer=false` and `iap_enabled=true` (existing external LB), Terraform requires both `iap_audience` and `lb_iap_service_account_email` to be non-empty.
 
 Resources provisioned:
 - Cloud Run v2 service `intelligent-code-reviewer` (`timeout=60s`, `max_instance_request_concurrency=20`, scale-to-zero `min_instance_count=0`, `INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER` when `iap_enabled=true`, and `lifecycle.ignore_changes` on container image so CI/CD owns digest rollouts).
@@ -75,7 +98,7 @@ Resources provisioned:
 
 > **Production AI Authentication:** Use Vertex AI IAM/ADC by default. Do **not** set `GEMINI_API_KEY` in production unless you explicitly accept API-key data terms and set `ALLOW_API_KEY_IN_PROD=true`.
 
-> **Validation Guards:** Terraform rejects placeholder `admin@company.com`, `:latest` image tags, hyphens in `bq_dataset_id`, `min_instance_count > max_instance_count`, and `iap_enabled = false` in `production` or `staging`.
+> **Validation Guards:** Terraform rejects placeholder `admin@company.com`, `:latest` image tags, hyphens in `bq_dataset_id`, `min_instance_count > max_instance_count`, and `iap_enabled = false` in any environment other than `development`, `test`, or `testing`. Production `ALLOWED_CORS_ORIGINS` strictly requires `https://<host>[:<port>]` (`http://` origins are rejected at startup).
 
 ---
 
@@ -89,17 +112,18 @@ In GitHub **Settings** > **Environments** > `production` (recommended with requi
 | `GCP_WIF_PROVIDER` | Secret | Workload Identity Federation provider resource name |
 | `GCP_WIF_SA_EMAIL` | Secret | Deployment service account email |
 | `IAP_AUDIENCE` | Secret | Expected IAP JWT audience (`/projects/<NUM>/global/backendServices/<ID>`) |
+| `ANALYTICS_PSEUDONYM_KEY` | Secret | High-entropy HMAC-SHA256 pepper key for BigQuery email pseudonymization (fail-closed in prod) |
 | `ADMIN_EMAILS` | Variable (required) | JSON array of admin emails (must not contain `admin@company.com`) |
 | `REVIEWER_EMAILS` | Variable | JSON array of reviewer emails (default `[]`) |
-| `ALLOWED_CORS_ORIGINS` | Variable | JSON array of allowed HTTPS origins (never `*` or `null`) |
+| `ALLOWED_CORS_ORIGINS` | Variable | JSON array of allowed `https://` origins (never `*`, `null`, or `http://`) |
 | `ALLOWED_HOSTED_DOMAINS` | Variable | JSON array of permitted Google Workspace `hd` domains |
-| `GEMINI_MODEL` | Variable | Vertex AI Gemini model ID (default `gemini-3.8-flash`) |
+| `GEMINI_MODEL` | Variable | Vertex AI Gemini model ID (default `gemini-4-neon`) |
 | `BQ_DATASET_ID` | Variable | BigQuery dataset ID (default `code_reviewer_analytics`) |
 | `GAR_REPO` | Variable | Artifact Registry Docker repo name (default `reviewer-repo`) |
 | `REVIEW_RETENTION_DAYS` | Variable | Firestore review/session TTL days (default `90`) |
 | `TELEMETRY_RETENTION_DAYS` | Variable | BigQuery partition retention days (default `365`) |
 
-`.github/workflows/cd.yml` runs only after CI passes on a `push` to `main` (or manual dispatch on `main`), checks out the exact CI-verified `head_sha`, pushes and deploys the immutable `@sha256:` image digest with `--service-account=sa-code-reviewer@...`, `--no-allow-unauthenticated`, and `--ingress=internal-and-cloud-load-balancing`, and verifies `latestCreatedRevisionName == latestReadyRevisionName` with `Ready=True`.
+`.github/workflows/cd.yml` runs under `concurrency: deploy-production`, only after CI passes on a same-repository `push` to `main` (or manual dispatch on `main`), checks out the regex-validated CI-verified `head_sha`, validates JSON-array variables and serializes all runtime variables into a mode-`0600` temporary `cloudrun-env.yaml` (`env_vars_file`) to prevent comma-splitting, pushes and deploys the regex-validated immutable `@sha256:` image digest with `--service-account=sa-code-reviewer@...`, `--no-allow-unauthenticated`, and `--ingress=internal-and-cloud-load-balancing`, verifies `latestCreatedRevisionName == latestReadyRevisionName` with `Ready=True` via a single `gcloud run services describe --format=json` call, and removes the temporary env file on exit.
 
 ---
 
@@ -149,4 +173,4 @@ docker rm -f reviewer-test
 ## 6. Monitoring & Privacy Operations
 
 - **Cloud Logging:** Filter by `resource.type="cloud_run_revision" AND severity>=ERROR`, or audit events with `"AUDIT "`.
-- **BigQuery Erasure Requests:** `DELETE /api/v1/privacy/me` clears Firestore records, clears the in-process review cache, deletes matching BigQuery `review_events` rows, and anonymizes `historical_rules.created_by`. If the response reports streaming-buffer deferral, retry after ~90 minutes.
+- **BigQuery Erasure Requests:** `DELETE /api/v1/privacy/me` clears Firestore records (including cross-user `authored_feedback`), evicts the caller's tenant-scoped cache entries on the serving replica, deletes matching BigQuery `review_events` rows, and overwrites matching `historical_rules.created_by` rows with `'deleted-user'`. HTTP `202 Accepted` (`"pending_erasure"`) indicates streaming-buffer deferral — retry after ~90 minutes; HTTP `503` indicates a BigQuery error.

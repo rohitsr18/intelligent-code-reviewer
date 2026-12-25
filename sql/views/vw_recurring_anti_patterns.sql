@@ -23,7 +23,7 @@ dedup_events AS (
     SELECT review_id, user_id, matched_rule_ids, timestamp
     FROM `{{project_id}}.{{dataset_id}}.review_events`
     WHERE timestamp >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 365 DAY)
-    QUALIFY ROW_NUMBER() OVER (PARTITION BY review_id ORDER BY timestamp DESC) = 1
+    QUALIFY ROW_NUMBER() OVER (PARTITION BY review_id ORDER BY timestamp DESC, user_id ASC) = 1
 )
 SELECT
     hr.rule_id,
@@ -46,6 +46,4 @@ GROUP BY
     hr.language,
     hr.category,
     hr.severity,
-    hr.guidance
-ORDER BY
-    total_enforcements DESC;
+    hr.guidance;

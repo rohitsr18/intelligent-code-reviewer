@@ -6,15 +6,15 @@
 
 | Data Category | Examples | Storage Location | Default Retention |
 | :--- | :--- | :--- | :--- |
-| **User Identity** | `user_id`, email address, display name, hosted domain (`hd`), role | Google Cloud IAP JWT (in transit); Firestore review/session/profile records | Until erasure or `REVIEW_RETENTION_DAYS` (default `90` days) |
-| **Submitted Code & Diffs** | Source code, unified diffs, filename, optional PR context (redacted prior to LLM calls) | Firestore (`reviews`, `sessions`); processed in memory by FastAPI & static analyzers | `REVIEW_RETENTION_DAYS` (default `90` days) via native UTC `expires_at` Timestamp + Terraform `google_firestore_field` TTL policies |
+| **User Identity** | `user_id` (IAP `sub`, falling back to email only if `sub` is absent), email address, display name, hosted domain (`hd`), role | Google Cloud IAP JWT (in transit); Firestore `users` profile, review, and session records | `reviews`/`sessions`: `REVIEW_RETENTION_DAYS` (default `90` days) via `expires_at` TTL. `users` profile: retained until erasure via `DELETE /api/v1/privacy/me` (no automatic TTL) |
+| **Submitted Code & Diffs** | Source code, unified diffs, filename, optional PR context (redacted prior to LLM calls) | Firestore (`reviews` payloads; `sessions` stores session/revision metadata, not full repo code); processed in memory by FastAPI & static analyzers | `REVIEW_RETENTION_DAYS` (default `90` days) via native UTC `expires_at` Timestamp + Terraform `google_firestore_field` TTL policies |
 | **Review Outputs & Feedback** | Scores, findings, triage summary, star rating, feedback comment, `author_user_id` | Firestore (`reviews`) | `REVIEW_RETENTION_DAYS` (default `90` days) via `expires_at` TTL |
-| **Analytics Telemetry** | `review_id`, `user_id`, **pseudonymized** `user_email` (`pseudo-<sha256[:16]>`), language, filename, counts, score, latency, rule IDs | BigQuery (`review_events`), day-partitioned and clustered by `user_id, language` | `TELEMETRY_RETENTION_DAYS` (default `365` days) via BigQuery partition expiration |
-| **Team Policy Rules** | Rule ID, title, guidance, tags, `created_by` (email masked as `team-policy` for non-reviewers in API responses) | BigQuery (`historical_rules`) | Retained until deactivated or anonymized upon `DELETE /api/v1/privacy/me` |
-| **Operational Logs** | Request ID, HTTP status, method, path, `AUDIT` events (redacted via `SafeJsonFormatter` / `SafeTextFormatter`) | Cloud Logging / stdout | Organization Cloud Logging retention policy |
-| **Optional GitHub PR Comments** | Escaped review summaries and findings posted by `scripts/pr_review_bot.py` | GitHub Pull Request comments | Governed by repository retention policy |
+| **Analytics Telemetry** | `review_id`, `user_id`, **keyed pseudonymized** `user_email` (`pseudo-<hmac-sha256[:24]>` using Secret Manager `ANALYTICS_PSEUDONYM_KEY`), language, filename, counts, score, latency, rule IDs | BigQuery (`review_events`), day-partitioned and clustered by `user_id, language` | `TELEMETRY_RETENTION_DAYS` (default `365` days) via BigQuery partition expiration |
+| **Team Policy Rules** | Rule ID, title, guidance, tags, `created_by` (email masked as `team-policy` for non-reviewers in API responses) | BigQuery (`historical_rules`) | Retained until deactivated or overwritten with `'deleted-user'` upon `DELETE /api/v1/privacy/me` |
+| **Operational Logs** | Request ID, HTTP status, method, path, `AUDIT` events (redacted via `SafeJsonFormatter` / `SafeTextFormatter`) | Cloud Logging / stdout | Organization Cloud Logging retention policy (backups/PITR follow Firestore 7-day PITR window when enabled) |
+| **Optional GitHub PR Comments** | Escaped review summaries and findings posted by `scripts/pr_review_bot.py` | GitHub Pull Request comments | Governed by repository retention policy (outside automatic `DELETE /api/v1/privacy/me` scope) |
 
-> Note: Code Sarathi does **not** store raw unredacted credentials intentionally and runs best-effort pre-LLM regex and entropy redaction before sending payloads to AI providers. Redaction cannot guarantee 100% detection of every novel secret format — rotate any credential submitted accidentally.
+> Note: Keyed HMAC-SHA256 pseudonymization (`ANALYTICS_PSEUDONYM_KEY`) protects against offline dictionary reversal, but **pseudonymized data remains personal data under GDPR Art. 4(5)** — it is not irreversible anonymization (Recital 26) as long as the pepper key exists. In addition, pre-LLM redaction cannot guarantee 100% detection of every novel secret format — rotate any credential submitted accidentally.
 
 ## 2. Lawful Basis & Purpose Limitation (GDPR Art. 5 & Art. 6)
 
@@ -38,12 +38,13 @@ Cross-border transfers outside the EEA/UK/Switzerland must rely on applicable tr
 
 Authenticated users can exercise self-service rights via API or the **History & Privacy** tab of the web workbench:
 
-- **Access & Portability (`GET /api/v1/privacy/export` — Art. 15/20):** Exports the caller's stored Firestore reviews (projected to omit legacy `secured_prompt`), sessions, growth profile, and BigQuery `telemetry_events` as structured JSON.
+- **Access & Portability (`GET /api/v1/privacy/export` — Art. 15/20):** Exports the caller's stored Firestore reviews (projected to omit legacy `secured_prompt`), sessions, growth profile, cross-user `authored_feedback` entries (where `feedback.author_user_id == user_id`), and paginated BigQuery `telemetry_events` (500-row pages up to 5,000 rows) as structured JSON. Collaborator session revisions are attributed strictly to `session.email` to avoid exposing third-party reviewer PII (Art. 15(4)).
 - **Erasure (`DELETE /api/v1/privacy/me` — Art. 17):**
-  - Deletes the caller's reviews, sessions, and growth profile from Firestore (using batched writes in production).
-  - Clears the in-process review cache (`_global_review_cache`).
-  - Executes parameterized BigQuery DML to delete rows in `review_events` matching `user_id` and anonymize `historical_rules.created_by` matching the caller's email.
-  - **Streaming-Buffer Note:** If recent rows remain inside BigQuery's streaming buffer (~90 minutes after ingestion), deletion gracefully reports deferred status and should be retried after the buffer flushes (all rows also expire automatically at `TELEMETRY_RETENTION_DAYS`, default `365` days).
+  - Deletes the caller's reviews, sessions, and growth profile from Firestore (using batched writes in production) and clears cross-user `authored_feedback` fields (`feedback_cleared`).
+  - Evicts only the caller's tenant-scoped entries from the serving replica's in-process review cache (`invalidate_user(user_id)` — other Cloud Run replicas expire entries on TTL).
+  - Executes parameterized BigQuery DML to delete rows in `review_events` matching `user_id` and overwrite `historical_rules.created_by` with `'deleted-user'` where `LOWER(TRIM(created_by)) IN (@email, @pseudo)`.
+  - **Streaming-Buffer & Error Statuses:** Returns HTTP `202 Accepted` (`status: "pending_erasure"`) if rows remain inside BigQuery's streaming buffer (~90 minutes after ingestion) so callers know erasure must be retried after flush, and HTTP `503 Service Unavailable` if BigQuery returns an erasure error. All telemetry partitions also expire automatically at `TELEMETRY_RETENTION_DAYS` (default `365` days).
+  - **Backups & External Copies:** Firestore PITR snapshots (7-day default when enabled), Cloud Logging archives, and externally posted GitHub PR comments follow their respective retention schedules.
 - **Rectification, Restriction & Objection (Art. 16, 18, 21):** Users may submit feedback corrections on individual reviews, request reviewer-mediated rule updates, or contact the deploying organization's Data Protection Officer (DPO) to request temporary processing restriction or object to automated analytics profiling.
 
 ## 6. Personal Data Breach Notification (GDPR Art. 33)
