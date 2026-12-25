@@ -161,7 +161,7 @@ async def submit_code_for_review(
     dep_auditor = DependencyAuditor()
     dep_audit_res = dep_auditor.audit_dependencies(
         code_or_diff=submission.code,
-        filename=submission.filename,
+        filename=safe_filename,
     )
     dep_findings = dep_audit_res.to_review_findings()
 
@@ -170,7 +170,7 @@ async def submit_code_for_review(
     sast_res = sast_scanner.scan(
         code=code_to_review,
         language=effective_language,
-        filename=submission.filename,
+        filename=safe_filename,
     )
     sast_findings = sast_res.to_review_findings()
 
@@ -181,7 +181,7 @@ async def submit_code_for_review(
     else:
         test_audit_res = test_auditor.audit_code(
             code=code_to_review,
-            filename=submission.filename,
+            filename=safe_filename,
             language=effective_language,
         )
     test_findings = test_audit_res.to_review_findings()
@@ -200,7 +200,7 @@ async def submit_code_for_review(
     drift_detector = SchemaContractDriftDetector()
     drift_res = drift_detector.detect_drift(
         code_or_diff=submission.code,
-        filename=submission.filename,
+        filename=safe_filename,
         language=effective_language,
     )
     drift_findings = drift_res.to_review_findings()
@@ -209,7 +209,7 @@ async def submit_code_for_review(
     arch_linter = RepoArchitecturalLinter()
     arch_res = arch_linter.lint(
         code_or_diff=submission.code,
-        filename=submission.filename,
+        filename=safe_filename,
         language=effective_language,
     )
     arch_findings = arch_res.to_review_findings()

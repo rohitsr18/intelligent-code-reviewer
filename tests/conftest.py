@@ -9,6 +9,7 @@ import pytest
 from httpx import AsyncClient, ASGITransport
 from app.core.rate_limiter import rate_limiter
 from app.auth.iap import reset_jwk_cache
+from app.reviewer.engine import _global_review_cache
 from app.main import app
 from app.security.sanitizer import CodeSanitizer
 from app.security.prompt_guard import PromptGuard
@@ -16,11 +17,13 @@ from app.security.prompt_guard import PromptGuard
 
 @pytest.fixture(autouse=True)
 def _reset_security_state():
-    """Keep tests isolated from shared rate-limiter and JWK caches."""
+    """Keep tests isolated from shared rate-limiter, JWK, and review caches."""
     rate_limiter.reset()
     reset_jwk_cache()
+    _global_review_cache.clear()
     yield
     rate_limiter.reset()
+    _global_review_cache.clear()
 
 
 @pytest.fixture
