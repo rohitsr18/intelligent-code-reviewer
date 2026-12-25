@@ -1,7 +1,7 @@
 import logging
 from typing import Any, Dict
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 
 from app.analytics.service import HistoricalLearningService, get_historical_learning_service
 from app.auth.iap import get_current_user
@@ -40,6 +40,7 @@ async def export_my_data(
     dependencies=[Depends(check_api_rate_limit)],
 )
 async def delete_my_data(
+    response: Response,
     user: AuthenticatedUser = Depends(get_current_user),
     storage: StorageService = Depends(get_storage_service),
     learning: HistoricalLearningService = Depends(get_historical_learning_service),
@@ -47,15 +48,42 @@ async def delete_my_data(
     fs_counts = await storage.delete_user_data(user.user_id)
     bq_status = await learning.delete_user_telemetry(user.user_id, user_email=user.email)
     get_review_cache().clear()
+
+    bq_tel_status = str((bq_status.get("telemetry") or {}).get("status") or "")
+    bq_rule_status = str((bq_status.get("rules") or {}).get("status") or "")
+    all_statuses = {bq_tel_status, bq_rule_status}
+
+    if "error" in all_statuses:
+        logger.error(
+            "AUDIT privacy_erasure_error user_id=%s firestore=%s bigquery=%s",
+            user.user_id,
+            fs_counts,
+            bq_status,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "user_id": user.user_id,
+                "status": "partial_failure",
+                **fs_counts,
+                "bigquery": bq_status,
+            },
+        )
+
+    erasure_state = "pending_erasure" if "pending_streaming_buffer" in all_statuses else "deleted"
+    if erasure_state == "pending_erasure":
+        response.status_code = status.HTTP_202_ACCEPTED
+
     logger.info(
-        "AUDIT privacy_erasure user_id=%s firestore=%s bigquery=%s",
+        "AUDIT privacy_erasure user_id=%s status=%s firestore=%s bigquery=%s",
         user.user_id,
+        erasure_state,
         fs_counts,
         bq_status,
     )
     return {
         "user_id": user.user_id,
-        "status": "deleted",
+        "status": erasure_state,
         **fs_counts,
         "bigquery": bq_status,
     }

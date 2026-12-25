@@ -12,7 +12,7 @@ WITH ranked_rules AS (
         guidance,
         is_active
     FROM `{{project_id}}.{{dataset_id}}.historical_rules`
-    QUALIFY ROW_NUMBER() OVER (PARTITION BY rule_id ORDER BY created_at DESC, rule_id ASC) = 1
+    QUALIFY ROW_NUMBER() OVER (PARTITION BY rule_id ORDER BY created_at DESC, is_active ASC) = 1
 ),
 latest_rules AS (
     SELECT rule_id, title, language, category, severity, guidance

@@ -170,7 +170,12 @@ async def test_production_firestore_full_crud_with_mocked_client():
     assert exported["profile"] is not None
 
     deleted = await backend.delete_user_data("u-1")
-    assert deleted == {"reviews_deleted": 1, "sessions_deleted": 1, "profiles_deleted": 1}
+    assert deleted == {
+        "reviews_deleted": 1,
+        "sessions_deleted": 1,
+        "profiles_deleted": 1,
+        "feedback_cleared": 0,
+    }
     assert await backend.get_review("rev-1") is None
 
 

@@ -74,5 +74,6 @@ def test_production_security_validation_passes_when_hardened(monkeypatch):
         prompt_injection_defense_enabled=True,
         debug=False,
         gemini_api_key=None,
+        analytics_pseudonym_key="test-hmac-pepper-secret",
     )
     hardened.validate_production_security()
