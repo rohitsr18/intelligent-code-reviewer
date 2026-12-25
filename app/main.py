@@ -24,12 +24,12 @@ setup_logging(level=settings.log_level, json_format=(settings.is_production))
 
 _REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
-# Temporary CSP until Branch 8 removes Tailwind Play CDN & inline scripts and locks down to pure 'self'.
+# Strict zero-CDN, zero-unsafe-inline Content Security Policy
 _CSP_POLICY = (
     "default-src 'self'; "
-    "script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com; "
-    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
-    "font-src 'self' https://fonts.gstatic.com; "
+    "script-src 'self'; "
+    "style-src 'self'; "
+    "font-src 'self'; "
     "img-src 'self' data:; "
     "connect-src 'self'; "
     "object-src 'none'; "

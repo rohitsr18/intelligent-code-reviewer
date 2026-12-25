@@ -1,158 +1,60 @@
 <!DOCTYPE html>
-<html lang="en" class="h-full bg-[#07090e] text-slate-100 antialiased selection:bg-indigo-500 selection:text-white">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Code Sarathi | 24/7 Intelligent Code Reviewer</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700;800&family=Syne:wght@700;800&display=swap" rel="stylesheet">
-  <script>
-    tailwind.config = {
-      darkMode: 'class',
-      theme: {
-        extend: {
-          fontFamily: {
-            sans: ['"Plus Jakarta Sans"', 'Inter', 'sans-serif'],
-            mono: ['"Fira Code"', 'monospace'],
-            display: ['"Space Grotesk"', 'sans-serif'],
-            brand: ['"Syne"', 'sans-serif'],
-          },
-          colors: {
-            brand: {
-              50: '#eef2ff',
-              100: '#e0e7ff',
-              400: '#818cf8',
-              500: '#6366f1',
-              600: '#4f46e5',
-              700: '#4338ca',
-            },
-            surface: {
-              50: '#1e2433',
-              100: '#141923',
-              200: '#0d111a',
-              300: '#07090e',
-            }
-          },
-          boxShadow: {
-            'glow-indigo': '0 0 35px -5px rgba(99, 102, 241, 0.25)',
-            'glow-emerald': '0 0 35px -5px rgba(16, 185, 129, 0.25)',
-            'glow-rose': '0 0 35px -5px rgba(244, 63, 94, 0.25)',
-          }
-        }
-      }
-    }
-  </script>
-  <style>
-    /* Subtle mesh ambient background */
-    .bg-mesh {
-      background-image: 
-        radial-gradient(at 0% 0%, rgba(99, 102, 241, 0.12) 0px, transparent 50%),
-        radial-gradient(at 100% 0%, rgba(168, 85, 247, 0.10) 0px, transparent 50%),
-        radial-gradient(at 50% 100%, rgba(14, 165, 233, 0.08) 0px, transparent 50%);
-    }
-
-    textarea {
-      tab-size: 4;
-    }
-
-    .custom-scrollbar::-webkit-scrollbar {
-      width: 6px;
-      height: 6px;
-    }
-    .custom-scrollbar::-webkit-scrollbar-track {
-      background: rgba(15, 23, 42, 0.6);
-    }
-    .custom-scrollbar::-webkit-scrollbar-thumb {
-      background: rgba(51, 65, 85, 0.8);
-      border-radius: 4px;
-    }
-    .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-      background: rgba(100, 116, 139, 0.9);
-    }
-
-    /* Score gauge radial animation */
-    .score-circle {
-      transition: stroke-dashoffset 0.8s cubic-bezier(0.4, 0, 0.2, 1);
-    }
-  </style>
+  <title>Code Sarathi — Automated Code Review Platform</title>
+  <link rel="stylesheet" href="/static/styles.css">
 </head>
-<body class="h-full flex flex-col font-sans bg-mesh bg-surface-300 min-h-screen">
-
-  <!-- Header Navigation -->
-  <header class="border-b border-white/[0.06] bg-surface-200/80 backdrop-blur-xl shrink-0 sticky top-0 z-40 transition-all">
-    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 flex items-center justify-between">
-      
-      <!-- Brand Logo -->
-      <div class="flex items-center space-x-3.5">
-        <div class="relative group shrink-0">
-          <div class="absolute -inset-0.5 bg-gradient-to-r from-indigo-500 via-purple-500 to-pink-500 rounded-2xl blur opacity-35 group-hover:opacity-65 transition duration-300"></div>
-          <div class="relative w-11 h-11 rounded-xl bg-gradient-to-br from-surface-50 via-surface-100 to-surface-200 border border-white/15 flex items-center justify-center shadow-lg shadow-black/50">
-            <svg class="w-5 h-5 text-indigo-300" viewBox="0 0 24 24" fill="none" stroke="currentColor">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4"/>
-            </svg>
+<body>
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">&lt;/&gt;</div>
+        <div>
+          <div class="brand-title-row">
+            <h1 class="brand-title">Code Sarathi</h1>
+            <span id="app-version-badge" class="badge badge-version">v1.0.0</span>
           </div>
-        </div>
-        <div class="flex flex-col">
-          <div class="flex items-center space-x-2.5">
-            <h1 class="text-xl sm:text-2xl font-display font-extrabold tracking-[-0.03em] leading-none flex items-center">
-              <span class="text-white drop-shadow-[0_2px_10px_rgba(255,255,255,0.15)]">Code</span>
-              <span class="ml-1.5 bg-gradient-to-r from-indigo-400 via-violet-300 to-pink-400 bg-clip-text text-transparent font-extrabold">Sarathi</span>
-            </h1>
-            <span id="app-version-badge" class="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold tracking-tight text-indigo-300 bg-indigo-500/10 border border-indigo-500/25">v1.0.0</span>
-          </div>
-          <div class="flex items-center space-x-2 mt-1">
-            <span class="text-[11px] sm:text-xs font-medium text-slate-300 tracking-wide flex items-center gap-1.5">
-              <span class="w-1.5 h-1.5 rounded-full bg-indigo-400 shadow-[0_0_6px_rgba(129,140,248,0.9)] inline-block"></span>
-              24/7 Intelligent Code Reviewer
-            </span>
-            <span class="hidden sm:inline-block text-slate-600 text-[10px]">•</span>
-            <span class="hidden sm:inline-block text-[10px] text-slate-400 font-medium">Autonomous Security & Quality Engine</span>
-          </div>
+          <p class="brand-subtitle">Automated Security, Architecture &amp; Code Quality Workbench</p>
         </div>
       </div>
-
-      <!-- Live Status Pill -->
-      <div class="flex items-center">
-        <div id="system-status-pill" class="flex items-center space-x-2 px-3 py-1.5 rounded-full bg-slate-900/80 border border-white/10 text-xs text-slate-300 shadow-inner">
-          <span class="relative flex h-2 w-2">
-            <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-            <span class="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
-          </span>
-          <span id="system-status-text" class="font-medium">Online</span>
-        </div>
+      <div id="system-status-pill" class="status-pill" role="status" aria-live="polite">
+        <span class="status-dot" aria-hidden="true"></span>
+        <span id="system-status-text">Checking...</span>
       </div>
     </div>
+
+    <nav class="nav-tabs" role="tablist" aria-label="Workspace sections">
+      <button type="button" class="tab-btn" role="tab" data-tab="studio" aria-selected="true" aria-controls="panel-studio">Review Studio</button>
+      <button type="button" class="tab-btn" role="tab" data-tab="history" aria-selected="false" aria-controls="panel-history">History &amp; Privacy</button>
+      <button type="button" class="tab-btn" role="tab" data-tab="growth" aria-selected="false" aria-controls="panel-growth">Growth Profile</button>
+      <button type="button" class="tab-btn" role="tab" data-tab="rules" aria-selected="false" aria-controls="panel-rules">Team Rules</button>
+    </nav>
   </header>
 
-  <!-- Main Workspace -->
-  <main class="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8 grid grid-cols-1 lg:grid-cols-12 gap-6 min-h-0">
-
-    <!-- Left Column: Studio Code Editor (5 cols on lg) -->
-    <section class="lg:col-span-5 flex flex-col space-y-4">
-      <div class="bg-surface-200/90 border border-white/[0.08] rounded-2xl p-4 shadow-xl backdrop-blur-xl flex flex-col flex-1 relative overflow-hidden group">
-        
-        <!-- Header Traffic Lights -->
-        <div class="flex items-center justify-between pb-3.5 border-b border-white/[0.06]">
-          <div class="flex items-center space-x-2">
-            <span class="w-3 h-3 rounded-full bg-rose-500/80 inline-block"></span>
-            <span class="w-3 h-3 rounded-full bg-amber-500/80 inline-block"></span>
-            <span class="w-3 h-3 rounded-full bg-emerald-500/80 inline-block"></span>
-            <span class="text-xs font-semibold text-slate-400 ml-2">Review Studio</span>
-          </div>
-        </div>
-
-        <!-- Meta Controls (Language Selector + Filename) -->
-        <div class="grid grid-cols-2 gap-3 py-3 border-b border-white/[0.06]">
-          <div>
-            <div class="flex items-center justify-between mb-1.5">
-              <label for="code-language" class="block text-xs font-medium text-slate-300">Language</label>
-              <span id="auto-detect-badge" class="hidden text-[10px] px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 font-medium tracking-wide">
-                ✨ Auto
-              </span>
+  <main class="main-container">
+    <!-- Tab 1: Review Studio -->
+    <section id="panel-studio" class="tab-panel" role="tabpanel">
+      <div class="studio-grid">
+        <section class="panel" aria-label="Code submission editor">
+          <div class="panel-header">
+            <h2 class="panel-title">Code Submission</h2>
+            <div class="preset-row" aria-label="Load sample snippet">
+              <button type="button" class="btn btn-sm" data-sample="secrets">Secrets Sample</button>
+              <button type="button" class="btn btn-sm" data-sample="perf">Perf Sample</button>
+              <button type="button" class="btn btn-sm" data-sample="multidiff">Diff Sample</button>
+              <button type="button" class="btn btn-sm" data-sample="clean">Clean Sample</button>
             </div>
-            <div class="relative">
-              <select id="code-language" onchange="onLanguageManualChange()" class="w-full appearance-none bg-surface-300/90 border border-white/10 rounded-xl pl-3.5 pr-9 py-2 text-xs text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500/60 transition-all cursor-pointer">
+          </div>
+
+          <div class="form-grid form-grid-2">
+            <div class="field">
+              <div class="field-label-row">
+                <label for="code-language">Language</label>
+                <span id="auto-detect-badge" class="badge hidden" aria-live="polite"></span>
+              </div>
+              <select id="code-language">
                 <option value="auto" selected>Auto Detect</option>
                 <option value="python">Python</option>
                 <option value="javascript">JavaScript</option>
@@ -175,1073 +77,258 @@
                 <option value="kotlin">Kotlin</option>
                 <option value="swift">Swift</option>
               </select>
-              <div class="pointer-events-none absolute inset-y-0 right-0 flex items-center pr-3.5 text-slate-400">
-                <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
-                </svg>
+            </div>
+
+            <div class="field">
+              <div class="field-label-row">
+                <label for="code-filename">Filename (optional)</label>
+                <button type="button" id="upload-file-btn" class="btn btn-sm">Upload File</button>
+              </div>
+              <input type="text" id="code-filename" maxlength="255" placeholder="e.g. app/service.py or requirements.txt">
+              <input type="file" id="local-file-picker" class="sr-only" aria-label="Choose local source file">
+            </div>
+          </div>
+
+          <div class="form-grid form-grid-2">
+            <div class="field">
+              <label for="code-context">PR / Task Context (optional, for scope checks)</label>
+              <input type="text" id="code-context" maxlength="4000" placeholder="e.g. Fix pagination bug in user endpoint">
+            </div>
+            <div class="field">
+              <label for="min-severity">Minimum Severity</label>
+              <select id="min-severity">
+                <option value="info">Info</option>
+                <option value="low" selected>Low</option>
+                <option value="medium">Medium</option>
+                <option value="high">High</option>
+                <option value="critical">Critical</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="field">
+            <div class="field-label-row">
+              <label for="code-input">Source Code or Unified Git Diff</label>
+              <div class="meta-chips">
+                <span id="file-loaded-pill" class="badge hidden" aria-live="polite"></span>
+                <span id="line-counter" class="hint-text">0 lines</span>
+                <button type="button" id="clear-editor-btn" class="btn btn-sm">Clear</button>
+              </div>
+            </div>
+            <div id="code-editor-zone" class="drop-zone">
+              <textarea id="code-input" class="code-editor" spellcheck="false" placeholder="Paste source code or unified git diff, or drop a text file here (max 500 KB)..."></textarea>
+            </div>
+            <p class="hint-text">Shortcuts: Ctrl/Cmd + Enter to submit review. Esc to exit editor focus.</p>
+          </div>
+
+          <div class="privacy-note">
+            <strong>Privacy Notice:</strong> Local regex and entropy redaction attempts to mask credentials and PII before AI calls. Do not submit regulated production secrets or unauthorized third-party code. Automated reviews do not replace human peer approval.
+          </div>
+
+          <div id="studio-error-banner" class="alert alert-danger hidden" role="alert"></div>
+
+          <div class="action-row">
+            <button type="button" id="cancel-btn" class="btn hidden">Cancel</button>
+            <button type="button" id="submit-btn" class="btn btn-primary">Run Review</button>
+          </div>
+        </section>
+
+        <section class="panel" aria-label="Review results dashboard" aria-live="polite">
+          <div id="empty-state" class="empty-state">
+            <h2>Ready for Review</h2>
+            <p>Submit source code or a unified git diff on the left to run DLP redaction, static security/architecture checks, and AI-assisted code review.</p>
+          </div>
+
+          <div id="review-output" class="hidden">
+            <div class="hud">
+              <div class="hud-score-group">
+                <div class="score-gauge">
+                  <svg viewBox="0 0 36 36" aria-hidden="true">
+                    <path class="score-track" stroke-width="3.5" fill="none" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"></path>
+                    <path id="score-ring-stroke" class="score-arc is-ok" stroke-width="3.5" stroke-dasharray="100, 100" stroke-dashoffset="10" stroke-linecap="round" fill="none" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"></path>
+                  </svg>
+                  <div class="score-label">
+                    <span id="score-value" class="score-num">--</span>
+                    <span class="score-den">/100</span>
+                  </div>
+                </div>
+                <div>
+                  <span id="verdict-pill" class="verdict-pill">--</span>
+                  <p id="summary-headline" class="hint-text"></p>
+                </div>
+              </div>
+              <div class="meta-chips">
+                <span id="meta-latency" class="badge">-- ms</span>
+                <span id="meta-speedup" class="badge">1.0x</span>
+                <span id="meta-engine" class="badge">engine</span>
+              </div>
+            </div>
+
+            <div id="alerts-container" class="field"></div>
+            <div id="analyzer-chips" class="analyzer-chips"></div>
+
+            <div id="executive-triage-panel" class="panel hidden">
+              <div class="panel-header">
+                <h3 class="panel-title">Executive Triage</h3>
+                <span id="triage-effort-badge" class="badge hidden"></span>
+              </div>
+              <p id="verdict-rationale-box" class="hint-text"></p>
+              <div class="triage-grid">
+                <div id="key-risks-box" class="triage-card hidden">
+                  <strong>Top Risks</strong>
+                  <ul id="key-risks-list"></ul>
+                </div>
+                <div id="quick-wins-box" class="triage-card hidden">
+                  <strong>Quick Wins</strong>
+                  <ul id="quick-wins-list"></ul>
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <div class="panel-header">
+                <h3 class="panel-title">Quality Breakdown</h3>
+                <span class="hint-text">Target: ≥ 85 across all pillars</span>
+              </div>
+              <div id="category-bars" class="category-grid"></div>
+            </div>
+
+            <div>
+              <div class="panel-header">
+                <h3 class="panel-title">Findings</h3>
+                <span id="findings-count-badge" class="badge">0</span>
+              </div>
+              <div id="findings-list" class="findings-list"></div>
+            </div>
+
+            <div id="nits-collapsible-container" class="hidden">
+              <button type="button" id="nits-toggle-btn" class="accordion-btn" aria-expanded="false" aria-controls="nits-content">
+                <span>Style &amp; Minor Observations (<span id="nits-count">0</span>)</span>
+                <span aria-hidden="true">▾</span>
+              </button>
+              <div id="nits-content" class="accordion-body hidden"></div>
+            </div>
+
+            <div id="growth-section" class="panel hidden">
+              <h3 class="panel-title">Developer Growth &amp; References</h3>
+              <div id="growth-tips-content" class="field"></div>
+            </div>
+
+            <div class="panel">
+              <div class="field-label-row">
+                <span class="panel-title">Rate Review Accuracy</span>
+                <div class="meta-chips">
+                  <div id="star-rating" class="star-group" role="radiogroup" aria-label="Review accuracy rating">
+                    <button type="button" class="star-btn" role="radio" aria-checked="false" aria-label="1 out of 5 stars" data-star="1">★</button>
+                    <button type="button" class="star-btn" role="radio" aria-checked="false" aria-label="2 out of 5 stars" data-star="2">★</button>
+                    <button type="button" class="star-btn" role="radio" aria-checked="false" aria-label="3 out of 5 stars" data-star="3">★</button>
+                    <button type="button" class="star-btn" role="radio" aria-checked="false" aria-label="4 out of 5 stars" data-star="4">★</button>
+                    <button type="button" class="star-btn" role="radio" aria-checked="false" aria-label="5 out of 5 stars" data-star="5">★</button>
+                  </div>
+                  <span id="rating-label" class="hint-text"></span>
+                </div>
+              </div>
+              <div id="feedback-comment-container" class="field hidden">
+                <label for="feedback-comment">Feedback Comment (optional)</label>
+                <textarea id="feedback-comment" rows="2" maxlength="1000" placeholder="Report false positives or suggestions..."></textarea>
+                <div id="feedback-status-banner" class="alert hidden" role="status"></div>
+                <div class="action-row">
+                  <button type="button" id="send-feedback-btn" class="btn btn-primary btn-sm" disabled>Submit Feedback</button>
+                </div>
               </div>
             </div>
           </div>
-
-          <div>
-            <div class="flex items-center justify-between mb-1.5">
-              <label for="code-filename" class="text-xs font-medium text-slate-300 flex items-center gap-1.5">
-                <span>Filename</span>
-                <span class="text-[9px] px-1.5 py-0.5 rounded bg-white/5 text-slate-400 font-normal">Upload only</span>
-              </label>
-              <button type="button" onclick="triggerLocalFilePicker()" class="inline-flex items-center gap-1 text-[11px] font-medium text-indigo-400 hover:text-indigo-300 transition-colors group cursor-pointer" title="Browse and load a file from your local device">
-                <svg class="w-3.5 h-3.5 group-hover:-translate-y-0.5 transition-transform" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
-                </svg>
-                <span>Upload File</span>
-              </button>
-            </div>
-            <div class="relative flex items-center">
-              <input type="text" id="code-filename" readonly onclick="triggerLocalFilePicker()" class="w-full bg-surface-300/70 border border-white/10 rounded-xl pl-3 pr-10 py-2 text-xs text-slate-200 cursor-pointer select-none focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500/60 font-mono transition-all placeholder:text-slate-500" placeholder="Click to upload file from device...">
-              <button type="button" onclick="triggerLocalFilePicker()" class="absolute right-1.5 p-1.5 text-slate-400 hover:text-indigo-300 hover:bg-white/5 rounded-lg transition-colors cursor-pointer" title="Choose file from local device" aria-label="Choose local file">
-                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13" />
-                </svg>
-              </button>
-              <input type="file" id="local-file-picker" class="hidden" onchange="handleLocalFileSelected(event)">
-            </div>
-          </div>
-        </div>
-
-        <!-- Code Editor Area -->
-        <div class="flex-1 flex flex-col pt-3 min-h-[340px]">
-          <div class="flex items-center justify-between pb-2">
-            <span class="text-xs font-medium text-slate-400">Editor Input</span>
-            <div class="flex items-center space-x-2">
-              <span id="file-loaded-pill" class="hidden text-[10px] font-mono text-emerald-300 bg-emerald-500/10 border border-emerald-500/25 px-2 py-0.5 rounded-full items-center gap-1 transition-all"></span>
-              <span id="line-counter" class="text-[11px] font-mono text-slate-500">1 line</span>
-              <button type="button" onclick="clearEditor()" class="text-[11px] text-slate-500 hover:text-slate-300 transition-colors">Clear</button>
-            </div>
-          </div>
-          
-          <div id="code-editor-zone" class="relative flex-1 flex flex-col rounded-xl overflow-hidden border border-white/[0.08] focus-within:border-indigo-500/60 focus-within:ring-2 focus-within:ring-indigo-500/30 transition-all bg-surface-300/80">
-            <textarea id="code-input" spellcheck="false" class="w-full flex-1 bg-transparent p-3.5 text-xs text-slate-200 font-mono resize-none focus:outline-none custom-scrollbar leading-relaxed" placeholder="// Paste source code, patch, or unified git diff here...
-// The reviewer automatically scrubs secrets, prunes lockfiles, and verifies fixes!"></textarea>
-          </div>
-        </div>
-
-        <!-- Action Button -->
-        <div class="pt-4 flex items-center justify-between gap-3">
-          <div class="flex items-center space-x-2 text-[11px] text-slate-400">
-            <kbd class="px-1.5 py-0.5 rounded bg-white/5 border border-white/10 text-[10px] font-mono text-slate-400">⌘ + Enter</kbd>
-            <span class="hidden sm:inline">to review</span>
-          </div>
-
-          <button id="submit-btn" onclick="submitReview()" class="w-full sm:w-auto px-6 py-2.5 rounded-xl font-semibold text-xs text-white bg-gradient-to-r from-indigo-500 via-purple-500 to-pink-500 hover:from-indigo-400 hover:via-purple-400 hover:to-pink-400 active:scale-[0.98] transition-all duration-200 shadow-lg shadow-indigo-500/25 flex items-center justify-center space-x-2">
-            <svg id="btn-icon" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M14 5l7 7m0 0l-7 7m7-7H3"/>
-            </svg>
-            <svg id="btn-spinner" class="animate-spin w-4 h-4 hidden" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-              <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-              <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-            </svg>
-            <span id="btn-text">Run Intelligent Review</span>
-          </button>
-        </div>
-
+        </section>
       </div>
     </section>
 
-    <!-- Right Column: Interactive Review Output Dashboard (7 cols on lg) -->
-    <section class="lg:col-span-7 flex flex-col space-y-4">
-      <div class="bg-surface-200/90 border border-white/[0.08] rounded-2xl p-5 sm:p-6 shadow-xl backdrop-blur-xl flex flex-col flex-1 min-h-[500px]">
-        
-        <!-- Empty State (Before Review) -->
-        <div id="empty-state" class="flex-1 flex flex-col items-center justify-center text-center p-8">
-          <div class="w-16 h-16 rounded-2xl bg-gradient-to-tr from-indigo-500/20 via-purple-500/20 to-pink-500/20 border border-indigo-500/30 flex items-center justify-center mb-4 shadow-inner shadow-indigo-500/10">
-            <svg class="w-8 h-8 text-indigo-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
-            </svg>
-          </div>
-          <h3 class="text-base font-bold text-white mb-1.5">Ready for Intelligent Review</h3>
-          <p class="text-xs text-slate-400 max-w-md leading-relaxed mb-6">
-            Paste your code snippet or git diff on the left and click <strong class="text-indigo-300">Run Intelligent Review</strong> to evaluate with real-time DLP sanitization, AST syntax validation, and noise reduction.
-          </p>
-
-          <!-- Capability Badges -->
-          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 max-w-lg w-full text-left">
-            <div class="p-3 rounded-xl bg-surface-300/70 border border-white/[0.06]">
-              <span class="text-sm">🛡️</span>
-              <p class="text-[11px] font-semibold text-slate-200 mt-1">Pre-LLM DLP</p>
-              <p class="text-[10px] text-slate-400">Zero credentials leaked</p>
-            </div>
-            <div class="p-3 rounded-xl bg-surface-300/70 border border-white/[0.06]">
-              <span class="text-sm">🔬</span>
-              <p class="text-[11px] font-semibold text-slate-200 mt-1">AST Fix Verified</p>
-              <p class="text-[10px] text-slate-400">Compiler syntax checked</p>
-            </div>
-            <div class="p-3 rounded-xl bg-surface-300/70 border border-white/[0.06]">
-              <span class="text-sm">🎯</span>
-              <p class="text-[11px] font-semibold text-slate-200 mt-1">Anti-Nitpick</p>
-              <p class="text-[10px] text-slate-400">Zero scroll fatigue</p>
-            </div>
-            <div class="p-3 rounded-xl bg-surface-300/70 border border-white/[0.06]">
-              <span class="text-sm">⚡</span>
-              <p class="text-[11px] font-semibold text-slate-200 mt-1">Parallel Speed</p>
-              <p class="text-[10px] text-slate-400">Sub-2s fast-path</p>
-            </div>
+    <!-- Tab 2: History & GDPR Privacy -->
+    <section id="panel-history" class="tab-panel hidden" role="tabpanel">
+      <div class="panel">
+        <div class="panel-header">
+          <h2 class="panel-title">Recent Reviews &amp; Privacy Controls</h2>
+          <div class="meta-chips">
+            <button type="button" id="refresh-history-btn" class="btn btn-sm">Refresh</button>
+            <button type="button" id="export-data-btn" class="btn btn-sm">Export My Data</button>
+            <button type="button" id="delete-data-btn" class="btn btn-sm btn-danger">Delete My Data</button>
           </div>
         </div>
-
-        <!-- Active Review Output (Hidden until review completed) -->
-        <div id="review-output" class="hidden flex-1 flex flex-col space-y-5">
-          
-          <!-- Quality Score HUD Banner -->
-          <div class="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-surface-300 via-surface-200 to-surface-300 border border-white/10 flex flex-wrap items-center justify-between gap-4 shadow-lg">
-            
-            <div class="flex items-center space-x-4">
-              <!-- Radial Score Dial -->
-              <div class="relative w-16 h-16 shrink-0 flex items-center justify-center">
-                <svg class="w-full h-full transform -rotate-90" viewBox="0 0 36 36">
-                  <path class="text-slate-800" stroke-width="3.5" stroke="currentColor" fill="none" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
-                  <path id="score-ring-stroke" class="score-circle text-indigo-500" stroke-width="3.5" stroke-dasharray="100, 100" stroke-dashoffset="10" stroke-linecap="round" stroke="currentColor" fill="none" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
-                </svg>
-                <div class="absolute inset-0 flex flex-col items-center justify-center">
-                  <span id="score-value" class="text-lg font-extrabold text-white font-mono">--</span>
-                  <span class="text-[9px] uppercase tracking-wider text-slate-400 font-semibold">/100</span>
-                </div>
-              </div>
-
-              <div>
-                <div class="flex items-center space-x-2">
-                  <h3 class="text-sm font-bold text-white">Review Verdict:</h3>
-                  <span id="verdict-pill" class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-                    Approved
-                  </span>
-                </div>
-                <p id="summary-headline" class="text-xs text-slate-300 mt-1 max-w-md font-sans leading-relaxed"></p>
-              </div>
-            </div>
-
-            <!-- Meta Telemetry Chips -->
-            <div class="flex flex-wrap items-center gap-2 text-[11px] text-slate-300">
-              <span class="px-2.5 py-1 rounded-lg bg-white/5 border border-white/10 flex items-center space-x-1.5">
-                <span class="text-indigo-400">⏱️</span>
-                <span id="meta-latency">-- ms</span>
-              </span>
-              <span class="px-2.5 py-1 rounded-lg bg-white/5 border border-white/10 flex items-center space-x-1.5">
-                <span class="text-indigo-400">⚡</span>
-                <span id="meta-speedup">1.0x</span>
-              </span>
-              <span class="px-2.5 py-1 rounded-lg bg-white/5 border border-white/10 flex items-center space-x-1.5">
-                <span class="text-indigo-400">🧠</span>
-                <span id="meta-engine">gemini-3.8-flash</span>
-              </span>
-            </div>
-
-          </div>
-
-          <!-- Alert Banners (Pre-LLM DLP & Diff Pruning) -->
-          <div id="alerts-container" class="space-y-2.5">
-            <!-- DLP Alert Box -->
-            <div id="dlp-alert-box" class="hidden rounded-xl border p-3.5 text-xs flex items-start space-x-3 transition-all">
-              <!-- Injected dynamically -->
-            </div>
-            
-            <!-- Token Optimizer Alert Box -->
-            <div id="pruning-alert-box" class="hidden rounded-xl border p-3.5 text-xs bg-indigo-500/10 border-indigo-500/30 text-indigo-300 flex items-start space-x-3">
-              <span class="text-base shrink-0">⚡</span>
-              <div>
-                <strong class="font-semibold block text-indigo-200">Token Cost Optimizer Triggered:</strong>
-                <span id="pruning-text">Pruned generated lockfiles/bundles to prevent $0.25/file overages and token bloat.</span>
-              </div>
-            </div>
-          </div>
-
-          <!-- Executive Triage Panel (Key Risks & Quick Wins) -->
-          <div id="executive-triage-panel" class="hidden rounded-xl bg-surface-200/90 border border-white/10 p-4 space-y-3">
-            <div class="flex items-center justify-between border-b border-white/[0.06] pb-2">
-              <div class="flex items-center gap-2">
-                <span class="text-sm">🎯</span>
-                <h4 class="text-xs font-bold text-white uppercase tracking-wider">Executive Triage & Remediation</h4>
-              </div>
-              <div class="flex items-center gap-2">
-                <span id="triage-effort-badge" class="hidden px-2.5 py-0.5 rounded text-[11px] font-mono font-semibold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30"></span>
-              </div>
-            </div>
-            <div id="verdict-rationale-box" class="text-xs text-slate-300 leading-relaxed font-sans"></div>
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-              <div id="key-risks-box" class="hidden p-3 rounded-lg bg-rose-500/10 border border-rose-500/20 text-xs">
-                <strong class="text-rose-200 font-semibold block mb-1.5 flex items-center gap-1.5">
-                  <span>🚨</span> Top Risks
-                </strong>
-                <ul id="key-risks-list" class="space-y-1 text-slate-300 list-disc list-inside"></ul>
-              </div>
-              <div id="quick-wins-box" class="hidden p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-xs">
-                <strong class="text-emerald-200 font-semibold block mb-1.5 flex items-center gap-1.5">
-                  <span>⚡</span> Quick Wins (&lt; 5 mins)
-                </strong>
-                <ul id="quick-wins-list" class="space-y-1 text-slate-300 list-disc list-inside"></ul>
-              </div>
-            </div>
-          </div>
-
-          <!-- Category Scores Row -->
-          <div>
-            <div class="flex items-center justify-between mb-2">
-              <h4 class="text-xs font-semibold text-slate-300 uppercase tracking-wider">Quality Breakdown</h4>
-              <span class="text-[11px] text-slate-400">Target: $\ge$ 85 across all pillars</span>
-            </div>
-            <div id="category-bars" class="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
-              <!-- Dynamically rendered -->
-            </div>
-          </div>
-
-          <!-- Primary Findings List -->
-          <div class="flex-1 flex flex-col space-y-3">
-            <div class="flex items-center justify-between border-b border-white/[0.08] pb-2">
-              <div class="flex items-center space-x-2">
-                <h4 class="text-xs font-semibold text-white uppercase tracking-wider">Defects & Correctness Findings</h4>
-                <span id="findings-count-badge" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/20 text-rose-300 border border-rose-500/30">0</span>
-              </div>
-              <span class="text-[11px] text-slate-400">Pre-validated with AST compiler dry-runs</span>
-            </div>
-
-            <div id="findings-list" class="space-y-3 max-h-[360px] overflow-y-auto pr-1 custom-scrollbar">
-              <!-- Dynamically populated finding cards -->
-            </div>
-          </div>
-
-          <!-- Anti-Nitpick Consolidated Style Suggestions (Collapsible) -->
-          <div id="nits-collapsible-container" class="hidden border border-white/10 rounded-xl overflow-hidden bg-surface-300/50">
-            <button type="button" onclick="toggleNits()" class="w-full px-4 py-3 text-left flex items-center justify-between hover:bg-white/5 transition-colors">
-              <div class="flex items-center space-x-2">
-                <span class="text-sm">🎨</span>
-                <span class="text-xs font-semibold text-slate-200">Style & Minor Observations (<span id="nits-count">0</span>)</span>
-                <span class="text-[10px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 border border-slate-700">Non-blocking</span>
-              </div>
-              <span id="nits-chevron" class="text-slate-400 text-xs transform transition-transform">▼</span>
-            </button>
-            <div id="nits-content" class="hidden px-4 pb-4 pt-1 space-y-2 border-t border-white/[0.06] text-xs text-slate-300">
-              <!-- Injected dynamically -->
-            </div>
-          </div>
-
-          <!-- Developer Growth Mentorship Section -->
-          <div id="growth-section" class="hidden bg-gradient-to-br from-indigo-950/40 via-surface-200 to-purple-950/30 border border-indigo-500/20 rounded-xl p-4 shadow-sm">
-            <div class="flex items-center space-x-2 mb-2">
-              <span class="text-base">🌱</span>
-              <h4 class="text-xs font-bold text-indigo-300 uppercase tracking-wider">Engineering Growth & Best Practice</h4>
-            </div>
-            <div id="growth-tips-content" class="space-y-2 text-xs">
-              <!-- Injected dynamically -->
-            </div>
-          </div>
-
-          <!-- Interactive Rating / Feedback -->
-          <div class="bg-surface-300/80 border border-white/[0.08] rounded-xl p-4 flex flex-col gap-3 transition-all">
-            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <span class="text-xs font-medium text-slate-200 block">Rate this review's accuracy:</span>
-              </div>
-
-              <div class="flex items-center space-x-3">
-                <div id="star-rating" class="flex items-center space-x-1">
-                  <button type="button" onclick="setRating(1)" class="star-btn text-slate-600 hover:text-amber-400 text-lg transition-transform hover:scale-125 cursor-pointer" data-star="1" title="1 star - Poor">★</button>
-                  <button type="button" onclick="setRating(2)" class="star-btn text-slate-600 hover:text-amber-400 text-lg transition-transform hover:scale-125 cursor-pointer" data-star="2" title="2 stars - Fair">★</button>
-                  <button type="button" onclick="setRating(3)" class="star-btn text-slate-600 hover:text-amber-400 text-lg transition-transform hover:scale-125 cursor-pointer" data-star="3" title="3 stars - Good">★</button>
-                  <button type="button" onclick="setRating(4)" class="star-btn text-slate-600 hover:text-amber-400 text-lg transition-transform hover:scale-125 cursor-pointer" data-star="4" title="4 stars - Very Good">★</button>
-                  <button type="button" onclick="setRating(5)" class="star-btn text-slate-600 hover:text-amber-400 text-lg transition-transform hover:scale-125 cursor-pointer" data-star="5" title="5 stars - Excellent">★</button>
-                </div>
-                <span id="rating-label" class="text-xs font-semibold font-mono text-amber-300 min-w-[36px]"></span>
-              </div>
-            </div>
-
-            <!-- Feedback Comment Section (Revealed once user gives rating) -->
-            <div id="feedback-comment-container" class="hidden flex flex-col space-y-2 pt-3 border-t border-white/[0.06] transition-all">
-              <label for="feedback-comment" class="text-xs font-medium text-slate-300 flex items-center justify-between">
-                <span>Feedback Comment</span>
-                <span class="text-[10px] text-slate-500 font-normal">Optional</span>
-              </label>
-              <textarea id="feedback-comment" rows="2" class="w-full bg-surface-200/90 border border-white/10 rounded-xl p-2.5 text-xs text-slate-200 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500/60 font-sans resize-none custom-scrollbar leading-relaxed" placeholder="Share your feedback, report false positives, or suggest improvements..."></textarea>
-              <div class="flex items-center justify-between pt-1">
-                <span id="feedback-success-msg" class="text-[11px] text-emerald-400 hidden flex items-center gap-1">
-                  <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" /></svg>
-                  <span>Feedback recorded successfully!</span>
-                </span>
-                <div class="ml-auto">
-                  <button id="send-feedback-btn" onclick="submitFeedback()" class="px-4 py-1.5 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white border border-indigo-500/40 disabled:opacity-40 disabled:cursor-not-allowed transition-all shadow-sm">
-                    Submit Feedback
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-
+        <div id="delete-confirm-row" class="alert alert-danger hidden">
+          <span>Permanently delete all your stored reviews, sessions, and growth profile? </span>
+          <button type="button" id="confirm-delete-btn" class="btn btn-sm btn-danger">Confirm Delete</button>
+          <button type="button" id="cancel-delete-btn" class="btn btn-sm">Cancel</button>
         </div>
-
+        <div id="history-banner" class="alert hidden" role="status"></div>
+        <div class="data-table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Filename</th>
+                <th>Language</th>
+                <th>Score</th>
+                <th>Verdict / Status</th>
+                <th>Submitted</th>
+              </tr>
+            </thead>
+            <tbody id="history-table-body"></tbody>
+          </table>
+        </div>
       </div>
     </section>
 
+    <!-- Tab 3: Growth Profile -->
+    <section id="panel-growth" class="tab-panel hidden" role="tabpanel">
+      <div class="panel">
+        <div class="panel-header">
+          <h2 class="panel-title">Developer Growth Profile</h2>
+        </div>
+        <div id="growth-banner" class="alert hidden" role="status"></div>
+        <div id="growth-kpis" class="kpi-grid"></div>
+        <div class="form-grid form-grid-2">
+          <div class="triage-card">
+            <strong>Languages Reviewed</strong>
+            <p id="growth-langs" class="hint-text">—</p>
+          </div>
+          <div class="triage-card">
+            <strong>Recommended Focus Areas</strong>
+            <p id="growth-skills" class="hint-text">—</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 4: Team Rules -->
+    <section id="panel-rules" class="tab-panel hidden" role="tabpanel">
+      <div class="panel">
+        <div class="panel-header">
+          <h2 class="panel-title">Active Team Rules</h2>
+          <div class="meta-chips">
+            <input type="file" id="rules-csv-input" accept=".csv" aria-label="Upload team rules CSV">
+            <button type="button" id="upload-rules-btn" class="btn btn-sm btn-primary">Upload CSV</button>
+          </div>
+        </div>
+        <div id="rules-banner" class="alert hidden" role="status"></div>
+        <div class="data-table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Rule ID</th>
+                <th>Title</th>
+                <th>Language</th>
+                <th>Severity</th>
+              </tr>
+            </thead>
+            <tbody id="rules-table-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
   </main>
 
-  <script>
-    // State management
-    let currentReviewId = null;
-    let selectedRating = 0;
-    let lastAnalysisResult = null;
-    let userManuallySelectedLanguage = false;
-    let autoDetectTimeout = null;
-
-    // Presets
-    const SAMPLES = {
-      secrets: {
-        lang: 'python',
-        filename: 'auth_controller.py',
-        code: `import os\n\ndef authenticate_github_service():\n    # DANGEROUS: Leaked hardcoded token and database credential\n    api_token = "ghp_ABC1234567890abcdefghijklmnopqrstuv"\n    db_password = "SuperSecretProdPassword99!"\n    \n    # Plaintext logging of user password\n    print(f"Connecting to database with {db_password}")\n    return api_token\n`
-      },
-      perf: {
-        lang: 'python',
-        filename: 'data_processing.py',
-        code: `def process_records(items):\n    # Anti-Pattern: unidiomatic range(len()) and silent exception\n    results = []\n    for i in range(len(items)):\n        try:\n            pass\n        except Exception:\n            pass\n    return results\n`
-      },
-      multidiff: {
-        lang: 'auto',
-        filename: 'pull_request.diff',
-        code: `diff --git a/package-lock.json b/package-lock.json\n--- a/package-lock.json\n+++ b/package-lock.json\n@@ -1,5 +1,5 @@\n-"version": "1.0.0"\n+"version": "1.0.1"\ndiff --git a/docs/README.md b/docs/README.md\n--- a/docs/README.md\n+++ b/docs/README.md\n@@ -1,2 +1,3 @@\n+# Architecture Guide\ndiff --git a/src/service.py b/src/service.py\n--- a/src/service.py\n+++ b/src/service.py\n@@ -10,3 +10,6 @@\n+def process():\n+    for i in range(len(items)):\n+        pass\n`
-      },
-      clean: {
-        lang: 'python',
-        filename: 'calculator.py',
-        code: `from typing import Union\n\ndef calculate_discount(price: float, discount_percent: float) -> float:\n    """Calculates discounted price with strict input validation."""\n    if not 0.0 <= discount_percent <= 100.0:\n        raise ValueError("Discount must be between 0 and 100 percent.")\n    if price < 0.0:\n        raise ValueError("Price cannot be negative.")\n    return round(price * (1.0 - (discount_percent / 100.0)), 2)\n`
-      }
-    };
-
-    function loadSample(key) {
-      const sample = SAMPLES[key];
-      if (!sample) return;
-      document.getElementById('code-language').value = sample.lang;
-      document.getElementById('code-filename').value = sample.filename;
-      const editor = document.getElementById('code-input');
-      editor.value = sample.code;
-      updateLineCounter();
-      userManuallySelectedLanguage = (sample.lang !== 'auto');
-      if (sample.lang === 'auto') triggerAutoDetect();
-    }
-
-    function clearEditor() {
-      document.getElementById('code-input').value = '';
-      const filenameEl = document.getElementById('code-filename');
-      if (filenameEl) filenameEl.value = '';
-      document.getElementById('auto-detect-badge').classList.add('hidden');
-      const pill = document.getElementById('file-loaded-pill');
-      if (pill) {
-        pill.classList.add('hidden');
-        pill.classList.remove('inline-flex');
-      }
-      updateLineCounter();
-    }
-
-    function updateLineCounter() {
-      const text = document.getElementById('code-input').value;
-      const lines = text ? text.split('\n').length : 0;
-      document.getElementById('line-counter').innerText = `${lines} ${lines === 1 ? 'line' : 'lines'}`;
-    }
-
-    // Local File Picker & Auto-Fetch into Editor
-    function triggerLocalFilePicker() {
-      const picker = document.getElementById('local-file-picker');
-      if (picker) {
-        picker.value = '';
-        picker.click();
-      }
-    }
-
-    function handleLocalFileSelected(event) {
-      const files = event.target.files;
-      if (!files || files.length === 0) return;
-      loadCodeFromFile(files[0]);
-    }
-
-    function loadCodeFromFile(file) {
-      if (!file) return;
-
-      const reader = new FileReader();
-      reader.onload = function(e) {
-        const content = e.target.result;
-
-        // 1. Update Filename field
-        const filenameInput = document.getElementById('code-filename');
-        if (filenameInput) {
-          filenameInput.value = file.name;
-        }
-
-        // 2. Fetch code into Editor
-        const editor = document.getElementById('code-input');
-        if (editor) {
-          editor.value = content;
-        }
-        updateLineCounter();
-
-        // 3. Auto-select language based on file extension
-        applyLanguageFromFilename(file.name);
-
-        // 4. Trigger auto-detection endpoint
-        scheduleAutoDetect();
-
-        // 5. Visual confirmation pill
-        const lineCount = content ? content.split('\n').length : 0;
-        showFileLoadedStatus(file.name, lineCount);
-      };
-
-      reader.onerror = function() {
-        alert('Could not read the selected local file. Please try another file.');
-      };
-
-      reader.readAsText(file);
-    }
-
-    function applyLanguageFromFilename(filename) {
-      if (userManuallySelectedLanguage) return;
-      const lower = filename.toLowerCase();
-      const extMap = {
-        '.py': 'python',
-        '.js': 'javascript',
-        '.mjs': 'javascript',
-        '.cjs': 'javascript',
-        '.ts': 'typescript',
-        '.tsx': 'typescript',
-        '.jsx': 'javascript',
-        '.go': 'go',
-        '.java': 'java',
-        '.rs': 'rust',
-        '.cpp': 'cpp',
-        '.cc': 'cpp',
-        '.cxx': 'cpp',
-        '.c': 'c',
-        '.h': 'c',
-        '.hpp': 'cpp',
-        '.cs': 'csharp',
-        '.rb': 'ruby',
-        '.php': 'php',
-        '.sql': 'sql',
-        '.html': 'html',
-        '.htm': 'html',
-        '.css': 'css',
-        '.yaml': 'yaml',
-        '.yml': 'yaml',
-        '.json': 'json',
-        '.sh': 'bash',
-        '.bash': 'bash',
-        '.zsh': 'bash',
-        '.kt': 'kotlin',
-        '.kts': 'kotlin',
-        '.swift': 'swift'
-      };
-
-      let matched = null;
-      if (lower.endsWith('dockerfile')) {
-        matched = 'dockerfile';
-      } else {
-        for (const [ext, lang] of Object.entries(extMap)) {
-          if (lower.endsWith(ext)) {
-            matched = lang;
-            break;
-          }
-        }
-      }
-
-      const select = document.getElementById('code-language');
-      if (matched && select) {
-        select.value = matched;
-      }
-    }
-
-    function showFileLoadedStatus(filename, lineCount) {
-      const pill = document.getElementById('file-loaded-pill');
-      if (!pill) return;
-      pill.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block animate-pulse"></span><span>Loaded ${escapeHtml(filename)} (${lineCount}L)</span>`;
-      pill.classList.remove('hidden');
-      pill.classList.add('inline-flex');
-      setTimeout(() => {
-        pill.classList.add('hidden');
-        pill.classList.remove('inline-flex');
-      }, 4000);
-    }
-
-    // Keyboard Shortcuts: Cmd/Ctrl + Enter to Submit Review, Tab key indentation
-    document.getElementById('code-input').addEventListener('keydown', function(e) {
-      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-        e.preventDefault();
-        submitReview();
-      } else if (e.key === 'Tab') {
-        e.preventDefault();
-        const start = this.selectionStart;
-        const end = this.selectionEnd;
-        this.value = this.value.substring(0, start) + '    ' + this.value.substring(end);
-        this.selectionStart = this.selectionEnd = start + 4;
-        updateLineCounter();
-      }
-    });
-
-    document.getElementById('code-input').addEventListener('input', () => {
-      updateLineCounter();
-      scheduleAutoDetect();
-    });
-    document.getElementById('code-filename').addEventListener('input', scheduleAutoDetect);
-
-    // Drag and Drop local file directly into editor or filename
-    const dropZones = [document.getElementById('code-editor-zone'), document.getElementById('code-filename')];
-    dropZones.forEach(zone => {
-      if (!zone) return;
-      ['dragenter', 'dragover'].forEach(eventName => {
-        zone.addEventListener(eventName, (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          const target = document.getElementById('code-editor-zone');
-          if (target) {
-            target.classList.add('ring-2', 'ring-indigo-500/80', 'border-indigo-500');
-          }
-        });
-      });
-      ['dragleave', 'drop'].forEach(eventName => {
-        zone.addEventListener(eventName, (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          const target = document.getElementById('code-editor-zone');
-          if (target) {
-            target.classList.remove('ring-2', 'ring-indigo-500/80', 'border-indigo-500');
-          }
-        });
-      });
-      zone.addEventListener('drop', (e) => {
-        const dt = e.dataTransfer;
-        if (dt && dt.files && dt.files.length > 0) {
-          loadCodeFromFile(dt.files[0]);
-        }
-      });
-    });
-
-    function onLanguageManualChange() {
-      const select = document.getElementById('code-language');
-      const badge = document.getElementById('auto-detect-badge');
-      if (select.value === 'auto') {
-        userManuallySelectedLanguage = false;
-        triggerAutoDetect();
-      } else {
-        userManuallySelectedLanguage = true;
-        badge.classList.add('hidden');
-      }
-    }
-
-    async function triggerAutoDetect() {
-      if (userManuallySelectedLanguage) return;
-
-      const code = document.getElementById('code-input').value;
-      const filename = document.getElementById('code-filename').value;
-      const badge = document.getElementById('auto-detect-badge');
-
-      if (!code.trim() && !filename.trim()) {
-        badge.classList.add('hidden');
-        return;
-      }
-
-      try {
-        const res = await fetch('/api/v1/review/detect-language', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ code: code || ' ', filename: filename })
-        });
-        if (!res.ok) return;
-        const data = await res.json();
-        
-        badge.classList.remove('hidden');
-        if (data.is_ambiguous) {
-          badge.className = 'text-[10px] px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 font-medium cursor-pointer animate-pulse';
-          badge.innerText = '⚠️ Ambiguous — Select Language';
-          badge.title = 'Language confidence is low. Please select manually from the dropdown.';
-        } else {
-          badge.className = 'text-[10px] px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 font-medium';
-          const pct = Math.round(data.confidence * 100);
-          badge.innerText = `✨ Auto: ${data.detected_language} (${pct}%)`;
-          badge.title = `Detected via ${data.detected_by}`;
-        }
-      } catch (e) {
-        // Fallback silently
-      }
-    }
-
-    function scheduleAutoDetect() {
-      clearTimeout(autoDetectTimeout);
-      autoDetectTimeout = setTimeout(triggerAutoDetect, 350);
-    }
-
-    // Health Check on load
-    async function checkHealth() {
-      try {
-        const res = await fetch('/health/ready');
-        if (res.ok) {
-          const data = await res.json();
-          document.getElementById('system-status-text').innerText = 'Online';
-          if (data && data.version) {
-            const verStr = String(data.version).trim();
-            const liveVer = verStr.startsWith('v') ? verStr : `v${verStr}`;
-            const badge = document.getElementById('app-version-badge');
-            if (badge) badge.innerText = liveVer;
-          }
-        }
-      } catch (e) {
-        document.getElementById('system-status-pill').innerHTML = '<span class="relative flex h-2 w-2"><span class="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span></span><span id="system-status-text" class="font-medium">Online</span>';
-      }
-    }
-    checkHealth();
-
-    // Submit Review
-    async function submitReview() {
-      const code = document.getElementById('code-input').value.trim();
-      if (!code) {
-        alert('Please enter or paste some code to review.');
-        return;
-      }
-
-      const language = document.getElementById('code-language').value;
-      const filename = document.getElementById('code-filename').value.trim() || 'code_snippet';
-
-      const btn = document.getElementById('submit-btn');
-      const btnText = document.getElementById('btn-text');
-      const btnIcon = document.getElementById('btn-icon');
-      const btnSpinner = document.getElementById('btn-spinner');
-
-      btn.disabled = true;
-      btnIcon.classList.add('hidden');
-      btnSpinner.classList.remove('hidden');
-      btnText.innerText = 'Analyzing with AI Guardrails...';
-
-      try {
-        const payload = {
-          code: code,
-          language: language,
-          filename: filename,
-          repo_name: 'workbench'
-        };
-
-        const res = await fetch('/api/v1/review/submit', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Goog-Authenticated-User-Email': 'accounts.google.com:engineer@company.com'
-          },
-          body: JSON.stringify(payload)
-        });
-
-        if (!res.ok) {
-          const errData = await res.json().catch(() => ({}));
-          throw new Error(errData.detail || `Server returned error ${res.status}`);
-        }
-
-        const data = await res.json();
-        currentReviewId = data.review_id;
-        lastAnalysisResult = data;
-        renderReview(data);
-
-      } catch (err) {
-        alert(`Review failed: ${err.message}`);
-      } finally {
-        btn.disabled = false;
-        btnIcon.classList.remove('hidden');
-        btnSpinner.classList.add('hidden');
-        btnText.innerText = 'Run Intelligent Review';
-      }
-    }
-
-    function renderReview(data) {
-      document.getElementById('empty-state').classList.add('hidden');
-      document.getElementById('review-output').classList.remove('hidden');
-
-      const analysis = data.analysis || {};
-      const score = analysis.overall_score || 0;
-      
-      // Radial Score Ring Animation
-      document.getElementById('score-value').innerText = score;
-      const strokeRing = document.getElementById('score-ring-stroke');
-      const offset = 100 - score;
-      strokeRing.style.strokeDashoffset = offset;
-
-      const verdict = analysis.verdict;
-      const verdictPill = document.getElementById('verdict-pill');
-      if (verdict === 'REQUEST_CHANGES' || (!verdict && score < 70)) {
-        strokeRing.className = 'score-circle text-rose-500';
-        verdictPill.innerText = 'Changes Requested';
-        verdictPill.className = 'px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-500/15 text-rose-400 border border-rose-500/30';
-      } else if (verdict === 'COMMENT' || (!verdict && score < 85)) {
-        strokeRing.className = 'score-circle text-amber-400';
-        verdictPill.innerText = 'Comment / Discuss';
-        verdictPill.className = 'px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-500/15 text-amber-400 border border-amber-500/30';
-      } else {
-        strokeRing.className = 'score-circle text-emerald-400';
-        verdictPill.innerText = 'Approved / Production Ready';
-        verdictPill.className = 'px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30';
-      }
-
-      // Meta chips
-      document.getElementById('summary-headline').innerText = analysis.summary || 'Review completed successfully.';
-      document.getElementById('meta-latency').innerText = `${analysis.evaluation_latency_ms || 0} ms`;
-      document.getElementById('meta-engine').innerText = analysis.model_used || 'gemini-3.8-flash';
-      const speedup = analysis.parallel_speedup_factor || 1.0;
-      document.getElementById('meta-speedup').innerText = `${speedup}x speedup`;
-
-      // Executive Triage Panel
-      const triagePanel = document.getElementById('executive-triage-panel');
-      const rationaleBox = document.getElementById('verdict-rationale-box');
-      const effortBadge = document.getElementById('triage-effort-badge');
-      const keyRisksBox = document.getElementById('key-risks-box');
-      const keyRisksList = document.getElementById('key-risks-list');
-      const quickWinsBox = document.getElementById('quick-wins-box');
-      const quickWinsList = document.getElementById('quick-wins-list');
-
-      const hasRationale = !!analysis.verdict_rationale;
-      const hasEffort = !!analysis.effort_estimate;
-      const keyRisks = analysis.key_risks || [];
-      const quickWins = analysis.quick_wins || [];
-
-      if (hasRationale || hasEffort || keyRisks.length > 0 || quickWins.length > 0) {
-        triagePanel.classList.remove('hidden');
-        if (hasRationale) {
-          rationaleBox.innerHTML = `<strong>Verdict Rationale:</strong> ${escapeHtml(analysis.verdict_rationale)}`;
-          rationaleBox.classList.remove('hidden');
-        } else {
-          rationaleBox.classList.add('hidden');
-        }
-
-        if (hasEffort) {
-          effortBadge.innerText = `⏱️ Remediation Effort: ${analysis.effort_estimate}`;
-          effortBadge.classList.remove('hidden');
-        } else {
-          effortBadge.classList.add('hidden');
-        }
-
-        if (keyRisks.length > 0) {
-          keyRisksBox.classList.remove('hidden');
-          keyRisksList.innerHTML = keyRisks.map(r => `<li>${escapeHtml(r)}</li>`).join('');
-        } else {
-          keyRisksBox.classList.add('hidden');
-        }
-
-        if (quickWins.length > 0) {
-          quickWinsBox.classList.remove('hidden');
-          quickWinsList.innerHTML = quickWins.map(w => `<li>${escapeHtml(w)}</li>`).join('');
-        } else {
-          quickWinsBox.classList.add('hidden');
-        }
-      } else {
-        triagePanel.classList.add('hidden');
-      }
-
-      // Pre-LLM DLP alert
-      const dlpAlert = document.getElementById('dlp-alert-box');
-      if (data.redactions_count && data.redactions_count > 0) {
-        dlpAlert.classList.remove('hidden');
-        dlpAlert.className = 'rounded-xl border p-3.5 text-xs bg-rose-500/10 border-rose-500/30 text-rose-300 flex items-start space-x-3';
-        const secretsList = (data.redactions || []).map(r => r.secret_type).join(', ');
-        dlpAlert.innerHTML = `
-          <span class="text-base shrink-0">🚨</span>
-          <div>
-            <strong class="font-semibold block text-rose-200">Pre-LLM Data Leak Prevention Alert:</strong>
-            Masked <span class="font-bold underline">${data.redactions_count} sensitive secrets</span> (${secretsList}) before external review. No credentials were ever exposed.
-          </div>
-        `;
-      } else {
-        dlpAlert.className = 'rounded-xl border p-3.5 text-xs bg-emerald-500/10 border-emerald-500/20 text-emerald-300 flex items-center space-x-2.5';
-        dlpAlert.innerHTML = `
-          <span class="text-sm shrink-0">🛡️</span>
-          <span>Zero credentials leaked. Code successfully passed pre-LLM DLP inspection.</span>
-        `;
-      }
-
-      // Token Optimizer alert
-      const pruningBox = document.getElementById('pruning-alert-box');
-      const pruning = data.pruning_summary;
-      if (pruning && pruning.pruned_files_count > 0) {
-        pruningBox.classList.remove('hidden');
-        document.getElementById('pruning-text').innerText = 
-          `Automatically pruned ${pruning.pruned_files_count} generated/lockfiles (${pruning.reduction_percentage}% diff reduction, saved ~${(pruning.tokens_saved_estimate || 0).toLocaleString()} tokens).`;
-      } else {
-        pruningBox.classList.add('hidden');
-      }
-
-      // Category breakdown bars
-      const catContainer = document.getElementById('category-bars');
-      catContainer.innerHTML = '';
-      const scores = analysis.category_scores || {
-        bugs: 95,
-        security: 90,
-        architecture: 85,
-        performance: 90,
-        maintainability: 90
-      };
-
-      Object.entries(scores).forEach(([cat, catScore]) => {
-        let barColor = 'bg-emerald-400';
-        if (catScore < 70) barColor = 'bg-rose-500';
-        else if (catScore < 85) barColor = 'bg-amber-400';
-
-        const div = document.createElement('div');
-        div.className = 'p-3 rounded-xl bg-surface-300/80 border border-white/[0.06] flex flex-col justify-between';
-        div.innerHTML = `
-          <div class="flex justify-between items-center text-xs mb-1.5">
-            <span class="capitalize text-slate-300 font-medium">${cat}</span>
-            <span class="font-mono font-bold text-slate-100">${catScore}</span>
-          </div>
-          <div class="w-full bg-slate-800 rounded-full h-1.5 overflow-hidden">
-            <div class="${barColor} h-1.5 rounded-full transition-all duration-700" style="width: ${catScore}%"></div>
-          </div>
-        `;
-        catContainer.appendChild(div);
-      });
-
-      // Specific Findings
-      const findings = analysis.findings || [];
-      document.getElementById('findings-count-badge').innerText = findings.length;
-      const findingsList = document.getElementById('findings-list');
-      findingsList.innerHTML = '';
-
-      if (findings.length === 0) {
-        findingsList.innerHTML = `
-          <div class="p-6 rounded-xl bg-surface-300/60 border border-white/[0.06] text-xs text-slate-400 text-center">
-            🎉 <strong class="text-slate-200">No critical defects found.</strong> Your code meets high engineering standards.
-          </div>
-        `;
-      } else {
-        findings.forEach((f, idx) => {
-          let sevClass = 'bg-blue-500/10 text-blue-300 border-blue-500/20';
-          let badgeIcon = 'ℹ️';
-          if (f.severity === 'critical') {
-            sevClass = 'bg-rose-500/10 text-rose-300 border-rose-500/30';
-            badgeIcon = '🚨';
-          } else if (f.severity === 'high') {
-            sevClass = 'bg-orange-500/10 text-orange-300 border-orange-500/30';
-            badgeIcon = '⚠️';
-          } else if (f.severity === 'medium') {
-            sevClass = 'bg-amber-500/10 text-amber-300 border-amber-500/30';
-            badgeIcon = '⚡';
-          }
-
-          const card = document.createElement('div');
-          card.className = 'p-4 rounded-xl bg-surface-300/80 border border-white/[0.08] space-y-2 hover:border-white/20 transition-all';
-
-          let impactHtml = '';
-          if (f.impact) {
-            impactHtml = `
-              <div class="mt-2 p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/20 text-xs text-rose-300 flex items-start gap-2">
-                <span class="text-xs shrink-0">⚠️</span>
-                <div>
-                  <strong class="font-semibold text-rose-200">Production Impact:</strong> ${escapeHtml(f.impact)}
-                </div>
-              </div>
-            `;
-          }
-          
-          let fixSnippetHtml = '';
-          if (f.suggested_fix) {
-            fixSnippetHtml = `
-              <div class="mt-2.5 pt-2.5 border-t border-white/[0.06]">
-                <div class="flex items-center justify-between text-[11px] text-slate-400 mb-1">
-                  <span class="text-emerald-300 font-semibold flex items-center gap-1">
-                    <span>💡 AST-Validated Fix:</span>
-                  </span>
-                  <button onclick="copySnippet('fix-${idx}', this)" class="text-indigo-400 hover:text-indigo-300 font-medium">Copy</button>
-                </div>
-                ${f.fix_explanation ? `<p class="text-[11px] text-slate-300 mb-1.5 leading-relaxed font-sans">${escapeHtml(f.fix_explanation)}</p>` : ''}
-                <pre id="fix-${idx}" class="p-3 rounded-lg bg-[#05070c] border border-white/10 font-mono text-xs text-emerald-300 overflow-x-auto custom-scrollbar leading-relaxed">${escapeHtml(f.suggested_fix)}</pre>
-              </div>
-            `;
-          }
-
-          card.innerHTML = `
-            <div class="flex items-start justify-between gap-2">
-              <div class="flex items-center space-x-2">
-                <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide border ${sevClass}">
-                  ${badgeIcon} ${f.severity}
-                </span>
-                <span class="text-xs font-semibold text-slate-200">${escapeHtml(f.title)}</span>
-              </div>
-              <span class="text-[11px] text-slate-400 font-mono shrink-0">${f.line_start ? 'Line ' + f.line_start : ''}</span>
-            </div>
-            <p class="text-xs text-slate-300 leading-relaxed">${escapeHtml(f.description)}</p>
-            ${impactHtml}
-            ${fixSnippetHtml}
-          `;
-          findingsList.appendChild(card);
-        });
-      }
-
-      // Anti-Nitpick Consolidated Suggestions
-      const nits = analysis.style_nits || [];
-      const nitsContainer = document.getElementById('nits-collapsible-container');
-      const nitsContent = document.getElementById('nits-content');
-      if (nits.length > 0) {
-        nitsContainer.classList.remove('hidden');
-        document.getElementById('nits-count').innerText = nits.length;
-        nitsContent.innerHTML = nits.map(nit => `
-          <div class="py-1.5 border-b border-white/[0.04] last:border-none">
-            <div class="flex items-center justify-between">
-              <span class="font-medium text-slate-200">${escapeHtml(nit.title)}</span>
-              <span class="text-[10px] text-slate-500 font-mono">${nit.line_start ? 'Line ' + nit.line_start : ''}</span>
-            </div>
-            <p class="text-[11px] text-slate-400 mt-0.5">${escapeHtml(nit.description)}</p>
-          </div>
-        `).join('');
-      } else {
-        nitsContainer.classList.add('hidden');
-      }
-
-      // Developer Growth Tips
-      const growthSection = document.getElementById('growth-section');
-      const growthContent = document.getElementById('growth-tips-content');
-      const growthTips = analysis.growth_tips || [];
-      if (growthTips.length > 0) {
-        growthSection.classList.remove('hidden');
-        growthContent.innerHTML = growthTips.map(tip => `
-          <div class="text-xs space-y-1">
-            <strong class="text-indigo-200 font-semibold">${escapeHtml(tip.topic)}:</strong>
-            <p class="text-slate-300 leading-relaxed">${escapeHtml(tip.advice)}</p>
-            ${tip.learning_resource ? `<a href="${tip.learning_resource}" target="_blank" rel="noopener noreferrer" class="text-indigo-400 hover:text-indigo-300 hover:underline inline-flex items-center gap-1 text-[11px] mt-1">Read Official Guide &rarr;</a>` : ''}
-          </div>
-        `).join('');
-      } else {
-        growthSection.classList.add('hidden');
-      }
-
-      // Reset rating & feedback comment state
-      selectedRating = 0;
-      updateStarUI();
-      const commentContainer = document.getElementById('feedback-comment-container');
-      if (commentContainer) commentContainer.classList.add('hidden');
-      const commentBox = document.getElementById('feedback-comment');
-      if (commentBox) {
-        commentBox.value = '';
-        commentBox.disabled = false;
-      }
-      const ratingLabel = document.getElementById('rating-label');
-      if (ratingLabel) ratingLabel.innerText = '';
-      const successMsg = document.getElementById('feedback-success-msg');
-      if (successMsg) successMsg.classList.add('hidden');
-      const sendBtn = document.getElementById('send-feedback-btn');
-      if (sendBtn) {
-        sendBtn.disabled = true;
-        sendBtn.innerText = 'Submit Feedback';
-        sendBtn.className = 'px-4 py-1.5 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white border border-indigo-500/40 disabled:opacity-40 disabled:cursor-not-allowed transition-all shadow-sm';
-      }
-    }
-
-    function toggleNits() {
-      const content = document.getElementById('nits-content');
-      const chevron = document.getElementById('nits-chevron');
-      const isHidden = content.classList.contains('hidden');
-      if (isHidden) {
-        content.classList.remove('hidden');
-        chevron.style.transform = 'rotate(180deg)';
-      } else {
-        content.classList.add('hidden');
-        chevron.style.transform = 'rotate(0deg)';
-      }
-    }
-
-    function setRating(rating) {
-      selectedRating = rating;
-      updateStarUI();
-      
-      // Reveal comment container once rating is given
-      const commentContainer = document.getElementById('feedback-comment-container');
-      if (commentContainer) {
-        commentContainer.classList.remove('hidden');
-      }
-
-      const ratingLabel = document.getElementById('rating-label');
-      if (ratingLabel) {
-        const labels = { 1: '1/5 ★', 2: '2/5 ★★', 3: '3/5 ★★★', 4: '4/5 ★★★★', 5: '5/5 ★★★★★' };
-        ratingLabel.innerText = labels[rating] || `${rating}/5 ★`;
-      }
-
-      const btn = document.getElementById('send-feedback-btn');
-      if (btn) {
-        btn.disabled = false;
-        btn.innerText = 'Submit Feedback';
-        btn.className = 'px-4 py-1.5 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white border border-indigo-500/40 transition-all shadow-sm';
-      }
-    }
-
-    function updateStarUI() {
-      const stars = document.querySelectorAll('.star-btn');
-      stars.forEach(btn => {
-        const starNum = parseInt(btn.getAttribute('data-star'), 10);
-        if (starNum <= selectedRating) {
-          btn.classList.add('text-amber-400');
-          btn.classList.remove('text-slate-600');
-        } else {
-          btn.classList.remove('text-amber-400');
-          btn.classList.add('text-slate-600');
-        }
-      });
-    }
-
-    async function submitFeedback() {
-      if (!currentReviewId || selectedRating === 0) return;
-      const btn = document.getElementById('send-feedback-btn');
-      const commentBox = document.getElementById('feedback-comment');
-      const userComment = commentBox ? commentBox.value.trim() : '';
-
-      btn.disabled = true;
-      btn.innerText = 'Submitting...';
-
-      try {
-        const res = await fetch(`/api/v1/reviews/${currentReviewId}/feedback`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Goog-Authenticated-User-Email': 'accounts.google.com:engineer@company.com'
-          },
-          body: JSON.stringify({
-            rating: selectedRating,
-            feedback: userComment || `Interactive Web UI Rating (${selectedRating}/5)`,
-            helpful: selectedRating >= 3
-          })
-        });
-
-        if (res.ok) {
-          btn.innerText = 'Submitted ✓';
-          btn.className = 'px-4 py-1.5 rounded-xl text-xs font-semibold bg-emerald-600 text-white border border-emerald-500';
-          const successMsg = document.getElementById('feedback-success-msg');
-          if (successMsg) successMsg.classList.remove('hidden');
-          if (commentBox) commentBox.disabled = true;
-        } else {
-          btn.innerText = 'Error';
-          btn.disabled = false;
-        }
-      } catch (e) {
-        btn.innerText = 'Error';
-        btn.disabled = false;
-      }
-    }
-
-    function copySnippet(id, btnElement) {
-      const el = document.getElementById(id);
-      if (!el) return;
-      navigator.clipboard.writeText(el.innerText).then(() => {
-        const orig = btnElement.innerText;
-        btnElement.innerText = 'Copied ✓';
-        btnElement.classList.add('text-emerald-400');
-        setTimeout(() => {
-          btnElement.innerText = orig;
-          btnElement.classList.remove('text-emerald-400');
-        }, 1800);
-      });
-    }
-
-    function escapeHtml(str) {
-      if (!str) return '';
-      return String(str)
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#039;');
-    }
-  </script>
+  <footer class="app-footer">
+    Code Sarathi provides automated advisory feedback only — not legal or security certification. Always perform human code review before merging to production.
+  </footer>
+
+  <script src="/static/app.js" defer></script>
 </body>
 </html>
