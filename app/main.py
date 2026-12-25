@@ -21,6 +21,7 @@ from app.api.v1.growth import router as growth_router
 from app.api.v1.privacy import router as privacy_router
 from app.api.v1.integrations import router as integrations_router
 from app.api.v1.autofix import router as autofix_router
+from app.api.v1.adapters import router as adapters_router
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -174,6 +175,7 @@ app.include_router(growth_router, prefix="/api/v1")
 app.include_router(privacy_router, prefix="/api/v1")
 app.include_router(integrations_router, prefix="/api/v1")
 app.include_router(autofix_router, prefix="/api/v1")
+app.include_router(adapters_router, prefix="/api/v1")
 
 # Static assets and Web UI
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
