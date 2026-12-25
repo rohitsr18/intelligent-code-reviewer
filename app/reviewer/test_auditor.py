@@ -131,12 +131,13 @@ class _PythonASTTestVisitor(ast.NodeVisitor):
         # 1. assert True / assert 1 / assert "string"
         if isinstance(node.test, ast.Constant):
             if bool(node.test.value) is True:
+                safe_val = redact_snippet(repr(node.test.value)) or "<constant>"
                 self.findings.append(
                     TestHealthFinding(
                         rule_id="TEST-TAUTOLOGY-001",
                         severity=FindingSeverity.HIGH,
                         title="Tautological Assertion (Always True)",
-                        description=f"Assertion evaluates constant '{node.test.value}' and can never fail.",
+                        description=f"Assertion evaluates constant {safe_val} and can never fail.",
                         line_number=lineno,
                         code_snippet=snippet,
                         suggested_fix="Replace with an assertion validating actual dynamic function results.",
@@ -341,7 +342,7 @@ class TestHealthAuditor:
                     visitor.visit(tree)
                     findings.extend(visitor.findings)
                     total_tests = visitor.total_test_cases
-                except SyntaxError:
+                except (SyntaxError, ValueError, RecursionError):
                     pass
 
             # 2. Multi-language pattern scanner
@@ -386,6 +387,10 @@ class TestHealthAuditor:
         for f in findings:
             if f.code_snippet:
                 f.code_snippet = redact_snippet(f.code_snippet)
+            if f.description:
+                f.description = redact_snippet(f.description) or f.description
+            if f.suggested_fix:
+                f.suggested_fix = redact_snippet(f.suggested_fix)
 
         return TestAuditResult(
             is_test_file=is_test,
@@ -403,7 +408,10 @@ class TestHealthAuditor:
         all_findings = []
 
         for f_block in files[1:]:
-            first_line = f_block.splitlines()[0]
+            block_lines = f_block.splitlines()
+            if not block_lines or not f_block.strip():
+                continue
+            first_line = block_lines[0]
             m_path = re.match(r"^.*?\s+b/(.*)$", first_line)
             path = m_path.group(1).strip() if m_path else first_line.split(" ")[0].strip()
             # Extract added/context code lines so AST test checks actually run on unified diffs
@@ -437,6 +445,10 @@ class TestHealthAuditor:
         for f in all_findings:
             if f.code_snippet:
                 f.code_snippet = redact_snippet(f.code_snippet)
+            if f.description:
+                f.description = redact_snippet(f.description) or f.description
+            if f.suggested_fix:
+                f.suggested_fix = redact_snippet(f.suggested_fix)
 
         return TestAuditResult(
             is_test_file=len(modified_tests) > 0,

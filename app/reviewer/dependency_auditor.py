@@ -523,7 +523,7 @@ class DependencyAuditor:
         return results
 
     def _parse_maven_dependencies(self, content: str) -> List[DiscoveredDependency]:
-        """Extract Maven dependencies from pom.xml, ignoring deleted diff lines."""
+        """Extract Maven dependencies from pom.xml linearly (immune to O(n^2) unclosed tags)."""
         results: List[DiscoveredDependency] = []
         cleaned_lines = [
             ln[1:] if (ln.startswith("+") and not ln.startswith("+++")) else ln
@@ -531,12 +531,22 @@ class DependencyAuditor:
             if not (ln.startswith("-") and not ln.startswith("---"))
         ]
         cleaned = "\n".join(cleaned_lines)
-        dep_blocks = re.findall(
-            r"<dependency>(.*?)</dependency>", cleaned, re.DOTALL | re.IGNORECASE
-        )
-        for block in dep_blocks:
-            art = re.search(r"<artifactId>(.*?)</artifactId>", block, re.IGNORECASE)
-            ver = re.search(r"<version>(.*?)</version>", block, re.IGNORECASE)
+        lower_cleaned = cleaned.lower()
+        pos = 0
+        start_tag = "<dependency>"
+        end_tag = "</dependency>"
+        while True:
+            idx = lower_cleaned.find(start_tag, pos)
+            if idx == -1:
+                break
+            block_start = idx + len(start_tag)
+            end_idx = lower_cleaned.find(end_tag, block_start)
+            if end_idx == -1:
+                break
+            block = cleaned[block_start:end_idx][:4000]
+            pos = end_idx + len(end_tag)
+            art = re.search(r"<artifactId>([^<]{1,200})</artifactId>", block, re.IGNORECASE)
+            ver = re.search(r"<version>([^<]{1,200})</version>", block, re.IGNORECASE)
             if art:
                 pkg = art.group(1).strip()
                 v_str = ver.group(1).strip() if ver else ""
@@ -653,36 +663,49 @@ class DependencyAuditor:
                 try:
                     parsed_pkg = json.loads(code_or_diff)
                     if isinstance(parsed_pkg, dict) and isinstance(parsed_pkg.get("license"), str):
-                        lic_name = parsed_pkg["license"].upper()
+                        lic_name = parsed_pkg["license"]
                 except Exception:
                     pass
             if lic_name is None:
                 lic_match = re.search(r'"license"\s*:\s*"([^"]+)"', code_or_diff, re.IGNORECASE)
                 if lic_match:
-                    lic_name = lic_match.group(1).upper()
+                    lic_name = lic_match.group(1)
 
             if lic_name:
+                # Redact BEFORE uppercasing so secrets/tokens embedded in license strings never leak!
+                safe_lic = (redact_snippet(lic_name) or lic_name).upper()
                 for bad_lic in RESTRICTIVE_LICENSES:
-                    if re.search(rf"(?<![A-Za-z0-9-]){re.escape(bad_lic)}(?![A-Za-z0-9-])", lic_name):
+                    if re.search(rf"(?<![A-Za-z0-9-]){re.escape(bad_lic)}(?![A-Za-z0-9-])", safe_lic):
                         findings.append(
                             DependencyFinding(
                                 package="project_manifest",
-                                installed_version=lic_name,
+                                installed_version=safe_lic,
                                 issue_type="license",
                                 cve_id=None,
                                 severity=FindingSeverity.HIGH,
-                                title=f"[License Policy Violation] Restrictive License Declared: {lic_name}",
-                                description=f"Manifest declares '{lic_name}'. Confirm compatibility with organizational licensing policy (automated indicator — not legal advice).",
+                                title=f"[License Policy Violation] Restrictive License Declared: {safe_lic}",
+                                description=f"Manifest declares '{safe_lic}'. Confirm compatibility with organizational licensing policy (automated indicator — not legal advice).",
                                 remediation="Consult legal counsel or consider a permissive license such as MIT or Apache-2.0.",
                                 line_number=None,
                             )
                         )
                         break
 
-        # Never leak credentials/tokens embedded in manifest raw lines (e.g. private git URLs)
+        # Never leak credentials/tokens embedded in manifest fields, versions, or finding text
         for dep in discovered:
             if dep.raw_line:
                 dep.raw_line = redact_snippet(dep.raw_line)
+            if dep.version_spec:
+                dep.version_spec = redact_snippet(dep.version_spec) or dep.version_spec
+            if dep.parsed_version:
+                dep.parsed_version = redact_snippet(dep.parsed_version)
+        for f in findings:
+            if f.installed_version:
+                f.installed_version = redact_snippet(f.installed_version) or f.installed_version
+            if f.title:
+                f.title = redact_snippet(f.title) or f.title
+            if f.description:
+                f.description = redact_snippet(f.description) or f.description
 
         vulnerable_count = sum(1 for f in findings if f.issue_type == "cve")
         license_count = sum(1 for f in findings if f.issue_type == "license")
