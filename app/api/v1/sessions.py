@@ -146,12 +146,14 @@ async def submit_session_revision(
             detail=f"Code length ({code_lines} lines) exceeds limit of {settings.max_code_lines} lines",
         )
 
-    # 1. Sanitize & guard code
+    # 1. Sanitize & guard code and metadata
     sanitization_result = sanitizer.sanitize(req.code)
+    safe_context = sanitizer.sanitize_metadata(req.context)
+    safe_filename = sanitizer.sanitize_metadata(req.filename)
     guard_result = guard.inspect_and_wrap(
         code=sanitization_result.sanitized_code,
         language=session.language,
-        context=req.context or f"Session {session_id} revision",
+        context=safe_context or f"Session {session_id} revision",
     )
 
     review_id = str(uuid.uuid4())
@@ -170,8 +172,8 @@ async def submit_session_revision(
     analysis = await engine.analyze(
         code=guard_result.secured_prompt,
         language=session.language,
-        filename=req.filename,
-        context=req.context,
+        filename=safe_filename,
+        context=safe_context,
         rules=prompt_rules,
     )
 
@@ -181,7 +183,7 @@ async def submit_session_revision(
         user_id=user.user_id,
         user_email=user.email,
         language=session.language,
-        filename=req.filename,
+        filename=safe_filename,
         original_line_count=sanitization_result.original_line_count,
         sanitized_secrets_count=sanitization_result.total_redactions,
         prompt_risk_score=guard_result.risk_score,
@@ -197,7 +199,7 @@ async def submit_session_revision(
         submitted_by=user.email,
         submitted_at=submitted_at,
         status=review_status,
-        filename=req.filename,
+        filename=safe_filename,
         language=session.language,
         original_line_count=sanitization_result.original_line_count,
         sanitized_code=sanitization_result.sanitized_code,

@@ -18,6 +18,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from pydantic import BaseModel, Field
 
 from app.reviewer.models import FindingCategory, FindingSeverity, ReviewFinding
+from app.security.sanitizer import redact_snippet
 
 logger = logging.getLogger(__name__)
 
@@ -380,6 +381,10 @@ class TestHealthAuditor:
                     )
                 )
 
+        for f in findings:
+            if f.code_snippet:
+                f.code_snippet = redact_snippet(f.code_snippet)
+
         return TestAuditResult(
             is_test_file=is_test,
             total_test_cases=total_tests,
@@ -417,6 +422,10 @@ class TestHealthAuditor:
                     suggested_fix="Include corresponding unit or integration tests for the modified files.",
                 )
             )
+
+        for f in all_findings:
+            if f.code_snippet:
+                f.code_snippet = redact_snippet(f.code_snippet)
 
         return TestAuditResult(
             is_test_file=len(modified_tests) > 0,
