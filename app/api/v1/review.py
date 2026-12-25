@@ -41,6 +41,7 @@ from app.api.v1.models import (
 from app.auth.iap import get_current_user
 from app.auth.models import AuthenticatedUser
 from app.core.config import get_settings
+from app.core.pricing import build_plan_info
 from app.core.rate_limiter import check_api_rate_limit
 from app.reviewer.arch_linter import RepoArchitecturalLinter
 from app.reviewer.batch_engine import BatchReviewEngine
@@ -132,6 +133,18 @@ async def list_review_models(
     """Returns safe public model catalog and provider availability without exposing secrets."""
     del user
     return build_public_model_catalog(get_settings())
+
+
+@router.get(
+    "/plan-info",
+    summary="Return flat-pricing, BYOK, and VPC self-hosted deployment metadata (no secrets)",
+    dependencies=[Depends(check_api_rate_limit)],
+)
+async def get_plan_info(
+    user: AuthenticatedUser = Depends(get_current_user),
+) -> Dict[str, Any]:
+    del user
+    return build_plan_info(get_settings())
 
 
 @router.post(

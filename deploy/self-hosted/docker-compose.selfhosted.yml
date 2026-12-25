@@ -1,0 +1,56 @@
+# Self-Hosted VPC / Enterprise Bundle for Code Sarathi (Flat / BYOK, behind customer IAP/LB)
+# Usage:
+#   cp deploy/self-hosted/.env.selfhosted.example .env.selfhosted
+#   docker compose --env-file .env.selfhosted -f deploy/self-hosted/docker-compose.selfhosted.yml up -d
+
+services:
+  code-sarathi-vpc:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    ports:
+      # Bind loopback only — terminate TLS + Auth via customer IAP / API Gateway / Envoy sidecar
+      - "127.0.0.1:8080:8080"
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-production}
+      DEPLOYMENT_TIER: ${DEPLOYMENT_TIER:-enterprise_vpc}
+      IAP_ENABLED: ${IAP_ENABLED:-true}
+      IAP_AUDIENCE: ${IAP_AUDIENCE:?Set IAP_AUDIENCE from your corporate IAP / API gateway}
+      ANALYTICS_PSEUDONYM_KEY: ${ANALYTICS_PSEUDONYM_KEY:?Set a 32-byte hex HMAC pepper}
+      ENABLE_MOCK_AUTH: "false"
+      ALLOW_API_KEY_IN_PROD: ${ALLOW_API_KEY_IN_PROD:-false}
+      GCP_PROJECT_ID: ${GCP_PROJECT_ID:-}
+      GCP_LOCATION: ${GCP_LOCATION:-us-central1}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-4-neon}
+      ADMIN_EMAILS: ${ADMIN_EMAILS:?Set ADMIN_EMAILS JSON array}
+      ALLOWED_CORS_ORIGINS: ${ALLOWED_CORS_ORIGINS:-[]}
+      ALLOWED_HOSTED_DOMAINS: ${ALLOWED_HOSTED_DOMAINS:-[]}
+      # Optional BYOK providers (leave unset for strict Vertex AI IAM / air-gapped Tier-1)
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ALLOW_OPENAI_IN_PROD: ${ALLOW_OPENAI_IN_PROD:-false}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ALLOW_ANTHROPIC_IN_PROD: ${ALLOW_ANTHROPIC_IN_PROD:-false}
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 2G
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health/live', timeout=4)",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
