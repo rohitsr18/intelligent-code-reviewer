@@ -3,6 +3,8 @@
 
 const MAX_UPLOAD_BYTES = 500000;
 const REVIEW_TIMEOUT_MS = 45000;
+const HISTORY_PAGE_SIZE = 20;
+const VALID_TABS = ["studio", "history", "growth", "rules"];
 
 const SAMPLES = {
   secrets: {
@@ -13,7 +15,7 @@ const SAMPLES = {
       "def connect_service():",
       '    api_token = "ghp_111122223333444455556666777788889999"',
       '    db_password = "ExampleProdPassword123!"',
-      '    return api_token, db_password',
+      "    return api_token, db_password",
     ].join("\n"),
   },
   perf: {
@@ -99,20 +101,34 @@ const EXT_TO_LANG = {
   ".yaml": "yaml",
   ".yml": "yaml",
   ".json": "json",
+  ".toml": "toml",
   ".sh": "bash",
   ".bash": "bash",
   ".zsh": "bash",
   ".kt": "kotlin",
   ".swift": "swift",
+  ".md": "markdown",
 };
 
 const state = {
   currentReviewId: null,
+  currentReviewData: null,
+  currentUser: null,
   selectedRating: 0,
   userManuallySelectedLanguage: false,
   autoDetectTimer: null,
   filePillTimer: null,
   activeAbortController: null,
+  autoDetectController: null,
+  autoDetectSeq: 0,
+  fileReadSeq: 0,
+  feedbackSeq: 0,
+  historySeq: 0,
+  historyOffset: 0,
+  historyTotal: 0,
+  growthSeq: 0,
+  rulesSeq: 0,
+  dragDepth: 0,
 };
 
 function $(id) {
@@ -132,11 +148,20 @@ function clearNode(node) {
   }
 }
 
+function announce(message) {
+  const live = $("review-status-live");
+  if (!live) return;
+  live.textContent = "";
+  setTimeout(() => {
+    live.textContent = String(message || "");
+  }, 15);
+}
+
 function isSafeHttpUrl(raw) {
   if (!raw || typeof raw !== "string") return false;
   try {
     const parsed = new URL(raw.trim());
-    return parsed.protocol === "https:" || parsed.protocol === "http:";
+    return parsed.protocol === "https:";
   } catch {
     return false;
   }
@@ -157,21 +182,73 @@ function hideBanner(containerId) {
   box.textContent = "";
 }
 
-/* Tab Navigation */
-function switchTab(tabId) {
-  document.querySelectorAll(".tab-btn").forEach((btn) => {
-    const active = btn.dataset.tab === tabId;
-    btn.setAttribute("aria-selected", active ? "true" : "false");
-  });
-  document.querySelectorAll(".tab-panel").forEach((panel) => {
-    panel.classList.toggle("hidden", panel.id !== `panel-${tabId}`);
-  });
-  if (tabId === "history") loadHistory();
-  if (tabId === "growth") loadGrowth();
-  if (tabId === "rules") loadRules();
+function basename(path) {
+  const normalized = String(path || "").replace(/\\/g, "/");
+  const idx = normalized.lastIndexOf("/");
+  return idx >= 0 ? normalized.slice(idx + 1) : normalized;
 }
 
-/* Health Check — honest status reporting */
+/* Session Identity & Role Gating */
+async function loadCurrentSession() {
+  try {
+    const res = await fetch("/api/v1/sessions/me");
+    if (!res.ok) return;
+    const user = await res.json();
+    state.currentUser = user;
+    const badge = $("user-identity-badge");
+    if (badge && user && user.email) {
+      badge.textContent = `${user.email} (${user.role || "engineer"})`;
+      badge.classList.remove("hidden");
+    }
+    const role = String((user && user.role) || "engineer").toLowerCase();
+    const canUpload = role === "reviewer" || role === "admin";
+    const uploadControls = $("rules-upload-controls");
+    const roleNote = $("rules-role-note");
+    if (uploadControls && roleNote) {
+      $("rules-csv-input").disabled = !canUpload;
+      $("upload-rules-btn").disabled = !canUpload;
+      roleNote.classList.toggle("hidden", canUpload);
+    }
+  } catch {
+    // Session badge remains hidden if auth endpoint is unavailable
+  }
+}
+
+/* Tab Navigation with WAI-ARIA APG roving tabindex + URL hash sync */
+function switchTab(tabId, { focusTab = false, updateHash = true } = {}) {
+  const target = VALID_TABS.includes(tabId) ? tabId : "studio";
+  document.querySelectorAll(".tab-btn").forEach((btn) => {
+    const active = btn.dataset.tab === target;
+    btn.setAttribute("aria-selected", active ? "true" : "false");
+    btn.setAttribute("tabindex", active ? "0" : "-1");
+    if (active && focusTab) btn.focus();
+  });
+  document.querySelectorAll(".tab-panel").forEach((panel) => {
+    panel.classList.toggle("hidden", panel.id !== `panel-${target}`);
+  });
+  if (updateHash && window.location.hash !== `#${target}`) {
+    window.history.replaceState(null, "", `#${target}`);
+  }
+  if (target === "history") loadHistory();
+  if (target === "growth") loadGrowth();
+  if (target === "rules") loadRules();
+}
+
+function onTabKeydown(e) {
+  const tabs = Array.from(document.querySelectorAll(".tab-btn"));
+  const idx = tabs.indexOf(e.currentTarget);
+  if (idx < 0) return;
+  let nextIdx = idx;
+  if (e.key === "ArrowRight") nextIdx = (idx + 1) % tabs.length;
+  else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + tabs.length) % tabs.length;
+  else if (e.key === "Home") nextIdx = 0;
+  else if (e.key === "End") nextIdx = tabs.length - 1;
+  else return;
+  e.preventDefault();
+  switchTab(tabs[nextIdx].dataset.tab, { focusTab: true });
+}
+
+/* Health Check — verifies ready status strictly */
 async function checkHealth() {
   const pill = $("system-status-pill");
   const label = $("system-status-text");
@@ -180,10 +257,16 @@ async function checkHealth() {
     const res = await fetch("/health/ready");
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
+    if (!data || data.status !== "ready") {
+      pill.classList.remove("is-online");
+      pill.classList.add("is-offline");
+      label.textContent = data && data.status ? String(data.status) : "Degraded";
+      return;
+    }
     pill.classList.remove("is-offline");
     pill.classList.add("is-online");
     label.textContent = "Online";
-    if (data && data.version && versionBadge) {
+    if (data.version && versionBadge) {
       const ver = String(data.version).trim();
       versionBadge.textContent = ver.startsWith("v") ? ver : `v${ver}`;
     }
@@ -216,6 +299,13 @@ function loadSample(key) {
 }
 
 function clearEditor() {
+  clearTimeout(state.autoDetectTimer);
+  clearTimeout(state.filePillTimer);
+  if (state.autoDetectController) state.autoDetectController.abort();
+  state.autoDetectSeq += 1;
+  state.fileReadSeq += 1;
+  state.userManuallySelectedLanguage = false;
+  $("code-language").value = "auto";
   $("code-input").value = "";
   $("code-filename").value = "";
   $("code-context").value = "";
@@ -227,13 +317,13 @@ function clearEditor() {
 
 function applyLanguageFromFilename(filename) {
   if (state.userManuallySelectedLanguage) return;
-  const lower = filename.toLowerCase();
+  const base = basename(filename).toLowerCase();
   let matched = null;
-  if (lower.endsWith("dockerfile") || lower.includes("dockerfile.")) {
+  if (base === "dockerfile" || base.startsWith("dockerfile.")) {
     matched = "dockerfile";
   } else {
     for (const [ext, lang] of Object.entries(EXT_TO_LANG)) {
-      if (lower.endsWith(ext)) {
+      if (base.endsWith(ext)) {
         matched = lang;
         break;
       }
@@ -264,8 +354,10 @@ function loadCodeFromFile(file) {
     );
     return;
   }
+  const seq = ++state.fileReadSeq;
   const reader = new FileReader();
   reader.onload = (e) => {
+    if (seq !== state.fileReadSeq) return;
     const content = typeof e.target.result === "string" ? e.target.result : "";
     if (content.includes("\u0000")) {
       showBanner(
@@ -275,6 +367,8 @@ function loadCodeFromFile(file) {
       );
       return;
     }
+    state.userManuallySelectedLanguage = false;
+    $("code-language").value = "auto";
     $("code-filename").value = file.name;
     $("code-input").value = content;
     updateLineCounter();
@@ -283,6 +377,7 @@ function loadCodeFromFile(file) {
     showFileLoadedStatus(file.name, content ? content.split("\n").length : 0);
   };
   reader.onerror = () => {
+    if (seq !== state.fileReadSeq) return;
     showBanner("studio-error-banner", "danger", "Could not read the selected local file.");
   };
   reader.readAsText(file);
@@ -313,29 +408,36 @@ async function triggerAutoDetect() {
     badge.classList.add("hidden");
     return;
   }
+  if (state.autoDetectController) state.autoDetectController.abort();
+  const controller = new AbortController();
+  state.autoDetectController = controller;
+  const seq = ++state.autoDetectSeq;
   try {
     const res = await fetch("/api/v1/review/detect-language", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      signal: controller.signal,
       body: JSON.stringify({ code: code || " ", filename: filename || null }),
     });
-    if (!res.ok) return;
+    if (seq !== state.autoDetectSeq || !res.ok) return;
     const data = await res.json();
+    if (seq !== state.autoDetectSeq) return;
     badge.classList.remove("hidden");
     if (data.is_ambiguous) {
       badge.textContent = "Ambiguous — select language";
       badge.title = "Detection confidence is low; please choose a language manually.";
     } else {
-      const pct = Math.round((data.confidence || 0) * 100);
+      const pct = Math.round((Number(data.confidence) || 0) * 100);
       badge.textContent = `Auto: ${data.detected_language} (${pct}%)`;
       badge.title = `Detected via ${data.detected_by}`;
     }
-  } catch {
-    badge.classList.add("hidden");
+  } catch (err) {
+    if (err && err.name === "AbortError") return;
+    if (seq === state.autoDetectSeq) badge.classList.add("hidden");
   }
 }
 
-/* Review Submission with AbortController timeout & cancel support */
+/* Review Submission with AbortController timeout, cancel & double-submit guard */
 function cancelReview() {
   if (state.activeAbortController) {
     state.activeAbortController.abort();
@@ -343,6 +445,7 @@ function cancelReview() {
 }
 
 async function submitReview() {
+  if (state.activeAbortController || $("submit-btn").disabled) return;
   hideBanner("studio-error-banner");
   const code = $("code-input").value.trim();
   if (!code) {
@@ -361,6 +464,7 @@ async function submitReview() {
   submitBtn.disabled = true;
   submitBtn.textContent = "Analyzing...";
   cancelBtn.classList.remove("hidden");
+  announce("Review started.");
 
   const controller = new AbortController();
   state.activeAbortController = controller;
@@ -389,12 +493,16 @@ async function submitReview() {
 
     const data = await res.json();
     state.currentReviewId = data.review_id;
+    state.currentReviewData = data;
     renderReview(data);
+    announce(`Review complete. Score ${(data.analysis && data.analysis.overall_score) ?? 0} out of 100.`);
   } catch (err) {
     if (err && err.name === "AbortError") {
       showBanner("studio-error-banner", "warn", "Review request was cancelled or timed out.");
+      announce("Review request cancelled.");
     } else {
       showBanner("studio-error-banner", "danger", `Review failed: ${err.message || err}`);
+      announce("Review request failed.");
     }
   } finally {
     clearTimeout(timer);
@@ -405,11 +513,12 @@ async function submitReview() {
   }
 }
 
-/* Safe Clipboard Copy with fallback */
+/* Safe Clipboard Copy with screen reader announcement */
 function copyText(text, btn) {
   const markDone = (ok) => {
     const orig = btn.textContent;
     btn.textContent = ok ? "Copied" : "Copy failed";
+    announce(ok ? "Suggested fix copied to clipboard." : "Failed to copy suggested fix.");
     setTimeout(() => { btn.textContent = orig; }, 1600);
   };
   if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -437,18 +546,79 @@ function legacyCopy(text) {
   }
 }
 
+/* Export Current Review Report */
+function downloadBlob(content, mimeType, filename) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+function exportReportJson() {
+  if (!state.currentReviewData) return;
+  downloadBlob(
+    JSON.stringify(state.currentReviewData, null, 2),
+    "application/json",
+    `code-sarathi-${state.currentReviewId || "report"}.json`
+  );
+  announce("JSON report downloaded.");
+}
+
+function exportReportMarkdown() {
+  const data = state.currentReviewData;
+  if (!data) return;
+  const a = data.analysis || {};
+  const lines = [
+    "# Code Sarathi Review Report",
+    "",
+    `- **Review ID:** ${data.review_id || "n/a"}`,
+    `- **Filename:** ${data.filename || "snippet"}`,
+    `- **Language:** ${data.language || "unknown"}`,
+    `- **Score:** ${Number.isFinite(a.overall_score) ? a.overall_score : 0}/100`,
+    `- **Verdict:** ${a.verdict || "UNKNOWN"}`,
+    `- **Engine:** ${a.model_used || "unknown"}`,
+    "",
+    "## Summary",
+    a.summary || "No summary available.",
+    "",
+    `## Findings (${(a.findings || []).length})`,
+    "",
+  ];
+  (a.findings || []).forEach((f) => {
+    lines.push(`### [${String(f.severity || "info").toUpperCase()}] ${f.title || "Finding"}${f.line_start ? ` (Line ${f.line_start})` : ""}`);
+    lines.push(f.description || "");
+    if (f.suggested_fix) {
+      const fence = String(f.suggested_fix).includes("```") ? "````" : "```";
+      lines.push("", fence, String(f.suggested_fix), fence);
+    }
+    lines.push("");
+  });
+  downloadBlob(
+    lines.join("\n"),
+    "text/markdown;charset=utf-8",
+    `code-sarathi-${state.currentReviewId || "report"}.md`
+  );
+  announce("Markdown report downloaded.");
+}
+
 /* Render Review Result (strictly DOM APIs — zero innerHTML) */
-function renderReview(data) {
+function renderReview(data, { fromHistory = false } = {}) {
   $("empty-state").classList.add("hidden");
   $("review-output").classList.remove("hidden");
 
   const analysis = data.analysis || {};
-  const score = Number.isFinite(analysis.overall_score) ? analysis.overall_score : 0;
+  const rawScore = Number.isFinite(analysis.overall_score) ? analysis.overall_score : 0;
+  const score = Math.max(0, Math.min(100, Math.round(rawScore)));
   $("score-value").textContent = String(score);
 
   const arc = $("score-ring-stroke");
-  arc.style.strokeDashoffset = String(100 - Math.max(0, Math.min(100, score)));
-  const verdict = analysis.verdict || (score < 70 ? "REQUEST_CHANGES" : score < 85 ? "COMMENT" : "APPROVE");
+  arc.style.strokeDashoffset = String(100 - score);
+  const verdict = String(analysis.verdict || "").toUpperCase();
   const verdictPill = $("verdict-pill");
 
   arc.classList.remove("is-ok", "is-warn", "is-danger");
@@ -461,20 +631,41 @@ function renderReview(data) {
     arc.classList.add("is-warn");
     verdictPill.classList.add("is-warn");
     verdictPill.textContent = "Comment / Discuss";
-  } else {
+  } else if (verdict === "APPROVE") {
     arc.classList.add("is-ok");
     verdictPill.classList.add("is-ok");
     verdictPill.textContent = "Approved (Human Review Required)";
+  } else {
+    arc.classList.add("is-warn");
+    verdictPill.classList.add("is-warn");
+    verdictPill.textContent = "Needs Human Review";
   }
 
   $("summary-headline").textContent = analysis.summary || "Review completed.";
   $("meta-latency").textContent = `${analysis.evaluation_latency_ms || 0} ms`;
   $("meta-speedup").textContent = `${analysis.parallel_speedup_factor || 1.0}x`;
   $("meta-engine").textContent = analysis.model_used || "unknown";
+  $("viewed-review-meta").textContent = fromHistory
+    ? `Viewing historical review (${data.filename || "snippet"})`
+    : `Review ID: ${data.review_id || "local"}`;
 
-  // Truncation / Fallback Warnings
+  // Security, Truncation, Supply-Chain & Fallback Alerts
   const statusAlerts = $("alerts-container");
   clearNode(statusAlerts);
+
+  if (data.is_safe_prompt === false || (Number(data.risk_score) || 0) >= 0.7) {
+    const flags = Array.isArray(data.flags) && data.flags.length ? ` (${data.flags.join(", ")})` : "";
+    const blocked = analysis.model_used === "prompt-guard-blocked";
+    statusAlerts.appendChild(
+      el(
+        "div",
+        "alert alert-danger",
+        blocked
+          ? `Prompt-Injection Guard Blocked AI Review${flags}. Only deterministic static checks executed.`
+          : `Prompt-Injection Warning (risk ${data.risk_score})${flags}. Verify findings carefully.`
+      )
+    );
+  }
 
   if (analysis.is_truncated && analysis.truncation_warning) {
     statusAlerts.appendChild(el("div", "alert alert-warn", `Partial Recovery: ${analysis.truncation_warning}`));
@@ -483,9 +674,11 @@ function renderReview(data) {
     statusAlerts.appendChild(el("div", "alert alert-warn", "Fallback Mode: Upstream AI unavailable; deterministic local heuristics were used."));
   }
 
-  if (data.redactions_count > 0) {
+  if ((data.redactions_count || 0) > 0) {
     const types = Array.from(new Set((data.redactions || []).map((r) => String(r.secret_type || "SECRET")))).join(", ");
-    const msg = `Pre-LLM DLP masked ${data.redactions_count} pattern match(es) (${types}) before model calls. Review locally and rotate exposed credentials.`;
+    const msg = types
+      ? `Pre-LLM DLP masked ${data.redactions_count} pattern match(es) (${types}) before model calls. Review locally and rotate exposed credentials.`
+      : `Pre-LLM DLP masked ${data.redactions_count} pattern match(es) before model calls. Review locally and rotate exposed credentials.`;
     statusAlerts.appendChild(el("div", "alert alert-danger", msg));
   } else {
     statusAlerts.appendChild(
@@ -503,17 +696,26 @@ function renderReview(data) {
       )
     );
   }
+  if (pruning && Array.isArray(pruning.supply_chain_warnings) && pruning.supply_chain_warnings.length > 0) {
+    statusAlerts.appendChild(
+      el(
+        "div",
+        "alert alert-danger",
+        `Lockfile Supply-Chain Alert: ${pruning.supply_chain_warnings.join(" | ")}`
+      )
+    );
+  }
 
-  // Analyzer Summary Chips
+  // Analyzer Summary Chips (honest when summary is null)
   const chips = $("analyzer-chips");
   clearNode(chips);
   const chipSpecs = [
-    ["SAST", data.sast_summary ? `${data.sast_summary.total_findings} finding(s)` : "Clean"],
+    ["SAST", data.sast_summary ? `${data.sast_summary.total_findings} finding(s)` : "No findings"],
     ["Deps", data.dependency_audit ? `${data.dependency_audit.vulnerable_packages_count} vuln / ${data.dependency_audit.license_violations_count} lic` : "N/A"],
-    ["Tests", data.test_audit_summary ? `${data.test_audit_summary.findings.length} note(s)` : "OK"],
+    ["Tests", data.test_audit_summary ? `${(data.test_audit_summary.findings || []).length} note(s)` : "N/A"],
     ["Intent", data.intent_audit_summary ? `Score ${data.intent_audit_summary.intent_alignment_score}` : "N/A"],
-    ["Drift", data.contract_drift_summary ? `${data.contract_drift_summary.breaking_changes_count} breaking` : "None"],
-    ["Arch", data.architecture_lint_summary ? `Score ${data.architecture_lint_summary.overall_arch_score}` : "Compliant"],
+    ["Drift", data.contract_drift_summary ? `${data.contract_drift_summary.breaking_changes_count} breaking` : "N/A"],
+    ["Arch", data.architecture_lint_summary ? `Score ${data.architecture_lint_summary.overall_arch_score}` : "N/A"],
   ];
   chipSpecs.forEach(([label, val]) => {
     chips.appendChild(el("span", "badge", `${label}: ${val}`));
@@ -603,7 +805,7 @@ function renderReview(data) {
         let labelText = "Suggested Fix (Unverified)";
         if (f.is_fix_valid === false) {
           labelText = "Suggested Fix — Syntax Check Failed";
-        } else if (f.fix_validation_note && f.fix_validation_note.includes("Delimiter-checked")) {
+        } else if (f.syntax_confidence === "delimiter-only" || (f.fix_validation_note && f.fix_validation_note.includes("Delimiter-checked"))) {
           labelText = "Suggested Fix (Delimiter-Checked Only)";
         } else if (f.is_fix_valid === true) {
           labelText = "Suggested Fix (Syntax Verified)";
@@ -635,6 +837,7 @@ function renderReview(data) {
     $("nits-count").textContent = String(nits.length);
     nitsBody.classList.add("hidden");
     $("nits-toggle-btn").setAttribute("aria-expanded", "false");
+    $("nits-caret").textContent = "▸";
     nits.forEach((n) => {
       const item = el("div");
       const titleLine = n.line_start ? `${n.title} (Line ${n.line_start})` : n.title;
@@ -671,15 +874,16 @@ function renderReview(data) {
   }
 
   // Reset feedback form cleanly
-  state.selectedRating = 0;
+  const existingFeedback = data.feedback;
+  state.selectedRating = existingFeedback ? Number(existingFeedback.rating) || 0 : 0;
   updateStarUI();
-  $("feedback-comment-container").classList.add("hidden");
-  $("feedback-comment").value = "";
-  $("feedback-comment").disabled = false;
-  $("rating-label").textContent = "";
+  $("feedback-comment-container").classList.toggle("hidden", state.selectedRating === 0);
+  $("feedback-comment").value = existingFeedback && existingFeedback.feedback ? String(existingFeedback.feedback) : "";
+  $("feedback-comment").disabled = Boolean(existingFeedback);
+  $("rating-label").textContent = state.selectedRating > 0 ? `${state.selectedRating}/5` : "";
   hideBanner("feedback-status-banner");
   $("send-feedback-btn").disabled = true;
-  $("send-feedback-btn").textContent = "Submit Feedback";
+  $("send-feedback-btn").textContent = existingFeedback ? "Submitted" : "Submit Feedback";
 }
 
 function toggleNits() {
@@ -687,6 +891,7 @@ function toggleNits() {
   const btn = $("nits-toggle-btn");
   const isHidden = body.classList.toggle("hidden");
   btn.setAttribute("aria-expanded", isHidden ? "false" : "true");
+  $("nits-caret").textContent = isHidden ? "▸" : "▾";
 }
 
 function setRating(rating) {
@@ -704,13 +909,33 @@ function updateStarUI() {
   document.querySelectorAll(".star-btn").forEach((btn) => {
     const val = parseInt(btn.dataset.star, 10);
     const active = val <= state.selectedRating;
+    const isChecked = val === state.selectedRating;
     btn.classList.toggle("is-active", active);
-    btn.setAttribute("aria-checked", val === state.selectedRating ? "true" : "false");
+    btn.textContent = active ? "★" : "☆";
+    btn.setAttribute("aria-checked", isChecked ? "true" : "false");
+    const isFocusable = state.selectedRating === 0 ? val === 1 : isChecked;
+    btn.setAttribute("tabindex", isFocusable ? "0" : "-1");
   });
 }
 
+function onStarKeydown(e) {
+  const current = parseInt(e.currentTarget.dataset.star, 10);
+  let next = current;
+  if (e.key === "ArrowRight" || e.key === "ArrowUp") next = Math.min(5, current + 1);
+  else if (e.key === "ArrowLeft" || e.key === "ArrowDown") next = Math.max(1, current - 1);
+  else if (e.key === "Home") next = 1;
+  else if (e.key === "End") next = 5;
+  else return;
+  e.preventDefault();
+  setRating(next);
+  const nextBtn = document.querySelector(`.star-btn[data-star="${next}"]`);
+  if (nextBtn) nextBtn.focus();
+}
+
 async function submitFeedback() {
-  if (!state.currentReviewId || state.selectedRating === 0) return;
+  const reviewId = state.currentReviewId;
+  if (!reviewId || state.selectedRating === 0) return;
+  const seq = ++state.feedbackSeq;
   const btn = $("send-feedback-btn");
   const commentBox = $("feedback-comment");
   btn.disabled = true;
@@ -718,7 +943,7 @@ async function submitFeedback() {
   hideBanner("feedback-status-banner");
 
   try {
-    const res = await fetch(`/api/v1/reviews/${encodeURIComponent(state.currentReviewId)}/feedback`, {
+    const res = await fetch(`/api/v1/reviews/${encodeURIComponent(reviewId)}/feedback`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -727,6 +952,7 @@ async function submitFeedback() {
         helpful: state.selectedRating >= 3,
       }),
     });
+    if (seq !== state.feedbackSeq || state.currentReviewId !== reviewId) return;
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
       throw new Error(err.detail || `HTTP ${res.status}`);
@@ -735,6 +961,7 @@ async function submitFeedback() {
     commentBox.disabled = true;
     showBanner("feedback-status-banner", "ok", "Feedback recorded successfully.");
   } catch (err) {
+    if (seq !== state.feedbackSeq || state.currentReviewId !== reviewId) return;
     btn.disabled = false;
     btn.textContent = "Submit Feedback";
     showBanner("feedback-status-banner", "danger", `Could not submit feedback: ${err.message || err}`);
@@ -742,19 +969,57 @@ async function submitFeedback() {
 }
 
 /* Secondary Tab 2: History & GDPR Privacy Controls */
-async function loadHistory() {
+async function openHistoryReview(reviewId) {
+  hideBanner("history-banner");
+  try {
+    const res = await fetch(`/api/v1/review/${encodeURIComponent(reviewId)}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const detail = await res.json();
+    state.currentReviewId = detail.review_id;
+    state.currentReviewData = detail;
+    renderReview(detail, { fromHistory: true });
+    switchTab("studio");
+    announce(`Loaded historical review ${detail.filename || detail.review_id}.`);
+  } catch (err) {
+    showBanner("history-banner", "danger", `Could not load review details: ${err.message || err}`);
+  }
+}
+
+async function loadHistory({ resetOffset = false } = {}) {
+  if (resetOffset) state.historyOffset = 0;
+  const seq = ++state.historySeq;
   const tbody = $("history-table-body");
   clearNode(tbody);
   hideBanner("history-banner");
+
+  const params = new URLSearchParams({
+    limit: String(HISTORY_PAGE_SIZE),
+    offset: String(state.historyOffset),
+  });
+  const langFilter = $("history-lang-filter").value.trim().toLowerCase();
+  const statusFilter = $("history-status-filter").value.trim();
+  if (langFilter) params.set("language", langFilter);
+  if (statusFilter) params.set("status", statusFilter);
+
   try {
-    const res = await fetch("/api/v1/reviews?limit=25&offset=0");
+    const res = await fetch(`/api/v1/reviews?${params.toString()}`);
+    if (seq !== state.historySeq) return;
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
+    if (seq !== state.historySeq) return;
     const items = data.items || [];
+    state.historyTotal = Number(data.total) || 0;
+    $("history-prev-btn").disabled = state.historyOffset <= 0;
+    $("history-next-btn").disabled = !data.has_next;
+    $("history-page-info").textContent =
+      state.historyTotal > 0
+        ? `Showing ${state.historyOffset + 1}–${state.historyOffset + items.length} of ${state.historyTotal}`
+        : "0 reviews";
+
     if (items.length === 0) {
       const tr = el("tr");
       const td = el("td", "hint-text", "No reviews recorded yet.");
-      td.colSpan = 5;
+      td.colSpan = 6;
       tr.appendChild(td);
       tbody.appendChild(tr);
       return;
@@ -766,72 +1031,98 @@ async function loadHistory() {
       tr.appendChild(el("td", "", item.overall_score !== null && item.overall_score !== undefined ? `${item.overall_score}/100` : "—"));
       tr.appendChild(el("td", "", item.verdict || item.status));
       tr.appendChild(el("td", "", item.submitted_at ? new Date(item.submitted_at).toLocaleString() : ""));
+      const actionTd = el("td");
+      const viewBtn = el("button", "btn btn-sm", "View");
+      viewBtn.type = "button";
+      viewBtn.addEventListener("click", () => openHistoryReview(item.review_id));
+      actionTd.appendChild(viewBtn);
+      tr.appendChild(actionTd);
       tbody.appendChild(tr);
     });
   } catch (err) {
+    if (seq !== state.historySeq) return;
     showBanner("history-banner", "danger", `Failed to load history: ${err.message || err}`);
   }
 }
 
 async function exportPrivacyData() {
+  const btn = $("export-data-btn");
+  if (btn.disabled) return;
+  btn.disabled = true;
   hideBanner("history-banner");
   try {
     const res = await fetch("/api/v1/privacy/export");
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const payload = await res.json();
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "code-sarathi-data-export.json";
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    downloadBlob(
+      JSON.stringify(payload, null, 2),
+      "application/json",
+      "code-sarathi-data-export.json"
+    );
     showBanner("history-banner", "ok", "Export downloaded.");
   } catch (err) {
     showBanner("history-banner", "danger", `Export failed: ${err.message || err}`);
+  } finally {
+    btn.disabled = false;
   }
 }
 
-async function deletePrivacyData() {
+function deletePrivacyData() {
   hideBanner("history-banner");
-  const confirmBox = $("delete-confirm-row");
-  confirmBox.classList.remove("hidden");
+  $("delete-confirm-row").classList.remove("hidden");
+  $("confirm-delete-btn").focus();
 }
 
 async function confirmDeletePrivacyData() {
+  const confirmBtn = $("confirm-delete-btn");
+  if (confirmBtn.disabled) return;
+  confirmBtn.disabled = true;
   hideBanner("history-banner");
   try {
     const res = await fetch("/api/v1/privacy/me", { method: "DELETE" });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     $("delete-confirm-row").classList.add("hidden");
+    // Reset in-memory Studio & Growth UI state so deleted data is no longer displayed
+    state.currentReviewId = null;
+    state.currentReviewData = null;
+    $("review-output").classList.add("hidden");
+    $("empty-state").classList.remove("hidden");
+    clearNode($("growth-kpis"));
     showBanner(
       "history-banner",
       "ok",
-      `Deleted ${data.reviews_deleted || 0} review(s), ${data.sessions_deleted || 0} session(s), and ${data.profiles_deleted || 0} profile(s).`
+      `Deleted ${data.reviews_deleted || 0} review(s), ${data.sessions_deleted || 0} session(s), and ${data.profiles_deleted || 0} profile(s). BigQuery erasure scheduled/completed.`
     );
-    loadHistory();
+    loadHistory({ resetOffset: true });
   } catch (err) {
     showBanner("history-banner", "danger", `Deletion failed: ${err.message || err}`);
+  } finally {
+    confirmBtn.disabled = false;
   }
 }
 
 /* Secondary Tab 3: Growth Profile */
 async function loadGrowth() {
+  const seq = ++state.growthSeq;
   const kpis = $("growth-kpis");
   clearNode(kpis);
+  clearNode($("growth-weaknesses"));
+  clearNode($("growth-score-history"));
   hideBanner("growth-banner");
   try {
     const res = await fetch("/api/v1/growth/me");
+    if (seq !== state.growthSeq) return;
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const p = await res.json();
+    if (seq !== state.growthSeq) return;
+    const hasAvg = p.total_reviews > 0 && p.average_score !== null && p.average_score !== undefined;
+    const hasRating = p.total_feedback_given > 0 && p.average_feedback_rating !== null && p.average_feedback_rating !== undefined;
     const entries = [
       ["Total Reviews", p.total_reviews || 0],
-      ["Average Score", p.average_score ? `${p.average_score}/100` : "—"],
+      ["Average Score", hasAvg ? `${p.average_score}/100` : "—"],
       ["Feedback Given", p.total_feedback_given || 0],
-      ["Avg Rating", p.average_feedback_rating ? `${p.average_feedback_rating}/5` : "—"],
+      ["Avg Rating", hasRating ? `${p.average_feedback_rating}/5` : "—"],
     ];
     entries.forEach(([label, val]) => {
       const card = el("div", "kpi-card");
@@ -841,20 +1132,45 @@ async function loadGrowth() {
     });
     $("growth-langs").textContent = Object.keys(p.languages_used || {}).join(", ") || "None yet";
     $("growth-skills").textContent = (p.recommended_skills || []).join(", ") || "None yet";
+
+    const weaknessList = $("growth-weaknesses");
+    const weaknesses = Object.entries(p.recurring_weaknesses || {});
+    if (weaknesses.length === 0) {
+      weaknessList.appendChild(el("li", "", "None recorded yet"));
+    } else {
+      weaknesses.sort((a, b) => b[1] - a[1]).slice(0, 8).forEach(([name, count]) => {
+        weaknessList.appendChild(el("li", "", `${name}: ${count}`));
+      });
+    }
+
+    const histList = $("growth-score-history");
+    const history = Array.isArray(p.score_history) ? p.score_history.slice(-10).reverse() : [];
+    if (history.length === 0) {
+      histList.appendChild(el("li", "", "No historical scores yet"));
+    } else {
+      history.forEach((entry) => {
+        const dt = entry.timestamp ? new Date(entry.timestamp).toLocaleDateString() : "";
+        histList.appendChild(el("li", "", `${entry.score ?? "—"}/100 (${entry.language || "unknown"})${dt ? ` — ${dt}` : ""}`));
+      });
+    }
   } catch (err) {
+    if (seq !== state.growthSeq) return;
     showBanner("growth-banner", "danger", `Failed to load growth profile: ${err.message || err}`);
   }
 }
 
 /* Secondary Tab 4: Team Rules */
 async function loadRules() {
+  const seq = ++state.rulesSeq;
   const tbody = $("rules-table-body");
   clearNode(tbody);
   hideBanner("rules-banner");
   try {
     const res = await fetch("/api/v1/rules");
+    if (seq !== state.rulesSeq) return;
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const rules = await res.json();
+    if (seq !== state.rulesSeq) return;
     if (!Array.isArray(rules) || rules.length === 0) {
       const tr = el("tr");
       const td = el("td", "hint-text", "No team rules configured yet.");
@@ -872,41 +1188,73 @@ async function loadRules() {
       tbody.appendChild(tr);
     });
   } catch (err) {
+    if (seq !== state.rulesSeq) return;
     showBanner("rules-banner", "danger", `Failed to load rules: ${err.message || err}`);
   }
 }
 
+function renderCsvErrors(errors) {
+  const list = $("rules-errors-list");
+  clearNode(list);
+  if (!Array.isArray(errors) || errors.length === 0) {
+    list.classList.add("hidden");
+    return;
+  }
+  errors.slice(0, 10).forEach((msg) => list.appendChild(el("li", "", String(msg))));
+  list.classList.remove("hidden");
+}
+
 async function uploadRulesCsv() {
+  const btn = $("upload-rules-btn");
+  if (btn.disabled) return;
   hideBanner("rules-banner");
+  renderCsvErrors([]);
   const input = $("rules-csv-input");
   if (!input.files || !input.files.length) {
     showBanner("rules-banner", "warn", "Select a UTF-8 CSV file first.");
     return;
   }
+  btn.disabled = true;
+  btn.textContent = "Uploading...";
   const fd = new FormData();
   fd.append("file", input.files[0]);
   try {
     const res = await fetch("/api/v1/rules/upload-csv", { method: "POST", body: fd });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
+      if (data && data.detail && typeof data.detail === "object" && Array.isArray(data.detail.errors)) {
+        renderCsvErrors(data.detail.errors);
+        throw new Error(data.detail.message || `HTTP ${res.status}`);
+      }
       const detail = typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail || `HTTP ${res.status}`);
       throw new Error(detail);
     }
     showBanner("rules-banner", "ok", `Imported ${data.imported_count} rule(s); rejected ${data.rejected_count}.`);
+    renderCsvErrors(data.errors || []);
     input.value = "";
     loadRules();
   } catch (err) {
     showBanner("rules-banner", "danger", `Upload failed: ${err.message || err}`);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Upload CSV";
   }
 }
 
 /* Wire Events on DOMContentLoaded */
 document.addEventListener("DOMContentLoaded", () => {
   checkHealth();
+  loadCurrentSession();
   updateLineCounter();
+
+  const initialHash = window.location.hash.replace(/^#/, "");
+  if (VALID_TABS.includes(initialHash) && initialHash !== "studio") {
+    switchTab(initialHash, { updateHash: false });
+  }
 
   document.querySelectorAll(".tab-btn").forEach((btn) => {
     btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+    btn.addEventListener("keydown", onTabKeydown);
   });
 
   document.querySelectorAll("[data-sample]").forEach((btn) => {
@@ -928,9 +1276,13 @@ document.addEventListener("DOMContentLoaded", () => {
   $("cancel-btn").addEventListener("click", cancelReview);
   $("nits-toggle-btn").addEventListener("click", toggleNits);
   $("send-feedback-btn").addEventListener("click", submitFeedback);
+  $("export-md-btn").addEventListener("click", exportReportMarkdown);
+  $("export-json-btn").addEventListener("click", exportReportJson);
+  $("print-report-btn").addEventListener("click", () => window.print());
 
   document.querySelectorAll(".star-btn").forEach((btn) => {
     btn.addEventListener("click", () => setRating(parseInt(btn.dataset.star, 10)));
+    btn.addEventListener("keydown", onStarKeydown);
   });
 
   const editor = $("code-input");
@@ -951,32 +1303,49 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
 
-  // Drag & drop support
+  // Flicker-free drag & drop using dragDepth counter
   const zone = $("code-editor-zone");
-  ["dragenter", "dragover"].forEach((evt) => {
-    zone.addEventListener(evt, (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      zone.classList.add("is-dragover");
-    });
+  zone.addEventListener("dragenter", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    state.dragDepth += 1;
+    zone.classList.add("is-dragover");
   });
-  ["dragleave", "drop"].forEach((evt) => {
-    zone.addEventListener(evt, (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      zone.classList.remove("is-dragover");
-    });
+  zone.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+  });
+  zone.addEventListener("dragleave", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    state.dragDepth = Math.max(0, state.dragDepth - 1);
+    if (state.dragDepth === 0) zone.classList.remove("is-dragover");
   });
   zone.addEventListener("drop", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    state.dragDepth = 0;
+    zone.classList.remove("is-dragover");
     if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
       loadCodeFromFile(e.dataTransfer.files[0]);
     }
   });
 
-  $("refresh-history-btn").addEventListener("click", loadHistory);
+  $("refresh-history-btn").addEventListener("click", () => loadHistory({ resetOffset: true }));
+  $("history-lang-filter").addEventListener("change", () => loadHistory({ resetOffset: true }));
+  $("history-status-filter").addEventListener("change", () => loadHistory({ resetOffset: true }));
+  $("history-prev-btn").addEventListener("click", () => {
+    state.historyOffset = Math.max(0, state.historyOffset - HISTORY_PAGE_SIZE);
+    loadHistory();
+  });
+  $("history-next-btn").addEventListener("click", () => {
+    state.historyOffset += HISTORY_PAGE_SIZE;
+    loadHistory();
+  });
   $("export-data-btn").addEventListener("click", exportPrivacyData);
   $("delete-data-btn").addEventListener("click", deletePrivacyData);
   $("confirm-delete-btn").addEventListener("click", confirmDeletePrivacyData);
   $("cancel-delete-btn").addEventListener("click", () => $("delete-confirm-row").classList.add("hidden"));
+  $("refresh-growth-btn").addEventListener("click", loadGrowth);
   $("upload-rules-btn").addEventListener("click", uploadRulesCsv);
 });

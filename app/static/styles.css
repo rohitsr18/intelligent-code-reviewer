@@ -1,11 +1,14 @@
 /* Code Sarathi — Self-Hosted Production Design System (Zero External CDNs) */
 :root {
+  color-scheme: dark;
   --bg-canvas: #070a12;
   --bg-surface: #0e1320;
   --bg-elevated: #141b2d;
   --bg-input: #0a0f1a;
-  --border-subtle: rgba(148, 163, 184, 0.16);
-  --border-strong: rgba(148, 163, 184, 0.30);
+  /* Structural dividers vs WCAG 1.4.11 (>= 3.0:1) interactive borders */
+  --divider-subtle: rgba(148, 163, 184, 0.22);
+  --border-subtle: #5b6b82;
+  --border-strong: #64748b;
 
   /* WCAG 2.1 AA (>= 4.5:1 against --bg-surface/#0e1320 and --bg-elevated/#141b2d) */
   --text-primary: #f1f5f9;
@@ -14,7 +17,7 @@
 
   --accent: #818cf8;
   --accent-strong: #4f46e5;
-  --accent-hover: #6366f1;
+  --accent-hover: #4338ca;
   --accent-soft: rgba(99, 102, 241, 0.16);
 
   --ok: #34d399;
@@ -37,6 +40,10 @@
   box-sizing: border-box;
 }
 
+html {
+  scroll-padding-top: 7.5rem;
+}
+
 html, body {
   margin: 0;
   padding: 0;
@@ -53,6 +60,30 @@ html, body {
 body {
   display: flex;
   flex-direction: column;
+}
+
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  z-index: 100;
+  padding: 0.65rem 1rem;
+  background: var(--accent-strong);
+  color: #fff;
+  font-weight: 700;
+  border-radius: 0 0 var(--radius-sm) 0;
+  text-decoration: none;
+}
+
+.skip-link:focus {
+  left: 0;
+}
+
+.header-status-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
 }
 
 .sr-only {
@@ -234,12 +265,13 @@ body {
 
 .panel {
   background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--divider-subtle);
   border-radius: var(--radius-lg);
   padding: 1.25rem;
   display: flex;
   flex-direction: column;
   gap: 1rem;
+  min-width: 0;
 }
 
 .panel-header {
@@ -457,7 +489,7 @@ textarea.code-editor {
   transform: rotate(-90deg);
 }
 
-.score-track { stroke: #1e293b; }
+.score-track { stroke: #5b6b82; }
 .score-arc { transition: stroke-dashoffset 0.5s ease; }
 .score-arc.is-ok { stroke: var(--ok); }
 .score-arc.is-warn { stroke: var(--warn); }
@@ -545,7 +577,7 @@ textarea.code-editor {
   width: 100%;
   height: 6px;
   border-radius: 999px;
-  background: #1e293b;
+  background: #5b6b82;
   overflow: hidden;
 }
 
@@ -718,11 +750,51 @@ th {
 }
 
 .app-footer {
-  border-top: 1px solid var(--border-subtle);
+  border-top: 1px solid var(--divider-subtle);
   padding: 0.9rem 1.25rem;
   text-align: center;
   font-size: 0.75rem;
   color: var(--text-muted);
+}
+
+.app-footer p {
+  margin: 0.15rem 0;
+}
+
+.footer-meta {
+  font-size: 0.72rem;
+}
+
+.report-actions {
+  border-top: 1px solid var(--divider-subtle);
+  padding-top: 0.5rem;
+}
+
+@media print {
+  .app-header,
+  .preset-row,
+  .action-row,
+  .report-actions,
+  #star-rating,
+  #feedback-comment-container,
+  .app-footer {
+    display: none !important;
+  }
+
+  body, .panel, .finding-card, .hud, .cat-card {
+    background: #fff !important;
+    color: #000 !important;
+    border-color: #999 !important;
+  }
+
+  .studio-grid {
+    grid-template-columns: 1fr !important;
+  }
+
+  .findings-list {
+    max-height: none !important;
+    overflow: visible !important;
+  }
 }
 
 /* Scrollbar */
