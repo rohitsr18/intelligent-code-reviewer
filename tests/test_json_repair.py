@@ -100,10 +100,28 @@ async def test_gemini_review_engine_survives_truncated_json(monkeypatch):
         filename="auth.py",
     )
 
-    # Must NOT fail into [Fallback Review]
+    # Must NOT fail into [Fallback Review]; HIGH finding enforces hard cap <= 70
     assert "[Fallback Review]" not in result.summary
-    assert result.overall_score == 75
+    assert result.overall_score == 70
+    assert result.verdict == "REQUEST_CHANGES"
     assert len(result.findings) == 1
     assert result.findings[0].title == "Insecure Secret"
     assert result.findings[0].fix_explanation == "Moving to environment"
+    assert result.is_truncated is True
+    assert result.truncation_warning is not None
+
+
+def test_repair_trailing_single_backslash_produces_valid_json():
+    truncated = '{"overall_score": 80, "summary": "path\\'
+    repaired = repair_truncated_json(truncated)
+    parsed = json.loads(repaired)
+    assert parsed["overall_score"] == 80
+    assert parsed["summary"] == "path"
+
+
+def test_repair_partial_boolean_and_null_tokens():
+    truncated = '{"overall_score": 80, "summary": "ok", "noise_reduction_applied": tru'
+    repaired = repair_truncated_json(truncated)
+    parsed = json.loads(repaired)
+    assert parsed["overall_score"] == 80
 

@@ -203,3 +203,26 @@ async def test_batch_engine_wraps_each_split_unit_with_prompt_guard():
     for _, payload in seen_codes:
         assert "<untrusted_source_code" in payload
         assert "</untrusted_source_code>" in payload
+
+
+@pytest.mark.asyncio
+async def test_batch_engine_isolates_single_file_exception_and_prevents_doc_dilution():
+    class FlakyEngine(MockReviewEngine):
+        async def analyze(self, code, language, filename=None, context=None, rules=None, min_severity="low"):
+            if filename == "app/boom.py":
+                raise RuntimeError("transient upstream crash")
+            return await super().analyze(code, language, filename, context, rules, min_severity)
+
+    diff = (
+        "diff --git a/docs/a.md b/docs/a.md\n@@ -1 +1 @@\n+# Doc A\n"
+        "diff --git a/docs/b.md b/docs/b.md\n@@ -1 +1 @@\n+# Doc B\n"
+        "diff --git a/app/boom.py b/app/boom.py\n@@ -1 +1 @@\n+def f():\n+    return 1\n+    # a\n+    # b\n"
+        "diff --git a/app/vuln.py b/app/vuln.py\n@@ -1 +1 @@\n+def run(x):\n+    eval(x)\n+    # a\n+    # b\n"
+    )
+    batch = BatchReviewEngine(engine=FlakyEngine())
+    res = await batch.analyze_diff_parallel(diff, skip_pruning=True)
+    # Does not crash; caps overall score on critical vulnerability despite clean docs
+    assert res.total_files_reviewed == 4
+    assert res.overall_score <= 45
+    assert res.verdict == "REQUEST_CHANGES"
+    assert any("File Review Unavailable" in f.title for f in res.findings)

@@ -84,6 +84,15 @@ class CreateSessionRequest(BaseModel):
     title: str = Field(..., min_length=1, max_length=120)
     language: str = Field(default="python", max_length=32)
 
+    @field_validator("language")
+    @classmethod
+    def validate_session_language(cls, v: str) -> str:
+        from app.api.v1.models import SUPPORTED_LANGUAGES
+        lang = v.strip().lower()
+        if lang not in SUPPORTED_LANGUAGES:
+            raise ValueError(f"Unsupported language: '{v}'")
+        return lang
+
 
 class ReviseSessionRequest(BaseModel):
     code: str = Field(..., min_length=1)

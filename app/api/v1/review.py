@@ -30,7 +30,8 @@ from app.core.config import get_settings
 from app.core.rate_limiter import check_api_rate_limit
 from app.security.sanitizer import CodeSanitizer
 from app.security.prompt_guard import PromptGuard
-from app.reviewer.engine import BaseReviewEngine, get_review_engine
+from app.reviewer.engine import BaseReviewEngine, canonicalize_review_result, get_review_engine
+from app.reviewer.noise_filter import NoiseFilter
 from app.analytics.service import HistoricalLearningService, get_historical_learning_service
 from app.storage.service import StorageService, get_storage_service
 from app.storage.models import ReviewDocument
@@ -312,6 +313,13 @@ async def submit_code_for_review(
             analysis.overall_score = max(
                 20, analysis.overall_score - int(arch_penalty * 0.5)
             )
+
+    # Re-apply NoiseFilter & deterministic hard score caps / verdict calibration AFTER static findings merge
+    if analysis:
+        noise_filter = NoiseFilter()
+        analysis = noise_filter.filter_and_consolidate(analysis, min_severity=submission.min_severity)
+        # Re-run verdict & cap calibration cleanly so Critical/High static findings always force REQUEST_CHANGES
+        analysis = canonicalize_review_result(analysis)
 
     dep_summary = dep_audit_res.model_dump() if dep_audit_res.is_manifest else None
     sast_summary = {
