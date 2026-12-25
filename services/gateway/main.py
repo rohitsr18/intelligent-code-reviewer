@@ -58,6 +58,7 @@ _ORCHESTRATOR_EXACT_PATHS = frozenset(
         "/api/v1/review/submit",
         "/api/v1/review/models",
         "/api/v1/review/auto-resolve",
+        "/api/v1/review/plan-info",
     }
 )
 _SESSION_REVISE_RE = re.compile(r"^/api/v1/sessions/[^/]+/revise\Z")
