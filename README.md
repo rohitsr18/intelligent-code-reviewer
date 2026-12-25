@@ -15,21 +15,21 @@ An automated code review workbench built for **Google Cloud Platform**. Code Sar
 
 ```
 [ Developer / CI/CD ]
-         │ (HTTPS via Load Balancer)
+         │ (HTTPS via Load Balancer + Cloud Armor)
          ▼
 [ Google Cloud Identity-Aware Proxy (IAP) ]
          │ (ES256/RS256 JWT assertion verified via PyCA cryptography)
          ▼
-[ Cloud Run (FastAPI Microservice, non-root UID 10001) ]
+[ Cloud Run (FastAPI Microservice, non-root UID 10001, read-only /app) ]
    ├── Pre-LLM Guardrails        (Best-effort DLP, PromptGuard, SAST, Diff Pruner)
-   ├── Concurrency & Caching     (Multi-file batching, bounded LRU cache)
+   ├── Concurrency & Caching     (Multi-file batching, bounded RLock LRU cache)
    ├── Review Engine             (Gemini on Vertex AI IAM / ADC with structured JSON)
-   ├── Verification Layer        (Python/JSON AST parse, delimiter checks, Arch linter)
-   ├── BigQuery Integration      (Team rules, partitioned review telemetry)
-   └── Firestore Storage         (Reviews, sessions, growth profiles, feedback, GDPR ops)
+   ├── Verification Layer        (Python/JSON AST parse, delimiter checks, Tarjan SCC linter)
+   ├── BigQuery Integration      (Team rules, day-partitioned pseudonymized telemetry)
+   └── Firestore Storage         (Transactional reviews, sessions, growth profiles, TTL, GDPR ops)
          │
          ▼
-[ Looker Studio ] (Team Quality Trends & Anti-Pattern Dashboards)
+[ Looker Studio ] (Team Quality Trends & Active Anti-Pattern Dashboards)
 ```
 
 ### System Diagrams
@@ -43,46 +43,46 @@ An automated code review workbench built for **Google Cloud Platform**. Code Sar
 | **Vertex AI (Gemini)** | Powers structured code review reasoning via IAM/ADC (recommended for production). |
 | **Identity-Aware Proxy (IAP)** | Enforces access control via cryptographic JWT assertions, optional `hd` domain allowlist, and server-side RBAC. |
 | **BigQuery** | Stores team coding standards (`historical_rules`) and day-partitioned review telemetry (`review_events`). |
-| **Firestore** | Stores reviews, sessions, developer growth profiles, feedback, and backs GDPR export/erasure endpoints. |
-| **Looker Studio** | Visualizes team quality trends and recurring anti-patterns via SQL views. |
+| **Firestore** | Stores reviews, sessions, developer growth profiles, feedback, native `expires_at` TTL policies, and backs GDPR export/erasure endpoints. |
+| **Looker Studio** | Visualizes team quality trends and recurring anti-patterns via SQL views sourced from `sql/views/*.sql`. |
 
 ---
 
 ## Key Capabilities
 
 ### 1. Security & Pre-LLM Guardrails
-- **Best-Effort Pre-LLM DLP:** Scans source code, diffs, filenames, and PR context using **21 named secret patterns**, auth/URI/assignment rules, dual general + hex Shannon entropy checks, and structured PII detectors (email, SSN, Luhn-checked cards, phone, IPv4/IPv6) while preserving original line numbers.
-- **Prompt Boundary Defense (`PromptGuard`):** Wraps untrusted code, PR metadata, and team rules in isolated boundary tags, neutralizes tag breakout attempts, and strips/flags Trojan Source bidirectional and zero-width characters.
-- **Fail-Closed Auth & Headers:** Pure PyCA `cryptography` RFC 7515 ES256/RS256 JWT verification, server-side RBAC (ignoring untrusted JWT `role` claims), bounded rate limiting, strict CORS, and zero-CDN CSP (`script-src 'self'`).
-- **Static SAST Checks:** Rule- and AST-based checks for command execution, unsafe deserialization, dynamic code execution, weak crypto, and credential patterns.
+- **Best-Effort Pre-LLM DLP:** Scans source code, diffs, filenames, and PR context using **21 named secret patterns**, auth/URI/assignment rules, linear private-key parsing, dual general + hex Shannon entropy checks, and structured PII detectors (email, SSN, Luhn-checked cards, phone, IPv4/IPv6) while preserving original line numbers.
+- **Prompt Boundary Defense (`PromptGuard`):** Wraps untrusted code, PR metadata, and team rules in isolated boundary tags, neutralizes tag breakout attempts, strips/flags Trojan Source bidirectional, zero-width, and Unicode tag characters, and **blocks LLM calls** on high-risk prompt injection (`risk_score >= 0.9`, returning static-only results + warning).
+- **Fail-Closed Auth & Headers:** Pure PyCA `cryptography` RFC 7515 ES256/RS256 JWT verification, server-side RBAC (ignoring untrusted JWT `role` claims), global ASGI body-size middleware, bounded rate limiting, strict CORS, and zero-CDN CSP (`script-src 'self'`, applied on error responses too).
+- **Static SAST Checks:** Rule- and AST-based checks for command execution, unsafe deserialization, dynamic code execution, weak crypto, path traversal, and credential patterns.
 - **Offline Dependency & License Audit:** Parses `requirements.txt`, `package.json`, `pyproject.toml`, `go.mod`, `pom.xml`, and `Cargo.toml` against an **offline curated baseline** (not a live CVE feed or legal opinion).
 
 ### 2. Review Engine & Calibrated Scoring
-- **Multi-Pillar Review:** Evaluates bugs, security, performance, architecture, and maintainability with severity-calibrated score caps (`<= 45` for Critical, `<= 70` for High) and `REQUEST_CHANGES` verdict enforcement.
+- **Multi-Pillar Review:** Dedicated `LLMReviewOutput` schema with typed `CategoryScores` (compatible with both Vertex AI and direct Gemini API) evaluating bugs, security, performance, architecture, and maintainability with severity-calibrated score caps (`<= 45` for Critical, `<= 70` for High) and `REQUEST_CHANGES` verdict enforcement.
 - **Truncation & Fallback Transparency:** Repairs truncated JSON streams where possible and explicitly flags recovered (`is_truncated`) or deterministic fallback (`is_fallback`) responses — never caching them as authoritative.
-- **Multi-File Diff Batching & Pruning:** Excludes generated assets and lockfiles from LLM prompts while still scanning pruned lockfiles for suspicious supply-chain URLs (`http://`, `git+http://`, `git+ssh://`).
+- **Multi-File Diff Batching & Pruning:** C-quoted git path parser handles spaces/octal escapes/renames/symlinks while excluding generated assets and lockfiles from LLM prompts and preserving supply-chain URL/integrity checks on lockfiles.
 
 ### 3. Fix Checks & Static Analyzers
-- **Honest Fix Verification:** Runs `ast.parse` for Python and `json.loads` for JSON. Other languages use comment- and string-aware delimiter checks and are labeled as delimiter-checked rather than compiler-verified.
-- **Architecture & Layering Linter:** Detects circular imports and layering violations across Python modules.
-- **Schema / Contract Drift Detector:** Flags breaking changes in OpenAPI definitions, typed schemas, and database migrations.
+- **Honest Fix Verification:** Runs `ast.parse` for Python and `json.loads` (`parse_constant` strict) for JSON. Other languages use comment- and string-aware delimiter checks labeled `delimiter-only` rather than compiler-verified.
+- **Architecture & Layering Linter:** Detects circular imports via Tarjan's SCC (`O(V+E)`) and layering violations across Python modules.
+- **Schema / Contract Drift Detector:** Flags breaking changes in route definitions, typed models, and database migrations.
 - **Artifact & Intent Sweeper:** Flags stray debug artifacts, conflict markers, and scope mismatches against PR context.
-- **Test Coverage Auditor:** Checks modified functions for test presence, empty assertions, and brittle patterns.
+- **Test Coverage Auditor:** Checks modified functions for test presence, empty/tautological assertions, and brittle patterns.
 
 ### 4. Privacy & GDPR Self-Service
-- `GET /api/v1/privacy/export` exports the authenticated user's Firestore reviews, sessions, and growth profile.
-- `DELETE /api/v1/privacy/me` deletes the authenticated user's Firestore records (BigQuery telemetry expires per `TELEMETRY_RETENTION_DAYS`, default `365` days; see [docs/PRIVACY.md](docs/PRIVACY.md)).
+- `GET /api/v1/privacy/export` exports the authenticated user's Firestore reviews, sessions, growth profile, and BigQuery `telemetry_events`.
+- `DELETE /api/v1/privacy/me` deletes the authenticated user's Firestore records (batched writes), clears the in-process review cache, deletes matching BigQuery `review_events` rows, and anonymizes `historical_rules.created_by` (gracefully reporting deferred status during BigQuery's streaming-buffer window). See [docs/PRIVACY.md](docs/PRIVACY.md).
 
 ### 5. Self-Hosted Web Workbench UI
-- Strict-CSP HTML5/CSS/JS workbench with zero external CDNs, zero inline scripts/handlers, and DOM-only rendering (no `innerHTML`).
-- Four tabs: **Review Studio**, **History & Privacy**, **Growth Profile**, and **Team Rules** (with CSV import validation).
-- Supports drag-and-drop file upload (500 KB/binary guard), `AbortController` timeout/cancel, WCAG-focused keyboard/ARIA support, and honest Online/Offline status reporting.
+- Strict-CSP HTML5/CSS/JS workbench with zero external CDNs, zero inline scripts/handlers, DOM-only rendering (no `innerHTML`), and `https:`-only external links.
+- Four tabs: **Review Studio**, **History & Privacy** (with filters, pagination, and past-review viewer), **Growth Profile** (including weaknesses and score history), and **Team Rules** (role-gated CSV import with validation error display).
+- Designed with WCAG 2.1 AA contrast targets, skip link, roving `tabindex` keyboard navigation, focused `aria-live` announcements, print stylesheet, Markdown/JSON report download, and drag-and-drop file upload (500 KB/binary guard). *(No formal third-party accessibility audit has been completed yet.)*
 
 ---
 
 ## Supported Languages
 
-Python, JavaScript, TypeScript, Go, Rust, Java, C++, C, C#, Kotlin, Swift, PHP, Ruby, Bash/Shell, SQL, Dockerfile, YAML, JSON, HTML, and CSS.
+Python, JavaScript, TypeScript, Go, Rust, Java, C++, C, C#, Kotlin, Swift, PHP, Ruby, Bash/Shell, SQL, Dockerfile, YAML, JSON, TOML, HTML, CSS, Markdown, INI, and plain text.
 
 ---
 
@@ -92,36 +92,50 @@ Python, JavaScript, TypeScript, Go, Rust, Java, C++, C, C#, Kotlin, Swift, PHP, 
 | :--- | :--- | :--- |
 | `POST` | `/api/v1/review/submit` | Primary review submission (DLP, PromptGuard, static analyzers, and AI review). |
 | `GET` | `/api/v1/review/{review_id}` | Retrieve a single review record (owner or reviewer/admin). |
-| `GET` | `/api/v1/reviews` | Paginated review summaries (omits raw source code). |
-| `POST` | `/api/v1/reviews/{review_id}/feedback` | Submit idempotent star rating and feedback comment. |
+| `GET` | `/api/v1/reviews` | Paginated review summaries with filters (omits raw source code). |
+| `POST` | `/api/v1/reviews/{review_id}/feedback` | Submit idempotent star rating and sanitized feedback comment. |
 | `POST` | `/api/v1/review/detect-language` | Detect programming language with confidence score. |
 | `POST` | `/api/v1/review/audit-dependencies` | Offline curated dependency/license manifest audit. |
-| `POST` | `/api/v1/review/scan-sast` | Static rule/AST security scanner. |
+| `POST` | `/api/v1/review/scan-sast` | Static rule/AST security scanner (sanitized input). |
 | `POST` | `/api/v1/review/audit-tests` | Test coverage and assertion density check. |
 | `POST` | `/api/v1/review/sweep-artifacts` | Debug artifact, conflict marker, and PR intent check. |
 | `POST` | `/api/v1/review/detect-contract-drift` | Breaking change / schema drift detector. |
 | `POST` | `/api/v1/review/lint-architecture` | Layering and circular-import linter. |
 | `POST` | `/api/v1/sessions` | Create a multi-turn review session. |
-| `GET` | `/api/v1/sessions/me` | List the authenticated user's review sessions. |
+| `GET` | `/api/v1/sessions/me` | Get the authenticated user's current IAP session info, role, and hosted domain. |
 | `GET` | `/api/v1/sessions/{session_id}` | Fetch a review session by ID. |
 | `POST` | `/api/v1/sessions/{session_id}/revise` | Submit a revised snippet within a session. |
 | `GET` | `/api/v1/growth/me` | Fetch the authenticated user's growth profile. |
 | `GET` | `/api/v1/growth/user/{user_id}` | Fetch a specific user's growth profile (reviewer/admin). |
-| `GET` | `/api/v1/rules` | List active team coding rules. |
-| `GET` | `/api/v1/rules/analytics` | Team rule enforcement analytics (reviewer/admin scope). |
-| `POST` | `/api/v1/rules/upload-csv` | Upload validated team rules CSV (admin/reviewer). |
-| `GET` | `/api/v1/privacy/export` | Export caller's stored data as JSON (GDPR Art. 15/20). |
-| `DELETE` | `/api/v1/privacy/me` | Delete caller's Firestore reviews, sessions, and profile (GDPR Art. 17). |
+| `GET` | `/api/v1/rules` | List active team coding rules (masks creator email for non-reviewers). |
+| `GET` | `/api/v1/rules/analytics` | Retrieve review analytics events (engineers see own events; reviewers/admins can query across users). |
+| `POST` | `/api/v1/rules/upload-csv` | Upload validated UTF-8 team rules CSV (admin/reviewer). |
+| `GET` | `/api/v1/privacy/export` | Export caller's stored Firestore & BigQuery data as JSON (GDPR Art. 15/20). |
+| `DELETE` | `/api/v1/privacy/me` | Erase caller's Firestore records, clear cache, delete BigQuery telemetry, and anonymize rule creator (GDPR Art. 17). |
 | `GET` | `/health` | Service health alias (minimal disclosure). |
 | `GET` | `/health/live` | Liveness probe. |
 | `GET` | `/health/ready` | Readiness probe (version and status). |
 
 ---
 
+## Automated PR Bot & Local Git Hooks
+
+- **Local `pre-push` hook:** Install the outgoing-commit scanner with:
+  ```bash
+  bash scripts/install_git_hooks.sh
+  ```
+- **Manual CLI scan:**
+  ```bash
+  PYTHONPATH=. python3 -m scripts.pr_review_bot --mode=local
+  ```
+- **GitHub Actions PR Review:** `.github/workflows/pr_reviewer.yml` runs `python -m scripts.pr_review_bot --mode=pr`, enforces HTTPS when sending bearer tokens, restricts GitHub PR comment posting strictly to `api.github.com`, and scans only **added lines** in local mode so secret-removal PRs pass.
+
+---
+
 ## Local Development
 
 ### Prerequisites
-- **Python 3.11+** (matches `Dockerfile` and CI).
+- **Python 3.11+** (matches `Dockerfile` and CI; code remains Python 3.9+ syntax compatible).
 - Optional: Google Cloud CLI (`gcloud`) with Application Default Credentials for Vertex AI, or `GEMINI_API_KEY` for local development only.
 
 ### Setup
@@ -143,11 +157,13 @@ uvicorn app.main:app --host 127.0.0.1 --port 8080 --reload
 
 Open [http://127.0.0.1:8080](http://127.0.0.1:8080) to use the web workbench. Interactive OpenAPI docs (`/docs`) are served only in local environments.
 
+GitHub Actions CI (`.github/workflows/ci.yml`) is configured to run `ruff`, `black --check`, `mypy`, blocking `pip-audit`, `node --check`, `bash -n`, bot CLI smoke check, `pytest --cov-fail-under=90`, and non-root Docker build validation. *(Run these tools locally or in GitHub Actions to verify each PR.)*
+
 ---
 
 ## Production Deployment
 
-Production deployments must use **Vertex AI IAM/ADC**, **Google Cloud IAP behind an HTTPS Load Balancer**, `--no-allow-unauthenticated`, and `--ingress=internal-and-cloud-load-balancing`. See [docs/DEPLOYMENT_RUNBOOK.md](docs/DEPLOYMENT_RUNBOOK.md) and [docs/LOOKER_STUDIO_SETUP.md](docs/LOOKER_STUDIO_SETUP.md).
+Production deployments must use **Vertex AI IAM/ADC**, **Google Cloud IAP behind an HTTPS Load Balancer**, `--no-allow-unauthenticated`, `--ingress=internal-and-cloud-load-balancing`, and an explicit service account. See [docs/DEPLOYMENT_RUNBOOK.md](docs/DEPLOYMENT_RUNBOOK.md) and [docs/LOOKER_STUDIO_SETUP.md](docs/LOOKER_STUDIO_SETUP.md).
 
 ---
 
@@ -159,6 +175,9 @@ Production deployments must use **Vertex AI IAM/ADC**, **Google Cloud IAP behind
 - [Third-Party Notices](THIRD_PARTY_NOTICES.md)
 - [Deployment Runbook](docs/DEPLOYMENT_RUNBOOK.md)
 - [Looker Studio Setup Guide](docs/LOOKER_STUDIO_SETUP.md)
+- [Contributing Guide](CONTRIBUTING.md)
+- [Code of Conduct](CODE_OF_CONDUCT.md)
+- [Changelog](CHANGELOG.md)
 
 ## License
 
