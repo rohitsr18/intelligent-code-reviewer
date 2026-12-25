@@ -58,7 +58,7 @@ resource "google_compute_security_policy" "cloud_armor" {
     rate_limit_options {
       conform_action   = "allow"
       exceed_action    = "deny(429)"
-      enforce_on_key   = "IP"
+      enforce_on_key   = "IP" # Tune threshold for corporate offices sharing egress NAT IPs.
       ban_duration_sec = 300
       rate_limit_threshold {
         count        = 120
@@ -78,6 +78,8 @@ resource "google_compute_security_policy" "cloud_armor" {
     }
     description = "Default allow after rate-limit check (IAP enforces auth)"
   }
+
+  depends_on = [google_project_service.enabled_apis]
 }
 
 resource "google_compute_backend_service" "code_reviewer_backend" {
@@ -96,6 +98,7 @@ resource "google_compute_backend_service" "code_reviewer_backend" {
   dynamic "iap" {
     for_each = var.iap_enabled ? [1] : []
     content {
+      enabled              = true
       oauth2_client_id     = var.iap_oauth_client_id
       oauth2_client_secret = var.iap_oauth_client_secret
     }
@@ -133,6 +136,37 @@ resource "google_compute_global_forwarding_rule" "lb_forwarding_rule" {
   ip_protocol           = "TCP"
   port_range            = "443"
   target                = google_compute_target_https_proxy.lb_https_proxy[0].id
+}
+
+# HTTP-to-HTTPS permanent redirect on port 80 sharing the managed global IP
+resource "google_compute_url_map" "lb_http_redirect" {
+  count   = var.provision_load_balancer ? 1 : 0
+  project = var.project_id
+  name    = "code-reviewer-http-redirect"
+
+  default_url_redirect {
+    https_redirect         = true
+    redirect_response_code = "MOVED_PERMANENTLY_DEFAULT"
+    strip_query            = false
+  }
+}
+
+resource "google_compute_target_http_proxy" "lb_http_proxy" {
+  count   = var.provision_load_balancer ? 1 : 0
+  project = var.project_id
+  name    = "code-reviewer-http-proxy"
+  url_map = google_compute_url_map.lb_http_redirect[0].id
+}
+
+resource "google_compute_global_forwarding_rule" "lb_http_forwarding_rule" {
+  count                 = var.provision_load_balancer ? 1 : 0
+  project               = var.project_id
+  name                  = "code-reviewer-http-redirect-rule"
+  load_balancing_scheme = "EXTERNAL_MANAGED"
+  ip_address            = google_compute_global_address.lb_ip[0].id
+  ip_protocol           = "TCP"
+  port_range            = "80"
+  target                = google_compute_target_http_proxy.lb_http_proxy[0].id
 }
 
 resource "google_iap_web_backend_service_iam_member" "iap_accessors" {

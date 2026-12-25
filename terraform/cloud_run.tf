@@ -53,6 +53,10 @@ resource "google_cloud_run_v2_service" "code_reviewer_api" {
         name  = "IAP_ENABLED"
         value = tostring(var.iap_enabled)
       }
+      # Two-phase bootstrap when provision_load_balancer=true (keeps TF graph cycle-free):
+      #   Phase 1: apply with iap_audience="" to create backend_service and read output iap_backend_service_id.
+      #   Phase 2: re-apply with iap_audience="/projects/PROJECT_NUMBER/global/backendServices/<ID>".
+      # Also provision ANALYTICS_PSEUDONYM_KEY via Secret Manager or CI/CD env-vars-file before live traffic.
       env {
         name  = "IAP_AUDIENCE"
         value = var.iap_audience
@@ -131,8 +135,13 @@ resource "google_cloud_run_v2_service" "code_reviewer_api" {
     }
 
     precondition {
-      condition     = var.iap_enabled || !contains(["production", "staging"], lower(trimspace(var.environment)))
-      error_message = "iap_enabled must be true when environment is production or staging."
+      condition     = var.iap_enabled || contains(["development", "test", "testing"], lower(trimspace(var.environment)))
+      error_message = "iap_enabled must be true for all environments except development, test, and testing."
+    }
+
+    precondition {
+      condition     = var.provision_load_balancer || !var.iap_enabled || length(trimspace(var.iap_audience)) > 0
+      error_message = "iap_audience must be non-empty when iap_enabled is true and provision_load_balancer is false."
     }
   }
 

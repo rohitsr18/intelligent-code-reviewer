@@ -31,6 +31,8 @@ from app.security.sanitizer import CodeSanitizer  # noqa: E402
 _MAX_GITHUB_COMMENT_CHARS = 65_536
 _GH_COMMENTS_PATH_RE = re.compile(r"^/repos/[^/]+/[^/]+/issues/\d+/comments\Z")
 _BACKTICK_RUN_RE = re.compile(r"`+")
+_HUNK_HEADER_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+_UNSAFE_EXEC_CALL_RE = re.compile(r"(?<![A-Za-z0-9_.])(?:eval|exec)\s*\(")
 
 
 def _safe_int(value: Any, default: int = 0) -> int:
@@ -70,14 +72,19 @@ def _safe_url(
 
 
 def _safe_md_link_url(raw_url: Optional[str]) -> Optional[str]:
-    safe = _safe_url(raw_url, require_https=False)
+    safe = _safe_url(raw_url, require_https=True)
     if not safe:
         return None
-    return safe.replace(" ", "%20").replace("(", "%28").replace(")", "%29")
+    cleaned = safe.replace("\r", "").replace("\n", "")
+    return cleaned.replace(" ", "%20").replace("(", "%28").replace(")", "%29")
 
 
 def _escape_md_text(value: Any) -> str:
     return html.escape(str(value or ""), quote=True).replace("```", "'''")
+
+
+def _escape_md_single_line(value: Any) -> str:
+    return _escape_md_text(str(value or "").replace("\r", " ").replace("\n", " "))
 
 
 def _escape_inline_code(value: Any) -> str:
@@ -89,7 +96,7 @@ def _safe_code_fence(text: str) -> str:
     cleaned = str(text or "")
     runs = [len(m.group(0)) for m in _BACKTICK_RUN_RE.finditer(cleaned)]
     fence = "`" * max(3, (max(runs) + 1) if runs else 3)
-    return f"{fence}suggestion\n{cleaned}\n{fence}"
+    return f"{fence}text\n{cleaned}\n{fence}"
 
 
 def _truncate_comment(body: str, limit: int = _MAX_GITHUB_COMMENT_CHARS) -> str:
@@ -189,13 +196,6 @@ def analyze_diff_remotely(
             "Warning: Refusing plaintext HTTP REVIEWER_SERVICE_URL for non-loopback host; falling back to local mode.\n"
         )
         return None
-    if (
-        token
-        and urlparse(safe_base_url).scheme.lower() != "https"
-        and not _is_loopback_http(safe_base_url)
-    ):
-        sys.stderr.write("Warning: Refusing to transmit auth token over HTTP.\n")
-        return None
 
     # Pre-flight client-side secret/PII scrubbing so raw secrets never leave the CI runner/workstation
     sanitizer = CodeSanitizer()
@@ -233,19 +233,28 @@ def analyze_diff_locally(diff_text: str, language: str) -> Dict[str, Any]:
     added_entries: List[tuple] = []
     if has_diff_markers:
         in_hunk = False
-        for idx, line in enumerate(lines, start=1):
-            if line.startswith("@@ "):
+        new_line_no = 0
+        for line in lines:
+            hunk_match = _HUNK_HEADER_RE.match(line)
+            if hunk_match:
                 in_hunk = True
+                new_line_no = int(hunk_match.group(1))
                 continue
             if line.startswith("diff --git "):
                 in_hunk = False
+                new_line_no = 0
                 continue
             if not in_hunk and line.startswith(("+++ ", "--- ")):
                 continue
             if line.startswith("+"):
                 if not in_hunk and line.startswith(("+++ b/", "+++ /dev/null")):
                     continue
-                added_entries.append((idx, line[1:]))
+                target_line = new_line_no if in_hunk and new_line_no > 0 else len(added_entries) + 1
+                added_entries.append((target_line, line[1:]))
+                if in_hunk:
+                    new_line_no += 1
+            elif in_hunk and not line.startswith(("-", "\\")):
+                new_line_no += 1
     else:
         added_entries = [(idx, line) for idx, line in enumerate(lines, start=1)]
 
@@ -276,7 +285,9 @@ def analyze_diff_locally(diff_text: str, language: str) -> Dict[str, Any]:
 
     for line_no, raw_code in added_entries:
         code_line = raw_code.strip()
-        if "eval(" in code_line or "exec(" in code_line:
+        if code_line.startswith(("#", "//", "/*", "*")):
+            continue
+        if _UNSAFE_EXEC_CALL_RE.search(code_line):
             findings.append(
                 {
                     "category": "security",
@@ -407,8 +418,8 @@ def format_markdown_pr_comment(review_data: Dict[str, Any]) -> str:
     if findings:
         md.extend([f"### 🔍 Detailed Findings ({len(findings)})", ""])
         for f in findings:
-            sev = _escape_md_text(str(f.get("severity", "info")).upper())
-            title = _escape_md_text(f.get("title", "Notice"))
+            sev = _escape_md_single_line(str(f.get("severity", "info")).upper())
+            title = _escape_md_single_line(f.get("title", "Notice"))
             desc = _escape_md_text(f.get("description", ""))
             fix = f.get("suggested_fix")
             line = f.get("line_start")
@@ -444,8 +455,8 @@ def format_markdown_pr_comment(review_data: Dict[str, Any]) -> str:
             ]
         )
         for nit in style_nits:
-            title = _escape_md_text(nit.get("title", "Style recommendation"))
-            desc = _escape_md_text(nit.get("description", ""))
+            title = _escape_md_single_line(nit.get("title", "Style recommendation"))
+            desc = _escape_md_single_line(nit.get("description", ""))
             fix = nit.get("suggested_fix")
             line = nit.get("line_start")
             loc_str = (
@@ -462,8 +473,8 @@ def format_markdown_pr_comment(review_data: Dict[str, Any]) -> str:
     if growth_tips:
         md.append("### 💡 Developer Growth & Best Practices")
         for tip in growth_tips:
-            topic = _escape_md_text(tip.get("topic", "Best Practice"))
-            advice = _escape_md_text(tip.get("advice", ""))
+            topic = _escape_md_single_line(tip.get("topic", "Best Practice"))
+            advice = _escape_md_single_line(tip.get("advice", ""))
             safe_link = _safe_md_link_url(tip.get("learning_resource"))
             link_md = f" ([Reference Guide]({safe_link}))" if safe_link else ""
             md.append(f"- **{topic}**: {advice}{link_md}")

@@ -33,7 +33,7 @@ variable "container_image" {
 variable "gemini_model" {
   description = "Vertex AI Gemini model ID"
   type        = string
-  default     = "gemini-3.8-flash"
+  default     = "gemini-4-neon"
 }
 
 variable "bq_dataset_id" {
