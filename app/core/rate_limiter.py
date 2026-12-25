@@ -1,52 +1,81 @@
+import threading
 import time
-from collections import defaultdict
-from typing import Dict, List
-from fastapi import HTTPException, Request, status
+from collections import OrderedDict
+from typing import List
+from fastapi import Depends, HTTPException, Request, status
+from app.auth.iap import get_current_user
+from app.auth.models import AuthenticatedUser
 from app.core.config import get_settings
 
 
 class SimpleRateLimiter:
-    """Sliding window in-memory rate limiter for API protection."""
+    """Bounded sliding-window in-memory rate limiter with LRU eviction.
 
-    def __init__(self, window_seconds: int = 60) -> None:
+    Note: For multi-replica Cloud Run production deployments, pair with Cloud Armor
+    or a shared Redis store for globally consistent enforcement.
+    """
+
+    def __init__(self, window_seconds: int = 60, max_keys: int = 10_000) -> None:
         self.window_seconds = window_seconds
-        self._history: Dict[str, List[float]] = defaultdict(list)
+        self.max_keys = max(1, max_keys)
+        self._history: "OrderedDict[str, List[float]]" = OrderedDict()
+        self._lock = threading.Lock()
+
+    def _evict_expired(self, cutoff: float) -> None:
+        stale_keys = [
+            k for k, timestamps in self._history.items() if not timestamps or timestamps[-1] <= cutoff
+        ]
+        for k in stale_keys:
+            self._history.pop(k, None)
 
     def check_rate_limit(self, key: str, max_requests: int) -> int:
-        now = time.time()
+        now = time.monotonic()
         cutoff = now - self.window_seconds
 
-        # Prune old timestamps
-        timestamps = [ts for ts in self._history[key] if ts > cutoff]
-        self._history[key] = timestamps
+        with self._lock:
+            if len(self._history) >= self.max_keys:
+                self._evict_expired(cutoff)
 
-        if len(timestamps) >= max_requests:
-            retry_after = int(self.window_seconds - (now - timestamps[0])) + 1
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="Rate limit exceeded. Please slow down.",
-                headers={"Retry-After": str(max(1, retry_after))},
-            )
+            existing = self._history.get(key)
+            if existing is not None:
+                timestamps = [ts for ts in existing if ts > cutoff]
+                self._history.move_to_end(key)
+            else:
+                if len(self._history) >= self.max_keys:
+                    self._history.popitem(last=False)
+                timestamps = []
 
-        self._history[key].append(now)
-        remaining = max_requests - len(self._history[key])
-        return remaining
+            if len(timestamps) >= max_requests:
+                self._history[key] = timestamps
+                retry_after = int(self.window_seconds - (now - timestamps[0])) + 1
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail="Rate limit exceeded. Please slow down.",
+                    headers={"Retry-After": str(max(1, retry_after))},
+                )
+
+            timestamps.append(now)
+            self._history[key] = timestamps
+            return max_requests - len(timestamps)
+
+    def reset(self) -> None:
+        with self._lock:
+            self._history.clear()
 
 
 rate_limiter = SimpleRateLimiter()
 
 
-async def check_api_rate_limit(request: Request) -> None:
+async def check_api_rate_limit(
+    request: Request,
+    user: AuthenticatedUser = Depends(get_current_user),
+) -> None:
     settings = get_settings()
-    # Use client IP or auth header as unique caller identifier
-    caller = (
-        request.headers.get("x-goog-iap-jwt-assertion")
-        or request.headers.get("x-mock-user-email")
-        or (request.client.host if request.client else "unknown-client")
-    )
+    rate_limiter.max_keys = max(1, settings.rate_limit_max_keys)
+    # Always key on authenticated user identity rather than raw spoofable headers
+    caller_key = f"user:{user.user_id}"
     remaining = rate_limiter.check_rate_limit(
-        key=caller,
+        key=caller_key,
         max_requests=settings.rate_limit_per_minute,
     )
-    # Store remaining on request state for headers
     request.state.rate_limit_remaining = remaining

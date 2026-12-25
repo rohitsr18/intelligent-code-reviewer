@@ -1,8 +1,26 @@
+import os
+
+# Must be set before importing app.main so Settings() initializes strictly in test mode
+os.environ.setdefault("ENVIRONMENT", "test")
+os.environ.setdefault("ENABLE_MOCK_AUTH", "true")
+os.environ.setdefault("RATE_LIMIT_PER_MINUTE", "1000")
+
 import pytest
 from httpx import AsyncClient, ASGITransport
+from app.core.rate_limiter import rate_limiter
+from app.auth.iap import reset_jwk_cache
 from app.main import app
 from app.security.sanitizer import CodeSanitizer
 from app.security.prompt_guard import PromptGuard
+
+
+@pytest.fixture(autouse=True)
+def _reset_security_state():
+    """Keep tests isolated from shared rate-limiter and JWK caches."""
+    rate_limiter.reset()
+    reset_jwk_cache()
+    yield
+    rate_limiter.reset()
 
 
 @pytest.fixture

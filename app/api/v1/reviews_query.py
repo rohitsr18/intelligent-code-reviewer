@@ -2,6 +2,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from app.auth.models import AuthenticatedUser
 from app.auth.iap import get_current_user
+from app.core.rate_limiter import check_api_rate_limit
 from app.storage.models import (
     PaginatedReviewsResponse,
     ReviewFeedbackRequest,
@@ -15,6 +16,7 @@ router = APIRouter(prefix="/reviews", tags=["Reviews Query & Feedback"])
     "",
     response_model=PaginatedReviewsResponse,
     summary="List paginated review submissions with filters",
+    dependencies=[Depends(check_api_rate_limit)],
 )
 async def list_reviews(
     user_id: Optional[str] = Query(None, description="Filter by user ID (reviewer/admin only)"),
@@ -47,6 +49,7 @@ async def list_reviews(
     "/{review_id}/feedback",
     status_code=status.HTTP_200_OK,
     summary="Submit developer rating and feedback for a review",
+    dependencies=[Depends(check_api_rate_limit)],
 )
 async def submit_feedback(
     review_id: str,

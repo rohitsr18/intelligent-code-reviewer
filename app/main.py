@@ -1,4 +1,7 @@
+import logging
 import os
+import re
+import uuid
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator
 from fastapi import FastAPI, Request, status, HTTPException
@@ -14,42 +17,77 @@ from app.api.v1.rules import router as rules_router
 from app.api.v1.reviews_query import router as reviews_query_router
 from app.api.v1.growth import router as growth_router
 
+logger = logging.getLogger(__name__)
 settings = get_settings()
-setup_logging(level=settings.log_level, json_format=(settings.environment == "production"))
+setup_logging(level=settings.log_level, json_format=(settings.is_production))
+
+_REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+
+# Temporary CSP until Branch 8 removes Tailwind Play CDN & inline scripts and locks down to pure 'self'.
+_CSP_POLICY = (
+    "default-src 'self'; "
+    "script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com; "
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+    "font-src 'self' https://fonts.gstatic.com; "
+    "img-src 'self' data:; "
+    "connect-src 'self'; "
+    "object-src 'none'; "
+    "base-uri 'self'; "
+    "frame-ancestors 'none'"
+)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
+    current_settings = get_settings()
+    current_settings.validate_production_security()
     yield
 
 
 app = FastAPI(
     title=settings.app_name,
     version=settings.app_version,
-    docs_url="/docs" if settings.environment != "production" else None,
-    redoc_url="/redoc" if settings.environment != "production" else None,
+    docs_url="/docs" if settings.is_local_env else None,
+    redoc_url="/redoc" if settings.is_local_env else None,
+    openapi_url="/openapi.json" if settings.is_local_env else None,
     lifespan=lifespan,
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=settings.allowed_cors_origins,
-    allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "OPTIONS"],
-    allow_headers=["*"],
-)
+# Never combine wildcard origins with allow_credentials=True
+_cors_origins = [o.strip() for o in settings.allowed_cors_origins if o and o.strip()]
+_has_wildcard = "*" in _cors_origins
+_cors_headers = ["Authorization", "Content-Type", "X-Request-ID"]
+if settings.is_local_env and settings.enable_mock_auth:
+    _cors_headers.extend(["x-mock-user-email", "x-mock-user-role", "x-mock-user-id"])
+
+if _cors_origins:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"] if _has_wildcard else _cors_origins,
+        allow_credentials=(not _has_wildcard),
+        allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+        allow_headers=_cors_headers,
+    )
 
 
 @app.middleware("http")
 async def add_security_headers(request: Request, call_next):
+    incoming_req_id = request.headers.get("x-request-id", "")
+    request_id = incoming_req_id if _REQUEST_ID_RE.match(incoming_req_id) else str(uuid.uuid4())
+    request.state.request_id = request_id
+
     response = await call_next(request)
+    response.headers["X-Request-ID"] = request_id
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
-    response.headers["X-XSS-Protection"] = "1; mode=block"
+    response.headers["X-XSS-Protection"] = "0"
     response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Content-Security-Policy"] = _CSP_POLICY
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=()"
+    response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+    response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
 
-    # Forward rate limit header if computed
     if hasattr(request.state, "rate_limit_remaining"):
         response.headers["X-RateLimit-Remaining"] = str(request.state.rate_limit_remaining)
 
@@ -95,10 +133,18 @@ async def http_exception_handler(request: Request, exc: HTTPException) -> JSONRe
 
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    request_id = getattr(request.state, "request_id", "unknown")
+    logger.exception(
+        "Unhandled server exception request_id=%s method=%s path=%s",
+        request_id,
+        request.method,
+        request.url.path,
+    )
     return JSONResponse(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         content={
             "error": "Internal Server Error",
             "message": "Something went wrong processing this request.",
+            "request_id": request_id,
         },
     )

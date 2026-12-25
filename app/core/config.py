@@ -1,7 +1,6 @@
-import re
 from functools import lru_cache
 from typing import List, Optional
-from pydantic import Field, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -21,7 +20,8 @@ class Settings(BaseSettings):
     debug: bool = False
 
     # GCP & Vertex / Gemini
-    gemini_api_key: Optional[str] = Field(default=None, alias="GEMINI_API_KEY")
+    gemini_api_key: Optional[SecretStr] = Field(default=None, alias="GEMINI_API_KEY")
+    allow_api_key_in_prod: bool = Field(default=False, alias="ALLOW_API_KEY_IN_PROD")
     gcp_project_id: str = Field(default="local-dev-project", alias="GCP_PROJECT_ID")
     gcp_location: str = Field(default="us-central1", alias="GCP_LOCATION")
     gemini_model: str = Field(default="gemini-3.8-flash", alias="GEMINI_MODEL")
@@ -40,16 +40,17 @@ class Settings(BaseSettings):
                 "gemini-4-argon",
             )
             if not any(name.startswith(base) for base in valid_bases):
-                # Fall back safely to stable default if an invalid/unreleased model (e.g. 3.5-pro) is provided
+                # Fall back safely to stable default if an invalid/unreleased model is provided
                 return "gemini-3.8-flash"
         return v
+
     gemini_temperature: float = Field(default=0.0, alias="GEMINI_TEMPERATURE")
     gemini_seed: Optional[int] = Field(default=42, alias="GEMINI_SEED")
     gemini_max_output_tokens: int = Field(default=16384, alias="GEMINI_MAX_OUTPUT_TOKENS")
     gemini_thinking_budget: Optional[int] = Field(
         default=0,
         alias="GEMINI_THINKING_BUDGET",
-        description="Thinking token budget. 0 disables extended reasoning for sub-second review generation.",
+        description="Thinking token budget. 0 disables extended reasoning for fast review generation.",
     )
     review_cache_enabled: bool = Field(default=True, alias="REVIEW_CACHE_ENABLED")
     review_cache_capacity: int = Field(default=512, alias="REVIEW_CACHE_CAPACITY")
@@ -68,9 +69,17 @@ class Settings(BaseSettings):
         default="sessions", alias="FIRESTORE_COLLECTION_SESSIONS"
     )
 
-    # IAP Auth
+    # IAP Auth & RBAC
     iap_enabled: bool = Field(default=False, alias="IAP_ENABLED")
     iap_audience: Optional[str] = Field(default=None, alias="IAP_AUDIENCE")
+    enable_mock_auth: bool = Field(default=False, alias="ENABLE_MOCK_AUTH")
+    allowed_hosted_domains: List[str] = Field(
+        default_factory=list, alias="ALLOWED_HOSTED_DOMAINS"
+    )
+    admin_emails: List[str] = Field(
+        default_factory=lambda: ["admin@company.com"], alias="ADMIN_EMAILS"
+    )
+    reviewer_emails: List[str] = Field(default_factory=list, alias="REVIEWER_EMAILS")
 
     # Sanitization & Guardrails
     secret_scanning_enabled: bool = Field(default=True, alias="SECRET_SCANNING_ENABLED")
@@ -79,13 +88,60 @@ class Settings(BaseSettings):
         default=True, alias="PROMPT_INJECTION_DEFENSE_ENABLED"
     )
     entropy_threshold: float = Field(default=4.5, alias="ENTROPY_THRESHOLD")
-    # Access control & limits
-    admin_emails: List[str] = ["admin@company.com"]
+
+    # Limits & Data Retention
     max_code_size_bytes: int = Field(default=500_000, alias="MAX_CODE_SIZE_BYTES")
     max_code_lines: int = Field(default=5000, alias="MAX_CODE_LINES")
+    max_csv_upload_bytes: int = Field(default=1_048_576, alias="MAX_CSV_UPLOAD_BYTES")
     rate_limit_per_minute: int = Field(default=60, alias="RATE_LIMIT_PER_MINUTE")
+    rate_limit_max_keys: int = Field(default=10_000, alias="RATE_LIMIT_MAX_KEYS")
+    review_retention_days: int = Field(default=90, alias="REVIEW_RETENTION_DAYS")
+    telemetry_retention_days: int = Field(default=365, alias="TELEMETRY_RETENTION_DAYS")
 
-    allowed_cors_origins: List[str] = ["*"]
+    # Strict same-origin default; explicitly list trusted origins in production
+    allowed_cors_origins: List[str] = Field(
+        default_factory=list, alias="ALLOWED_CORS_ORIGINS"
+    )
+
+    @property
+    def is_local_env(self) -> bool:
+        return self.environment.strip().lower() in ("development", "test", "testing")
+
+    @property
+    def is_production(self) -> bool:
+        return not self.is_local_env
+
+    def validate_production_security(self) -> None:
+        """Fail closed if insecure defaults are present outside development/test."""
+        if not self.is_production:
+            return
+
+        errors: List[str] = []
+        if not self.iap_enabled:
+            errors.append("IAP_ENABLED must be true in production/staging.")
+        if not self.iap_audience or not self.iap_audience.strip():
+            errors.append("IAP_AUDIENCE must be configured in production/staging.")
+        if self.enable_mock_auth:
+            errors.append("ENABLE_MOCK_AUTH must be false in production/staging.")
+        if any(origin.strip() == "*" for origin in self.allowed_cors_origins):
+            errors.append("ALLOWED_CORS_ORIGINS must not contain '*' in production/staging.")
+        if not self.secret_scanning_enabled:
+            errors.append("SECRET_SCANNING_ENABLED must remain true in production/staging.")
+        if not self.prompt_injection_defense_enabled:
+            errors.append(
+                "PROMPT_INJECTION_DEFENSE_ENABLED must remain true in production/staging."
+            )
+        if self.debug:
+            errors.append("debug must be false in production/staging.")
+        if self.gemini_api_key and not self.allow_api_key_in_prod:
+            errors.append(
+                "GEMINI_API_KEY is forbidden in production without ALLOW_API_KEY_IN_PROD=true; use Vertex AI IAM."
+            )
+
+        if errors:
+            raise RuntimeError(
+                "Insecure production configuration detected:\n- " + "\n- ".join(errors)
+            )
 
 
 @lru_cache()

@@ -49,6 +49,22 @@ router = APIRouter(prefix="/review", tags=["Review"])
 _review_store: Dict[str, Dict[str, Any]] = {}
 
 
+def enforce_code_payload_limits(code: str) -> None:
+    settings = get_settings()
+    code_bytes = len(code.encode("utf-8"))
+    if code_bytes > settings.max_code_size_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=f"Code payload ({code_bytes} bytes) exceeds limit of {settings.max_code_size_bytes} bytes",
+        )
+    code_lines = len(code.splitlines())
+    if code_lines > settings.max_code_lines:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=f"Code length ({code_lines} lines) exceeds limit of {settings.max_code_lines} lines",
+        )
+
+
 def get_sanitizer() -> CodeSanitizer:
     settings = get_settings()
     return CodeSanitizer(
@@ -80,19 +96,7 @@ async def submit_code_for_review(
     settings = get_settings()
 
     # Payload size and line limit checks
-    code_bytes = len(submission.code.encode("utf-8"))
-    if code_bytes > settings.max_code_size_bytes:
-        raise HTTPException(
-            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-            detail=f"Code payload ({code_bytes} bytes) exceeds limit of {settings.max_code_size_bytes} bytes",
-        )
-
-    code_lines = len(submission.code.splitlines())
-    if code_lines > settings.max_code_lines:
-        raise HTTPException(
-            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-            detail=f"Code length ({code_lines} lines) exceeds limit of {settings.max_code_lines} lines",
-        )
+    enforce_code_payload_limits(submission.code)
 
     # 0. Intelligent Diff Pruning & Token Optimization
     pruner = DiffPruner()
@@ -431,11 +435,13 @@ async def submit_code_for_review(
     "/audit-dependencies",
     response_model=DependencyAuditResponse,
     summary="Audit package manifest dependencies for CVEs and copyleft license risks",
+    dependencies=[Depends(check_api_rate_limit)],
 )
 async def audit_dependencies_endpoint(
     req: DependencyAuditRequest,
     user: AuthenticatedUser = Depends(get_current_user),
 ) -> DependencyAuditResponse:
+    enforce_code_payload_limits(req.manifest_content)
     auditor = DependencyAuditor()
     res = auditor.audit_dependencies(req.manifest_content, filename=req.filename)
     return DependencyAuditResponse(
@@ -453,11 +459,13 @@ async def audit_dependencies_endpoint(
     "/scan-sast",
     response_model=SASTScanResponse,
     summary="Perform AST and static application security testing (SAST) on code",
+    dependencies=[Depends(check_api_rate_limit)],
 )
 async def scan_sast_endpoint(
     req: SASTScanRequest,
     user: AuthenticatedUser = Depends(get_current_user),
 ) -> SASTScanResponse:
+    enforce_code_payload_limits(req.code)
     scanner = SASTScanner()
     res = scanner.scan(code=req.code, language=req.language, filename=req.filename)
     return SASTScanResponse(
@@ -475,11 +483,13 @@ async def scan_sast_endpoint(
     "/audit-tests",
     response_model=TestAuditResponse,
     summary="Audit test suite health, flakiness, tautologies, and coverage impact",
+    dependencies=[Depends(check_api_rate_limit)],
 )
 async def audit_tests_endpoint(
     req: TestAuditRequest,
     user: AuthenticatedUser = Depends(get_current_user),
 ) -> TestAuditResponse:
+    enforce_code_payload_limits(req.code)
     auditor = TestHealthAuditor()
     if "diff --git a/" in req.code:
         res = auditor.audit_diff(req.code)
@@ -498,11 +508,13 @@ async def audit_tests_endpoint(
     "/sweep-artifacts",
     response_model=IntentSweepResponse,
     summary="Verify PR intent alignment and sweep for leftover debugging artifacts",
+    dependencies=[Depends(check_api_rate_limit)],
 )
 async def sweep_artifacts_endpoint(
     req: IntentSweepRequest,
     user: AuthenticatedUser = Depends(get_current_user),
 ) -> IntentSweepResponse:
+    enforce_code_payload_limits(req.code)
     sweeper = IntentArtifactSweeper()
     report = sweeper.verify_intent(
         code_or_diff=req.code,
@@ -526,11 +538,13 @@ async def sweep_artifacts_endpoint(
     "/detect-contract-drift",
     response_model=ContractDriftResponse,
     summary="Detect backward-incompatible API contract and database schema migration drifts",
+    dependencies=[Depends(check_api_rate_limit)],
 )
 async def detect_contract_drift_endpoint(
     req: ContractDriftRequest,
     user: AuthenticatedUser = Depends(get_current_user),
 ) -> ContractDriftResponse:
+    enforce_code_payload_limits(req.code)
     detector = SchemaContractDriftDetector()
     report = detector.detect_drift(
         code_or_diff=req.code,
@@ -550,11 +564,13 @@ async def detect_contract_drift_endpoint(
     "/lint-architecture",
     response_model=ArchLintResponse,
     summary="Lint code for clean architecture layer boundaries, circular imports, and anti-patterns",
+    dependencies=[Depends(check_api_rate_limit)],
 )
 async def lint_architecture_endpoint(
     req: ArchLintRequest,
     user: AuthenticatedUser = Depends(get_current_user),
 ) -> ArchLintResponse:
+    enforce_code_payload_limits(req.code)
     linter = RepoArchitecturalLinter()
     report = linter.lint(
         code_or_diff=req.code,
@@ -575,10 +591,13 @@ async def lint_architecture_endpoint(
     "/detect-language",
     response_model=LanguageDetectResponse,
     summary="Automatically detect programming language from code and filename",
+    dependencies=[Depends(check_api_rate_limit)],
 )
 async def detect_language_endpoint(
     req: LanguageDetectRequest,
+    user: AuthenticatedUser = Depends(get_current_user),
 ) -> LanguageDetectResponse:
+    enforce_code_payload_limits(req.code)
     detector = LanguageDetector()
     res = detector.detect(req.code, filename=req.filename)
     return LanguageDetectResponse(
@@ -594,6 +613,7 @@ async def detect_language_endpoint(
 @router.get(
     "/{review_id}",
     response_model=ReviewDetailResponse,
+    dependencies=[Depends(check_api_rate_limit)],
 )
 async def get_review_submission(
     review_id: str,

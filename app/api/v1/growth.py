@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from app.auth.models import AuthenticatedUser, Role
 from app.auth.iap import get_current_user
 from app.auth.rbac import require_role
+from app.core.rate_limiter import check_api_rate_limit
 from app.storage.models import DeveloperGrowthProfile
 from app.storage.service import StorageService, get_storage_service
 
@@ -12,6 +13,7 @@ router = APIRouter(prefix="/growth", tags=["Developer Growth & Insights"])
     "/me",
     response_model=DeveloperGrowthProfile,
     summary="Get authenticated developer's growth profile and skill trajectory",
+    dependencies=[Depends(check_api_rate_limit)],
 )
 async def get_my_growth_profile(
     user: AuthenticatedUser = Depends(get_current_user),
@@ -35,6 +37,7 @@ async def get_my_growth_profile(
     "/user/{user_id}",
     response_model=DeveloperGrowthProfile,
     summary="Get developer growth profile (Reviewer/Admin only)",
+    dependencies=[Depends(check_api_rate_limit)],
 )
 async def get_user_growth_profile(
     user_id: str,
