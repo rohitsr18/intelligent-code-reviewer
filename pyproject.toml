@@ -20,6 +20,16 @@ addopts = "-ra -q --strict-markers"
 testpaths = ["tests"]
 asyncio_mode = "auto"
 python_files = ["test_*.py"]
+markers = [
+    "smoke: critical launch/health/auth blockers on every fresh build",
+    "sanity: targeted fast checks verifying specific patches or hotfixes",
+    "golden: deterministic UI layout, token, contrast, and responsive golden baselines",
+    "e2e: multi-step end-to-end user, RBAC, webhook, Auto-PR, and GDPR lifecycle flows",
+    "perf: cold-start latency, concurrent throughput, and soak memory-leak budgets",
+    "compat: encoding, line-ending, OS path, offline, timeout, and flaky-network resilience",
+    "uat: user-acceptance criteria and staged canary rollout gate validation",
+    "regression: existing security and bug-fix regression guard suites",
+]
 
 [tool.ruff]
 line-length = 100

@@ -27,6 +27,8 @@ from app.reviewer.models import (
 )
 from app.reviewer.sast_scanner import SASTScanner
 from app.security.prompt_guard import PromptGuard
+
+pytestmark = pytest.mark.regression
 from app.security.sanitizer import CodeSanitizer
 
 
