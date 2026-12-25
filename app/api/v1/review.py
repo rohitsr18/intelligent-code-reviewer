@@ -1,3 +1,4 @@
+import logging
 import uuid
 from datetime import datetime, timezone
 from typing import Dict, Any
@@ -43,10 +44,8 @@ from app.reviewer.intent_sweeper import IntentArtifactSweeper
 from app.reviewer.schema_drift_detector import SchemaContractDriftDetector
 from app.reviewer.arch_linter import RepoArchitecturalLinter
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/review", tags=["Review"])
-
-# In-memory submission store for fast fallback
-_review_store: Dict[str, Dict[str, Any]] = {}
 
 
 def enforce_code_payload_limits(code: str) -> None:
@@ -386,7 +385,7 @@ async def submit_code_for_review(
         language=effective_language,
         original_line_count=sanitization_result.original_line_count,
         sanitized_code=sanitization_result.sanitized_code,
-        secured_prompt=guard_result.secured_prompt,
+        secured_prompt="",
         redactions=[r.model_dump() for r in redaction_summaries],
         risk_score=guard_result.risk_score,
         is_safe_prompt=guard_result.is_safe,
@@ -403,36 +402,6 @@ async def submit_code_for_review(
     )
 
     await storage_service.save_review(review_doc)
-
-    record = {
-        "review_id": review_id,
-        "status": review_status,
-        "user_id": user.user_id,
-        "submitted_by": user.email,
-        "submitted_at": submitted_at,
-        "filename": safe_filename,
-        "language": effective_language,
-        "detected_language_confidence": detect_res.confidence,
-        "detected_by": detect_res.detected_by,
-        "original_line_count": sanitization_result.original_line_count,
-        "sanitized_code": sanitization_result.sanitized_code,
-        "secured_prompt": guard_result.secured_prompt,
-        "redactions": redaction_summaries,
-        "risk_score": guard_result.risk_score,
-        "is_safe_prompt": guard_result.is_safe,
-        "flags": guard_result.flags,
-        "rules_applied_count": len(prompt_rules),
-        "pruning_summary": pruning_summary,
-        "dependency_audit": dep_summary,
-        "sast_summary": sast_summary,
-        "test_audit_summary": test_audit_summary,
-        "intent_audit_summary": intent_audit_summary,
-        "contract_drift_summary": contract_drift_summary,
-        "architecture_lint_summary": architecture_lint_summary,
-        "analysis": analysis,
-    }
-
-    _review_store[review_id] = record
 
     return ReviewSubmissionResponse(
         review_id=review_id,
@@ -650,74 +619,50 @@ async def get_review_submission(
     user: AuthenticatedUser = Depends(get_current_user),
     storage_service: StorageService = Depends(get_storage_service),
 ) -> ReviewDetailResponse:
-    # First check persistent Firestore
     doc = await storage_service.get_review(review_id)
-    if doc:
-        if not user.is_reviewer_or_above and user.user_id != doc.user_id:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Access forbidden: you can only view your own review submissions",
-            )
-        return ReviewDetailResponse(
-            review_id=doc.review_id,
-            status=doc.status,
-            submitted_by=doc.submitted_by,
-            submitted_at=doc.submitted_at,
-            filename=doc.filename,
-            language=doc.language,
-            original_line_count=doc.original_line_count,
-            redactions_count=len(doc.redactions),
-            sanitized_code=doc.sanitized_code,
-            risk_score=doc.risk_score,
-            is_safe_prompt=doc.is_safe_prompt,
-            flags=doc.flags,
-            rules_applied_count=doc.rules_applied_count,
-            feedback=doc.feedback.model_dump() if doc.feedback else None,
-            session_id=doc.session_id,
-            pruning_summary=doc.pruning_summary,
-            dependency_audit=doc.dependency_audit,
-            sast_summary=doc.sast_summary,
-            test_audit_summary=doc.test_audit_summary,
-            intent_audit_summary=doc.intent_audit_summary,
-            contract_drift_summary=doc.contract_drift_summary,
-            architecture_lint_summary=doc.architecture_lint_summary,
-            analysis=doc.analysis,
-        )
-
-    # In-memory fallback
-    record = _review_store.get(review_id)
-    if not record:
+    if not doc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Review submission '{review_id}' not found",
         )
 
-    if not user.is_reviewer_or_above and user.user_id != record["user_id"]:
+    if not user.is_reviewer_or_above and user.user_id != doc.user_id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access forbidden: you can only view your own review submissions",
         )
 
+    if user.user_id != doc.user_id:
+        logger.info(
+            "AUDIT cross_user_review_read actor=%s role=%s owner=%s review_id=%s",
+            user.user_id,
+            user.role.value,
+            doc.user_id,
+            review_id,
+        )
+
     return ReviewDetailResponse(
-        review_id=record["review_id"],
-        status=record["status"],
-        submitted_by=record["submitted_by"],
-        submitted_at=record["submitted_at"],
-        filename=record.get("filename"),
-        language=record["language"],
-        original_line_count=record["original_line_count"],
-        redactions_count=len(record.get("redactions", [])),
-        sanitized_code=record["sanitized_code"],
-        risk_score=record["risk_score"],
-        is_safe_prompt=record["is_safe_prompt"],
-        flags=record.get("flags", []),
-        rules_applied_count=record.get("rules_applied_count", 0),
-        pruning_summary=record.get("pruning_summary"),
-        dependency_audit=record.get("dependency_audit"),
-        sast_summary=record.get("sast_summary"),
-        test_audit_summary=record.get("test_audit_summary"),
-        intent_audit_summary=record.get("intent_audit_summary"),
-        contract_drift_summary=record.get("contract_drift_summary"),
-        architecture_lint_summary=record.get("architecture_lint_summary"),
-        analysis=record.get("analysis"),
+        review_id=doc.review_id,
+        status=doc.status,
+        submitted_by=doc.submitted_by,
+        submitted_at=doc.submitted_at,
+        filename=doc.filename,
+        language=doc.language,
+        original_line_count=doc.original_line_count,
+        redactions_count=len(doc.redactions),
+        sanitized_code=doc.sanitized_code,
+        risk_score=doc.risk_score,
+        is_safe_prompt=doc.is_safe_prompt,
+        flags=doc.flags,
+        rules_applied_count=doc.rules_applied_count,
+        feedback=doc.feedback.model_dump() if doc.feedback else None,
+        session_id=doc.session_id,
+        pruning_summary=doc.pruning_summary,
+        dependency_audit=doc.dependency_audit,
+        sast_summary=doc.sast_summary,
+        test_audit_summary=doc.test_audit_summary,
+        intent_audit_summary=doc.intent_audit_summary,
+        contract_drift_summary=doc.contract_drift_summary,
+        architecture_lint_summary=doc.architecture_lint_summary,
+        analysis=doc.analysis,
     )

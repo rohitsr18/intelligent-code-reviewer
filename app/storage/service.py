@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from typing import Optional, List, Tuple, Dict, Any
 from app.storage.models import (
     ReviewDocument,
+    ReviewSummaryItem,
     DeveloperGrowthProfile,
     ReviewSessionDocument,
     SessionRevisionItem,
@@ -41,9 +42,30 @@ class StorageService:
             limit=limit,
             offset=offset,
         )
-        has_next = (offset + limit) < total
+        has_next = (offset + len(items)) < total
+        summaries = [
+            ReviewSummaryItem(
+                review_id=doc.review_id,
+                user_id=doc.user_id,
+                submitted_by=doc.submitted_by,
+                submitted_at=doc.submitted_at,
+                status=doc.status,
+                filename=doc.filename,
+                language=doc.language,
+                original_line_count=doc.original_line_count,
+                redactions_count=len(doc.redactions),
+                risk_score=doc.risk_score,
+                is_safe_prompt=doc.is_safe_prompt,
+                overall_score=doc.analysis.get("overall_score") if isinstance(doc.analysis, dict) else None,
+                verdict=doc.analysis.get("verdict") if isinstance(doc.analysis, dict) else None,
+                rules_applied_count=doc.rules_applied_count,
+                feedback=doc.feedback,
+                session_id=doc.session_id,
+            )
+            for doc in items
+        ]
         return PaginatedReviewsResponse(
-            items=items,
+            items=summaries,
             total=total,
             limit=limit,
             offset=offset,
@@ -115,6 +137,12 @@ class StorageService:
             summary=summary,
         )
         return await self.backend.add_session_revision(session_id, item)
+
+    async def export_user_data(self, user_id: str) -> Dict[str, Any]:
+        return await self.backend.export_user_data(user_id)
+
+    async def delete_user_data(self, user_id: str) -> Dict[str, int]:
+        return await self.backend.delete_user_data(user_id)
 
 
 _storage_service_instance: Optional[StorageService] = None

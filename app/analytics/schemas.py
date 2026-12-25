@@ -37,6 +37,7 @@ try:
         bigquery.SchemaField("model_used", "STRING", mode="NULLABLE"),
         bigquery.SchemaField("evaluation_latency_ms", "FLOAT", mode="NULLABLE"),
         bigquery.SchemaField("rules_applied_count", "INTEGER", mode="NULLABLE"),
+        bigquery.SchemaField("matched_rule_ids", "STRING", mode="REPEATED"),
         bigquery.SchemaField("review_status", "STRING", mode="NULLABLE"),
     ]
 

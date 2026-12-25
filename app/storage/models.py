@@ -26,7 +26,7 @@ class ReviewDocument(BaseModel):
     language: str
     original_line_count: int = 0
     sanitized_code: str
-    secured_prompt: str
+    secured_prompt: str = ""
     redactions: List[Dict[str, Any]] = Field(default_factory=list)
     risk_score: float = 0.0
     is_safe_prompt: bool = True
@@ -91,8 +91,29 @@ class ReviseSessionRequest(BaseModel):
     context: Optional[str] = Field(default=None, max_length=4000)
 
 
+class ReviewSummaryItem(BaseModel):
+    """Lightweight review summary returned from list endpoints without raw source code."""
+
+    review_id: str
+    user_id: str
+    submitted_by: str
+    submitted_at: datetime
+    status: str
+    filename: Optional[str] = None
+    language: str
+    original_line_count: int = 0
+    redactions_count: int = 0
+    risk_score: float = 0.0
+    is_safe_prompt: bool = True
+    overall_score: Optional[int] = None
+    verdict: Optional[str] = None
+    rules_applied_count: int = 0
+    feedback: Optional[ReviewFeedback] = None
+    session_id: Optional[str] = None
+
+
 class PaginatedReviewsResponse(BaseModel):
-    items: List[ReviewDocument]
+    items: List[ReviewSummaryItem]
     total: int
     limit: int
     offset: int

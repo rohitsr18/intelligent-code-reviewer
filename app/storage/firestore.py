@@ -1,7 +1,9 @@
+import asyncio
 import logging
 from abc import ABC, abstractmethod
+from collections import OrderedDict
 from datetime import datetime, timezone
-from typing import List, Optional, Tuple, Dict, Any
+from typing import Dict, List, Optional, Tuple
 from app.core.config import get_settings
 from app.storage.models import (
     ReviewDocument,
@@ -12,6 +14,8 @@ from app.storage.models import (
 )
 
 logger = logging.getLogger(__name__)
+
+_DEFAULT_IN_MEMORY_MAX_ITEMS = 1_000
 
 
 class BaseFirestoreBackend(ABC):
@@ -64,18 +68,103 @@ class BaseFirestoreBackend(ABC):
     ) -> Optional[ReviewSessionDocument]:
         pass
 
+    @abstractmethod
+    async def export_user_data(self, user_id: str) -> Dict[str, object]:
+        pass
+
+    @abstractmethod
+    async def delete_user_data(self, user_id: str) -> Dict[str, int]:
+        pass
+
+
+def _apply_review_to_profile(
+    profile: Optional[DeveloperGrowthProfile],
+    user_id: str,
+    email: str,
+    review: ReviewDocument,
+) -> DeveloperGrowthProfile:
+    if profile is None:
+        profile = DeveloperGrowthProfile(user_id=user_id, email=email)
+
+    profile.total_reviews += 1
+    lang = review.language.lower()
+    profile.languages_used[lang] = profile.languages_used.get(lang, 0) + 1
+
+    overall_score = 90
+    if review.analysis and isinstance(review.analysis, dict):
+        overall_score = int(review.analysis.get("overall_score", 90))
+        for f in review.analysis.get("findings", []):
+            cat = f.get("category", "other")
+            profile.recurring_weaknesses[cat] = profile.recurring_weaknesses.get(cat, 0) + 1
+        for tip in review.analysis.get("growth_tips", []):
+            topic = tip.get("topic")
+            if topic and topic not in profile.recommended_skills:
+                profile.recommended_skills.append(topic)
+
+    total_revs = profile.total_reviews
+    if total_revs == 1:
+        profile.average_score = float(overall_score)
+    else:
+        profile.average_score = round(
+            ((profile.average_score * (total_revs - 1)) + overall_score) / total_revs, 2
+        )
+
+    profile.score_history.append(
+        {
+            "review_id": review.review_id,
+            "score": overall_score,
+            "timestamp": review.submitted_at.isoformat(),
+        }
+    )
+    if len(profile.score_history) > 50:
+        profile.score_history = profile.score_history[-50:]
+
+    profile.updated_at = datetime.now(timezone.utc)
+    return profile
+
+
+def _apply_feedback_to_profile(
+    profile: DeveloperGrowthProfile,
+    new_rating: int,
+    previous_rating: Optional[int] = None,
+) -> DeveloperGrowthProfile:
+    """Idempotently updates profile feedback average (replaces prior rating on re-submit)."""
+    if previous_rating is not None and profile.total_feedback_given > 0:
+        total = profile.total_feedback_given
+        current_avg = profile.average_feedback_rating or float(previous_rating)
+        updated_sum = (current_avg * total) - previous_rating + new_rating
+        profile.average_feedback_rating = round(updated_sum / total, 2)
+    else:
+        profile.total_feedback_given += 1
+        if profile.average_feedback_rating is None or profile.total_feedback_given == 1:
+            profile.average_feedback_rating = float(new_rating)
+        else:
+            total = profile.total_feedback_given
+            profile.average_feedback_rating = round(
+                ((profile.average_feedback_rating * (total - 1)) + new_rating) / total, 2
+            )
+    profile.updated_at = datetime.now(timezone.utc)
+    return profile
+
 
 class InMemoryFirestoreBackend(BaseFirestoreBackend):
-    """In-memory Firestore emulator for local development, CI tests, and offline runs."""
+    """Bounded in-memory Firestore emulator for local development and CI tests."""
 
-    def __init__(self) -> None:
-        self._reviews: Dict[str, ReviewDocument] = {}
-        self._profiles: Dict[str, DeveloperGrowthProfile] = {}
-        self._sessions: Dict[str, ReviewSessionDocument] = {}
+    def __init__(self, max_items: int = _DEFAULT_IN_MEMORY_MAX_ITEMS) -> None:
+        self.max_items = max(1, max_items)
+        self._reviews: "OrderedDict[str, ReviewDocument]" = OrderedDict()
+        self._profiles: "OrderedDict[str, DeveloperGrowthProfile]" = OrderedDict()
+        self._sessions: "OrderedDict[str, ReviewSessionDocument]" = OrderedDict()
+
+    def _put_bounded(self, store: "OrderedDict", key: str, value) -> None:
+        if key in store:
+            store.move_to_end(key)
+        store[key] = value
+        while len(store) > self.max_items:
+            store.popitem(last=False)
 
     async def save_review(self, review: ReviewDocument) -> bool:
-        self._reviews[review.review_id] = review
-        # Keep user growth profile updated automatically
+        self._put_bounded(self._reviews, review.review_id, review)
         await self.update_growth_profile(
             user_id=review.user_id,
             email=review.submitted_by,
@@ -95,7 +184,6 @@ class InMemoryFirestoreBackend(BaseFirestoreBackend):
         offset: int = 0,
     ) -> Tuple[List[ReviewDocument], int]:
         items = list(self._reviews.values())
-
         if user_id:
             items = [r for r in items if r.user_id == user_id]
         if language:
@@ -105,8 +193,7 @@ class InMemoryFirestoreBackend(BaseFirestoreBackend):
 
         items.sort(key=lambda r: r.submitted_at, reverse=True)
         total = len(items)
-        paginated = items[offset : offset + limit]
-        return paginated, total
+        return items[offset : offset + limit], total
 
     async def save_review_feedback(
         self, review_id: str, rating: int, feedback: Optional[str], helpful: bool
@@ -115,6 +202,7 @@ class InMemoryFirestoreBackend(BaseFirestoreBackend):
         if not review:
             return None
 
+        prev_rating = review.feedback.rating if review.feedback else None
         review.feedback = ReviewFeedback(
             rating=rating,
             feedback=feedback,
@@ -122,18 +210,9 @@ class InMemoryFirestoreBackend(BaseFirestoreBackend):
             submitted_at=datetime.now(timezone.utc),
         )
 
-        # Update growth profile rating metrics
         profile = self._profiles.get(review.user_id)
         if profile:
-            profile.total_feedback_given += 1
-            if profile.average_feedback_rating is None:
-                profile.average_feedback_rating = float(rating)
-            else:
-                total = profile.total_feedback_given
-                profile.average_feedback_rating = round(
-                    ((profile.average_feedback_rating * (total - 1)) + rating) / total, 2
-                )
-            profile.updated_at = datetime.now(timezone.utc)
+            _apply_feedback_to_profile(profile, new_rating=rating, previous_rating=prev_rating)
 
         return review
 
@@ -143,60 +222,12 @@ class InMemoryFirestoreBackend(BaseFirestoreBackend):
     async def update_growth_profile(
         self, user_id: str, email: str, review: ReviewDocument
     ) -> DeveloperGrowthProfile:
-        profile = self._profiles.get(user_id)
-        if not profile:
-            profile = DeveloperGrowthProfile(
-                user_id=user_id,
-                email=email,
-            )
-            self._profiles[user_id] = profile
-
-        profile.total_reviews += 1
-        lang = review.language.lower()
-        profile.languages_used[lang] = profile.languages_used.get(lang, 0) + 1
-
-        overall_score = 90
-        if review.analysis and isinstance(review.analysis, dict):
-            overall_score = review.analysis.get("overall_score", 90)
-
-            # Extract recurring weaknesses from findings
-            findings = review.analysis.get("findings", [])
-            for f in findings:
-                cat = f.get("category", "other")
-                profile.recurring_weaknesses[cat] = profile.recurring_weaknesses.get(cat, 0) + 1
-
-            # Extract recommended skills from growth tips
-            tips = review.analysis.get("growth_tips", [])
-            for tip in tips:
-                topic = tip.get("topic")
-                if topic and topic not in profile.recommended_skills:
-                    profile.recommended_skills.append(topic)
-
-        # Update moving average score
-        total_revs = profile.total_reviews
-        if total_revs == 1:
-            profile.average_score = float(overall_score)
-        else:
-            profile.average_score = round(
-                ((profile.average_score * (total_revs - 1)) + overall_score) / total_revs, 2
-            )
-
-        # Record in score trajectory (keep last 50)
-        profile.score_history.append(
-            {
-                "review_id": review.review_id,
-                "score": overall_score,
-                "timestamp": review.submitted_at.isoformat(),
-            }
-        )
-        if len(profile.score_history) > 50:
-            profile.score_history = profile.score_history[-50:]
-
-        profile.updated_at = datetime.now(timezone.utc)
+        profile = _apply_review_to_profile(self._profiles.get(user_id), user_id, email, review)
+        self._put_bounded(self._profiles, user_id, profile)
         return profile
 
     async def create_session(self, session: ReviewSessionDocument) -> ReviewSessionDocument:
-        self._sessions[session.session_id] = session
+        self._put_bounded(self._sessions, session.session_id, session)
         return session
 
     async def get_session(self, session_id: str) -> Optional[ReviewSessionDocument]:
@@ -212,9 +243,43 @@ class InMemoryFirestoreBackend(BaseFirestoreBackend):
         session.updated_at = datetime.now(timezone.utc)
         return session
 
+    async def export_user_data(self, user_id: str) -> Dict[str, object]:
+        reviews = [
+            r.model_dump(mode="json") for r in self._reviews.values() if r.user_id == user_id
+        ]
+        sessions = [
+            s.model_dump(mode="json") for s in self._sessions.values() if s.user_id == user_id
+        ]
+        profile = self._profiles.get(user_id)
+        return {
+            "user_id": user_id,
+            "profile": profile.model_dump(mode="json") if profile else None,
+            "reviews": reviews,
+            "sessions": sessions,
+        }
+
+    async def delete_user_data(self, user_id: str) -> Dict[str, int]:
+        rev_ids = [rid for rid, r in self._reviews.items() if r.user_id == user_id]
+        for rid in rev_ids:
+            self._reviews.pop(rid, None)
+        sess_ids = [sid for sid, s in self._sessions.items() if s.user_id == user_id]
+        for sid in sess_ids:
+            self._sessions.pop(sid, None)
+        profile_deleted = 1 if self._profiles.pop(user_id, None) is not None else 0
+        return {
+            "reviews_deleted": len(rev_ids),
+            "sessions_deleted": len(sess_ids),
+            "profiles_deleted": profile_deleted,
+        }
+
+    def reset(self) -> None:
+        self._reviews.clear()
+        self._profiles.clear()
+        self._sessions.clear()
+
 
 class ProductionFirestoreBackend(BaseFirestoreBackend):
-    """Production Firestore client backed by Google Cloud Firestore with local fallback."""
+    """Production Firestore client with non-blocking execution and no split-brain overwrites."""
 
     def __init__(self) -> None:
         self.settings = get_settings()
@@ -226,47 +291,69 @@ class ProductionFirestoreBackend(BaseFirestoreBackend):
         if self._client is None and not self._initialized:
             try:
                 from google.cloud import firestore
-                self._client = firestore.Client(
-                    project=self.settings.gcp_project_id,
-                )
+                self._client = firestore.Client(project=self.settings.gcp_project_id)
             except Exception as e:
-                logger.warning(
-                    f"Firestore credentials not available or client init failed: {e}. "
-                    f"Falling back seamlessly to in-memory store."
-                )
+                if self.settings.is_production:
+                    logger.error("Firestore initialization failed in production: %s", e)
+                else:
+                    logger.warning(
+                        "Firestore unavailable (%s); using bounded in-memory store.", e
+                    )
                 self._client = None
             self._initialized = True
         return self._client
 
+    def _allow_fallback(self) -> bool:
+        return not self.settings.is_production
+
     async def save_review(self, review: ReviewDocument) -> bool:
         client = self._get_client()
         if client is None:
-            return await self._fallback.save_review(review)
+            if self._allow_fallback():
+                return await self._fallback.save_review(review)
+            raise RuntimeError("Persistent Firestore backend unavailable in production")
+
+        def _write():
+            coll = client.collection(self.settings.firestore_collection_reviews)
+            coll.document(review.review_id).set(review.model_dump(mode="json"))
 
         try:
-            coll = client.collection(self.settings.firestore_collection_reviews)
-            doc_ref = coll.document(review.review_id)
-            doc_ref.set(review.model_dump(mode="json"))
-            await self._fallback.save_review(review)
+            await asyncio.to_thread(_write)
+            await self.update_growth_profile(
+                user_id=review.user_id,
+                email=review.submitted_by,
+                review=review,
+            )
             return True
         except Exception as e:
-            logger.warning(f"Firestore save_review error: {e}. Writing to fallback.")
-            return await self._fallback.save_review(review)
+            logger.error("Firestore save_review error: %s", e)
+            if self._allow_fallback():
+                return await self._fallback.save_review(review)
+            raise
 
     async def get_review(self, review_id: str) -> Optional[ReviewDocument]:
         client = self._get_client()
         if client is None:
-            return await self._fallback.get_review(review_id)
+            if self._allow_fallback():
+                return await self._fallback.get_review(review_id)
+            raise RuntimeError("Persistent Firestore backend unavailable in production")
 
-        try:
-            coll = client.collection(self.settings.firestore_collection_reviews)
-            doc = coll.document(review_id).get()
+        def _read():
+            doc = client.collection(self.settings.firestore_collection_reviews).document(review_id).get()
             if doc.exists:
                 return ReviewDocument.model_validate(doc.to_dict())
-            return await self._fallback.get_review(review_id)
+            return None
+
+        try:
+            result = await asyncio.to_thread(_read)
+            if result is not None:
+                return result
+            return await self._fallback.get_review(review_id) if self._allow_fallback() else None
         except Exception as e:
-            logger.warning(f"Firestore get_review error: {e}. Querying fallback.")
-            return await self._fallback.get_review(review_id)
+            logger.error("Firestore get_review error: %s", e)
+            if self._allow_fallback():
+                return await self._fallback.get_review(review_id)
+            raise
 
     async def list_reviews(
         self,
@@ -278,11 +365,12 @@ class ProductionFirestoreBackend(BaseFirestoreBackend):
     ) -> Tuple[List[ReviewDocument], int]:
         client = self._get_client()
         if client is None:
-            return await self._fallback.list_reviews(user_id, language, status, limit, offset)
+            if self._allow_fallback():
+                return await self._fallback.list_reviews(user_id, language, status, limit, offset)
+            raise RuntimeError("Persistent Firestore backend unavailable in production")
 
-        try:
-            coll = client.collection(self.settings.firestore_collection_reviews)
-            query = coll
+        def _query():
+            query = client.collection(self.settings.firestore_collection_reviews)
             if user_id:
                 query = query.where("user_id", "==", user_id)
             if language:
@@ -290,102 +378,252 @@ class ProductionFirestoreBackend(BaseFirestoreBackend):
             if status:
                 query = query.where("status", "==", status.lower())
 
-            # Firestore snapshot count
-            docs = list(query.order_by("submitted_at", direction="DESCENDING").offset(offset).limit(limit).stream())
+            # Accurate total count using Firestore aggregation API when available
+            total_count = None
+            if hasattr(query, "count"):
+                try:
+                    agg = query.count().get()
+                    total_count = int(agg[0][0].value)
+                except Exception:
+                    total_count = None
+
+            docs = list(
+                query.order_by("submitted_at", direction="DESCENDING")
+                .offset(offset)
+                .limit(limit)
+                .stream()
+            )
             results = [ReviewDocument.model_validate(d.to_dict()) for d in docs]
-            total = len(results)
-            return results, total
+            if total_count is None:
+                total_count = offset + len(results)
+            return results, total_count
+
+        try:
+            return await asyncio.to_thread(_query)
         except Exception as e:
-            logger.warning(f"Firestore list_reviews error: {e}. Delegating to fallback.")
-            return await self._fallback.list_reviews(user_id, language, status, limit, offset)
+            logger.error("Firestore list_reviews error: %s", e)
+            if self._allow_fallback():
+                return await self._fallback.list_reviews(user_id, language, status, limit, offset)
+            raise
 
     async def save_review_feedback(
         self, review_id: str, rating: int, feedback: Optional[str], helpful: bool
     ) -> Optional[ReviewDocument]:
         client = self._get_client()
         if client is None:
-            return await self._fallback.save_review_feedback(review_id, rating, feedback, helpful)
+            if self._allow_fallback():
+                return await self._fallback.save_review_feedback(review_id, rating, feedback, helpful)
+            raise RuntimeError("Persistent Firestore backend unavailable in production")
+
+        def _update():
+            rev_ref = client.collection(self.settings.firestore_collection_reviews).document(review_id)
+            snap = rev_ref.get()
+            if not snap.exists:
+                return None
+
+            existing = ReviewDocument.model_validate(snap.to_dict())
+            prev_rating = existing.feedback.rating if existing.feedback else None
+            new_fb = ReviewFeedback(
+                rating=rating,
+                feedback=feedback,
+                helpful=helpful,
+                submitted_at=datetime.now(timezone.utc),
+            )
+            rev_ref.update({"feedback": new_fb.model_dump(mode="json")})
+            existing.feedback = new_fb
+
+            user_ref = client.collection(self.settings.firestore_collection_users).document(existing.user_id)
+            user_snap = user_ref.get()
+            if user_snap.exists:
+                profile = DeveloperGrowthProfile.model_validate(user_snap.to_dict())
+                _apply_feedback_to_profile(profile, new_rating=rating, previous_rating=prev_rating)
+                user_ref.set(profile.model_dump(mode="json"))
+
+            return existing
 
         try:
-            coll = client.collection(self.settings.firestore_collection_reviews)
-            doc_ref = coll.document(review_id)
-            fb_data = {
-                "rating": rating,
-                "feedback": feedback,
-                "helpful": helpful,
-                "submitted_at": datetime.now(timezone.utc).isoformat(),
-            }
-            doc_ref.update({"feedback": fb_data})
-            return await self._fallback.save_review_feedback(review_id, rating, feedback, helpful)
+            return await asyncio.to_thread(_update)
         except Exception as e:
-            logger.warning(f"Firestore feedback update error: {e}. Updating fallback.")
-            return await self._fallback.save_review_feedback(review_id, rating, feedback, helpful)
+            logger.error("Firestore feedback update error: %s", e)
+            if self._allow_fallback():
+                return await self._fallback.save_review_feedback(review_id, rating, feedback, helpful)
+            raise
 
     async def get_growth_profile(self, user_id: str) -> Optional[DeveloperGrowthProfile]:
         client = self._get_client()
         if client is None:
-            return await self._fallback.get_growth_profile(user_id)
+            if self._allow_fallback():
+                return await self._fallback.get_growth_profile(user_id)
+            raise RuntimeError("Persistent Firestore backend unavailable in production")
+
+        def _read():
+            doc = client.collection(self.settings.firestore_collection_users).document(user_id).get()
+            return DeveloperGrowthProfile.model_validate(doc.to_dict()) if doc.exists else None
 
         try:
-            coll = client.collection(self.settings.firestore_collection_users)
-            doc = coll.document(user_id).get()
-            if doc.exists:
-                return DeveloperGrowthProfile.model_validate(doc.to_dict())
-            return await self._fallback.get_growth_profile(user_id)
+            return await asyncio.to_thread(_read)
         except Exception as e:
-            logger.warning(f"Firestore get_growth_profile error: {e}. Querying fallback.")
-            return await self._fallback.get_growth_profile(user_id)
+            logger.error("Firestore get_growth_profile error: %s", e)
+            if self._allow_fallback():
+                return await self._fallback.get_growth_profile(user_id)
+            raise
 
     async def update_growth_profile(
         self, user_id: str, email: str, review: ReviewDocument
     ) -> DeveloperGrowthProfile:
         client = self._get_client()
-        profile = await self._fallback.update_growth_profile(user_id, email, review)
-        if client is not None:
-            try:
-                coll = client.collection(self.settings.firestore_collection_users)
-                coll.document(user_id).set(profile.model_dump(mode="json"))
-            except Exception as e:
-                logger.warning(f"Firestore profile write error: {e}.")
-        return profile
+        if client is None:
+            if self._allow_fallback():
+                return await self._fallback.update_growth_profile(user_id, email, review)
+            raise RuntimeError("Persistent Firestore backend unavailable in production")
+
+        def _read_modify_write():
+            doc_ref = client.collection(self.settings.firestore_collection_users).document(user_id)
+            snap = doc_ref.get()
+            existing = DeveloperGrowthProfile.model_validate(snap.to_dict()) if snap.exists else None
+            updated = _apply_review_to_profile(existing, user_id, email, review)
+            doc_ref.set(updated.model_dump(mode="json"))
+            return updated
+
+        try:
+            return await asyncio.to_thread(_read_modify_write)
+        except Exception as e:
+            logger.error("Firestore update_growth_profile error: %s", e)
+            if self._allow_fallback():
+                return await self._fallback.update_growth_profile(user_id, email, review)
+            raise
 
     async def create_session(self, session: ReviewSessionDocument) -> ReviewSessionDocument:
         client = self._get_client()
-        if client is not None:
-            try:
-                coll = client.collection(self.settings.firestore_collection_sessions)
-                coll.document(session.session_id).set(session.model_dump(mode="json"))
-            except Exception as e:
-                logger.warning(f"Firestore session write error: {e}.")
-        return await self._fallback.create_session(session)
+        if client is None:
+            if self._allow_fallback():
+                return await self._fallback.create_session(session)
+            raise RuntimeError("Persistent Firestore backend unavailable in production")
+
+        def _write():
+            client.collection(self.settings.firestore_collection_sessions).document(
+                session.session_id
+            ).set(session.model_dump(mode="json"))
+
+        try:
+            await asyncio.to_thread(_write)
+            return session
+        except Exception as e:
+            logger.error("Firestore create_session error: %s", e)
+            if self._allow_fallback():
+                return await self._fallback.create_session(session)
+            raise
 
     async def get_session(self, session_id: str) -> Optional[ReviewSessionDocument]:
         client = self._get_client()
         if client is None:
-            return await self._fallback.get_session(session_id)
+            if self._allow_fallback():
+                return await self._fallback.get_session(session_id)
+            raise RuntimeError("Persistent Firestore backend unavailable in production")
+
+        def _read():
+            doc = client.collection(self.settings.firestore_collection_sessions).document(session_id).get()
+            return ReviewSessionDocument.model_validate(doc.to_dict()) if doc.exists else None
 
         try:
-            coll = client.collection(self.settings.firestore_collection_sessions)
-            doc = coll.document(session_id).get()
-            if doc.exists:
-                return ReviewSessionDocument.model_validate(doc.to_dict())
-            return await self._fallback.get_session(session_id)
+            return await asyncio.to_thread(_read)
         except Exception as e:
-            logger.warning(f"Firestore session read error: {e}. Checking fallback.")
-            return await self._fallback.get_session(session_id)
+            logger.error("Firestore get_session error: %s", e)
+            if self._allow_fallback():
+                return await self._fallback.get_session(session_id)
+            raise
 
     async def add_session_revision(
         self, session_id: str, revision: SessionRevisionItem
     ) -> Optional[ReviewSessionDocument]:
         client = self._get_client()
-        updated = await self._fallback.add_session_revision(session_id, revision)
-        if client is not None and updated:
-            try:
-                coll = client.collection(self.settings.firestore_collection_sessions)
-                coll.document(session_id).set(updated.model_dump(mode="json"))
-            except Exception as e:
-                logger.warning(f"Firestore session revision update error: {e}.")
-        return updated
+        if client is None:
+            if self._allow_fallback():
+                return await self._fallback.add_session_revision(session_id, revision)
+            raise RuntimeError("Persistent Firestore backend unavailable in production")
+
+        def _read_modify_write():
+            doc_ref = client.collection(self.settings.firestore_collection_sessions).document(session_id)
+            snap = doc_ref.get()
+            if not snap.exists:
+                return None
+            session = ReviewSessionDocument.model_validate(snap.to_dict())
+            session.revisions.append(revision)
+            session.updated_at = datetime.now(timezone.utc)
+            doc_ref.set(session.model_dump(mode="json"))
+            return session
+
+        try:
+            return await asyncio.to_thread(_read_modify_write)
+        except Exception as e:
+            logger.error("Firestore add_session_revision error: %s", e)
+            if self._allow_fallback():
+                return await self._fallback.add_session_revision(session_id, revision)
+            raise
+
+    async def export_user_data(self, user_id: str) -> Dict[str, object]:
+        client = self._get_client()
+        if client is None:
+            if self._allow_fallback():
+                return await self._fallback.export_user_data(user_id)
+            raise RuntimeError("Persistent Firestore backend unavailable in production")
+
+        def _export():
+            reviews = [
+                d.to_dict()
+                for d in client.collection(self.settings.firestore_collection_reviews)
+                .where("user_id", "==", user_id)
+                .stream()
+            ]
+            sessions = [
+                d.to_dict()
+                for d in client.collection(self.settings.firestore_collection_sessions)
+                .where("user_id", "==", user_id)
+                .stream()
+            ]
+            prof_doc = client.collection(self.settings.firestore_collection_users).document(user_id).get()
+            return {
+                "user_id": user_id,
+                "profile": prof_doc.to_dict() if prof_doc.exists else None,
+                "reviews": reviews,
+                "sessions": sessions,
+            }
+
+        return await asyncio.to_thread(_export)
+
+    async def delete_user_data(self, user_id: str) -> Dict[str, int]:
+        client = self._get_client()
+        if client is None:
+            if self._allow_fallback():
+                return await self._fallback.delete_user_data(user_id)
+            raise RuntimeError("Persistent Firestore backend unavailable in production")
+
+        def _delete():
+            rev_docs = list(
+                client.collection(self.settings.firestore_collection_reviews)
+                .where("user_id", "==", user_id)
+                .stream()
+            )
+            for doc in rev_docs:
+                doc.reference.delete()
+            sess_docs = list(
+                client.collection(self.settings.firestore_collection_sessions)
+                .where("user_id", "==", user_id)
+                .stream()
+            )
+            for doc in sess_docs:
+                doc.reference.delete()
+            prof_ref = client.collection(self.settings.firestore_collection_users).document(user_id)
+            prof_exists = prof_ref.get().exists
+            if prof_exists:
+                prof_ref.delete()
+            return {
+                "reviews_deleted": len(rev_docs),
+                "sessions_deleted": len(sess_docs),
+                "profiles_deleted": 1 if prof_exists else 0,
+            }
+
+        return await asyncio.to_thread(_delete)
 
 
 _firestore_instance: Optional[BaseFirestoreBackend] = None

@@ -203,7 +203,7 @@ async def submit_session_revision(
         language=session.language,
         original_line_count=sanitization_result.original_line_count,
         sanitized_code=sanitization_result.sanitized_code,
-        secured_prompt=guard_result.secured_prompt,
+        secured_prompt="",
         redactions=[
             RedactionSummary(
                 secret_type=r.secret_type,
