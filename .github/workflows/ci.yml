@@ -24,8 +24,10 @@ jobs:
 
     steps:
       - name: Checkout Code
-        # Pin action versions to full commit SHAs in release automation
+        # Pin action versions to full 40-char commit SHAs in release automation
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up Python 3.11
         uses: actions/setup-python@v5
@@ -50,17 +52,24 @@ jobs:
 
       - name: Audit Dependencies (pip-audit)
         run: |
-          pip install pip-audit
-          pip-audit -r requirements.txt || echo "Review dependency advisories above"
+          pip install "pip-audit>=2.7.3,<3.0.0"
+          pip-audit -r requirements.txt
+
+      - name: Syntax Check JS, Shell Hooks & Bot CLI
+        run: |
+          node --check app/static/app.js
+          bash -n scripts/install_git_hooks.sh
+          PYTHONPATH=. python -m scripts.pr_review_bot --help >/dev/null
 
       - name: Run Test Suite with Coverage Gate
         env:
           ENVIRONMENT: test
           ENABLE_MOCK_AUTH: "true"
         run: |
-          pytest --cov=app --cov-report=term-missing --cov-report=xml --cov-fail-under=85
+          pytest --cov=app --cov-report=term-missing --cov-report=xml --cov-fail-under=90
 
       - name: Validate Dockerfile Build & Non-Root User
+        # Recommended in release forks: add Trivy image scan and CycloneDX SBOM generation.
         run: |
           docker build -t intelligent-code-reviewer:test .
           USER_ID=$(docker run --rm intelligent-code-reviewer:test id -u)

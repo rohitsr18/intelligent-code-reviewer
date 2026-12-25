@@ -15,10 +15,17 @@ env:
   SERVICE_NAME: intelligent-code-reviewer
   REGION: us-central1
 
+permissions: {}
+
 jobs:
   deploy:
     name: Build & Deploy to Google Cloud Run
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main')
     runs-on: ubuntu-latest
     environment: production
     permissions:
@@ -26,22 +33,40 @@ jobs:
       id-token: write
 
     steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
-
-      - name: Verify Required Production Secrets
+      - name: Resolve Target Commit SHA
         run: |
-          for v in GCP_PROJECT_ID GCP_WIF_PROVIDER GCP_WIF_SA_EMAIL IAP_AUDIENCE; do
+          if [ "${{ github.event_name }}" = "workflow_run" ]; then
+            TARGET_SHA="${{ github.event.workflow_run.head_sha }}"
+          else
+            TARGET_SHA="${{ github.sha }}"
+          fi
+          echo "TARGET_SHA=${TARGET_SHA}" >> "$GITHUB_ENV"
+
+      - name: Checkout Verified Commit
+        # Pin action versions to full 40-char commit SHAs in release automation
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+
+      - name: Verify Required Production Secrets & Non-Placeholder Config
+        run: |
+          for v in GCP_PROJECT_ID GCP_WIF_PROVIDER GCP_WIF_SA_EMAIL IAP_AUDIENCE ADMIN_EMAILS; do
             if [ -z "${!v}" ]; then
-              echo "Error: Missing required secret $v"
+              echo "Error: Missing required secret/variable $v"
               exit 1
             fi
           done
+          if echo "$ADMIN_EMAILS" | grep -qi "admin@company\.com"; then
+            echo "Error: ADMIN_EMAILS must not contain placeholder admin@company.com"
+            exit 1
+          fi
         env:
           GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
           GCP_WIF_PROVIDER: ${{ secrets.GCP_WIF_PROVIDER }}
           GCP_WIF_SA_EMAIL: ${{ secrets.GCP_WIF_SA_EMAIL }}
           IAP_AUDIENCE: ${{ secrets.IAP_AUDIENCE }}
+          ADMIN_EMAILS: ${{ vars.ADMIN_EMAILS }}
 
       - name: Google Cloud Authentication
         uses: google-github-actions/auth@v2
@@ -49,13 +74,18 @@ jobs:
           workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
           service_account: ${{ secrets.GCP_WIF_SA_EMAIL }}
 
-      - name: Build, Tag & Push Immutable Container Image
+      - name: Build, Tag & Push Immutable Container Image Digest
         run: |
           gcloud auth configure-docker "${GAR_LOCATION}-docker.pkg.dev" --quiet
-          IMAGE_TAG="${GAR_LOCATION}-docker.pkg.dev/${PROJECT_ID}/${GAR_REPO}/${SERVICE_NAME}:${GITHUB_SHA}"
+          IMAGE_TAG="${GAR_LOCATION}-docker.pkg.dev/${PROJECT_ID}/${GAR_REPO}/${SERVICE_NAME}:${TARGET_SHA}"
           docker build -t "$IMAGE_TAG" .
           docker push "$IMAGE_TAG"
-          echo "IMAGE_TAG=$IMAGE_TAG" >> "$GITHUB_ENV"
+          IMAGE_DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' "$IMAGE_TAG")
+          if [ -z "$IMAGE_DIGEST" ]; then
+            echo "Error: Could not resolve immutable @sha256: digest for $IMAGE_TAG"
+            exit 1
+          fi
+          echo "IMAGE_DIGEST=${IMAGE_DIGEST}" >> "$GITHUB_ENV"
 
       - name: Deploy Hardened Service to Cloud Run
         id: deploy
@@ -63,26 +93,39 @@ jobs:
         with:
           service: ${{ env.SERVICE_NAME }}
           region: ${{ env.REGION }}
-          image: ${{ env.IMAGE_TAG }}
-          flags: "--no-allow-unauthenticated --ingress=internal-and-cloud-load-balancing"
+          image: ${{ env.IMAGE_DIGEST }}
+          flags: "--no-allow-unauthenticated --ingress=internal-and-cloud-load-balancing --service-account=sa-code-reviewer@${{ secrets.GCP_PROJECT_ID }}.iam.gserviceaccount.com"
           env_vars: |
             ENVIRONMENT=production
             GCP_PROJECT_ID=${{ secrets.GCP_PROJECT_ID }}
             GCP_LOCATION=${{ env.REGION }}
-            GEMINI_MODEL=gemini-3.8-flash
+            GEMINI_MODEL=${{ vars.GEMINI_MODEL || 'gemini-3.8-flash' }}
             BQ_DATASET_ID=${{ vars.BQ_DATASET_ID || 'code_reviewer_analytics' }}
             IAP_ENABLED=true
             IAP_AUDIENCE=${{ secrets.IAP_AUDIENCE }}
             ENABLE_MOCK_AUTH=false
             ALLOW_API_KEY_IN_PROD=false
-            ADMIN_EMAILS=${{ vars.ADMIN_EMAILS || '["admin@company.com"]' }}
+            ADMIN_EMAILS=${{ vars.ADMIN_EMAILS }}
+            REVIEWER_EMAILS=${{ vars.REVIEWER_EMAILS || '[]' }}
             ALLOWED_CORS_ORIGINS=${{ vars.ALLOWED_CORS_ORIGINS || '[]' }}
             ALLOWED_HOSTED_DOMAINS=${{ vars.ALLOWED_HOSTED_DOMAINS || '[]' }}
+            REVIEW_RETENTION_DAYS=${{ vars.REVIEW_RETENTION_DAYS || '90' }}
+            TELEMETRY_RETENTION_DAYS=${{ vars.TELEMETRY_RETENTION_DAYS || '365' }}
 
-      - name: Smoke Test Readiness
+      - name: Verify Cloud Run Revision Readiness
         run: |
-          echo "Deployed revision URL: ${SERVICE_URL}"
-          # Internal/IAP-protected services require authenticated smoke test via load balancer
-          echo "Verify /health/ready through your configured IAP HTTPS Load Balancer."
-        env:
-          SERVICE_URL: ${{ steps.deploy.outputs.url }}
+          READY=$(gcloud run services describe "${SERVICE_NAME}" \
+            --region="${REGION}" \
+            --format="value(status.conditions.filter(type:Ready).status)")
+          CREATED_REV=$(gcloud run services describe "${SERVICE_NAME}" \
+            --region="${REGION}" \
+            --format="value(status.latestCreatedRevisionName)")
+          READY_REV=$(gcloud run services describe "${SERVICE_NAME}" \
+            --region="${REGION}" \
+            --format="value(status.latestReadyRevisionName)")
+          echo "Deployed revision=${READY_REV} (created=${CREATED_REV}, ready=${READY})"
+          if [ "$READY" != "True" ] || [ "$CREATED_REV" != "$READY_REV" ]; then
+            echo "Error: Cloud Run revision did not reach Ready state."
+            exit 1
+          fi
+          echo "Note: Perform authenticated /health/ready verification through your IAP HTTPS Load Balancer."

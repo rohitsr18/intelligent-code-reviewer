@@ -6,9 +6,7 @@ on:
     branches:
       - main
 
-permissions:
-  contents: read
-  pull-requests: write
+permissions: {}
 
 jobs:
   ai-code-review:
@@ -16,12 +14,17 @@ jobs:
     # Never run against untrusted fork PRs with privileged endpoints
     if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
 
     steps:
       - name: Checkout Repository
+        # Pin action versions to full 40-char commit SHAs in release automation
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Set up Python 3.11
         uses: actions/setup-python@v5
@@ -41,4 +44,4 @@ jobs:
           REVIEWER_AUTH_TOKEN: ${{ secrets.REVIEWER_AUTH_TOKEN }}
           PR_BASE_REF: "origin/${{ github.base_ref }}"
         run: |
-          python scripts/pr_review_bot.py --mode=pr --base-ref="$PR_BASE_REF"
+          PYTHONPATH=. python -m scripts.pr_review_bot --mode=pr --base-ref="$PR_BASE_REF"

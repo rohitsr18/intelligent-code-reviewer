@@ -1,6 +1,21 @@
 output "cloud_run_service_url" {
-  description = "The publicly accessible URL of the deployed Cloud Run service"
+  description = "Internal Cloud Run service URI (when IAP is enabled, access exclusively through the HTTPS Load Balancer)"
   value       = google_cloud_run_v2_service.code_reviewer_api.uri
+}
+
+output "load_balancer_ip" {
+  description = "Global static IP of the optional HTTPS Load Balancer (null when provision_load_balancer is false)"
+  value       = var.provision_load_balancer ? google_compute_global_address.lb_ip[0].address : null
+}
+
+output "load_balancer_url" {
+  description = "HTTPS URL of the optional IAP-protected Load Balancer (null when provision_load_balancer is false)"
+  value       = var.provision_load_balancer ? "https://${var.lb_domain}" : null
+}
+
+output "iap_backend_service_id" {
+  description = "Backend service numeric ID for IAP JWT audience configuration (null when provision_load_balancer is false)"
+  value       = var.provision_load_balancer ? google_compute_backend_service.code_reviewer_backend[0].generated_id : null
 }
 
 output "bigquery_dataset_id" {

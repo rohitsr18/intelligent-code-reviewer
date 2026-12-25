@@ -40,16 +40,24 @@ env/
 
 # Environment & Secrets
 .env
-.env.local
+.env.*
+!.env.example
 *.key
 *.pem
 *.credentials.json
 service_account.json
 credentials/
 
+# Terraform state & local vars
+*.tfstate
+*.tfstate.*
+.terraform/
+*.tfvars
+
 # Testing & Coverage
 .pytest_cache/
 .coverage
+coverage.xml
 htmlcov/
 .mypy_cache/
 .ruff_cache/

@@ -5,7 +5,9 @@ resource "google_cloud_run_v2_service" "code_reviewer_api" {
   ingress  = var.iap_enabled ? "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER" : "INGRESS_TRAFFIC_ALL"
 
   template {
-    service_account = google_service_account.reviewer_sa.email
+    service_account                  = google_service_account.reviewer_sa.email
+    timeout                          = "60s"
+    max_instance_request_concurrency = 20
 
     scaling {
       min_instance_count = var.min_instance_count
@@ -41,7 +43,7 @@ resource "google_cloud_run_v2_service" "code_reviewer_api" {
       }
       env {
         name  = "GEMINI_MODEL"
-        value = "gemini-3.8-flash"
+        value = var.gemini_model
       }
       env {
         name  = "BQ_DATASET_ID"
@@ -117,8 +119,32 @@ resource "google_cloud_run_v2_service" "code_reviewer_api" {
     percent = 100
   }
 
+  lifecycle {
+    # CI/CD manages container image rollouts by immutable @sha256: digest.
+    ignore_changes = [
+      template[0].containers[0].image,
+    ]
+
+    precondition {
+      condition     = var.min_instance_count <= var.max_instance_count
+      error_message = "min_instance_count must be less than or equal to max_instance_count."
+    }
+
+    precondition {
+      condition     = var.iap_enabled || !contains(["production", "staging"], lower(trimspace(var.environment)))
+      error_message = "iap_enabled must be true when environment is production or staging."
+    }
+  }
+
   depends_on = [
     google_project_service.enabled_apis,
     google_bigquery_dataset.analytics,
+    google_bigquery_table.historical_rules,
+    google_bigquery_table.review_events,
+    google_firestore_database.database,
+    google_bigquery_dataset_iam_member.bq_dataset_editor,
+    google_project_iam_member.bq_job_user,
+    google_project_iam_member.vertex_user,
+    google_project_iam_member.firestore_user,
   ]
 }
