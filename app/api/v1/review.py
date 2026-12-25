@@ -18,6 +18,8 @@ from app.api.v1.models import (
     IntentSweepResponse,
     LanguageDetectRequest,
     LanguageDetectResponse,
+    PacketCompressRequest,
+    PacketCompressResponse,
     RedactionSummary,
     ReviewDetailResponse,
     ReviewSubmissionRequest,
@@ -43,7 +45,10 @@ from app.reviewer.language_detector import LanguageDetector
 from app.reviewer.model_registry import (
     build_public_model_catalog,
     check_model_availability,
+    detect_author_model_family,
     get_model_spec,
+    resolve_author_family,
+    select_inverted_model,
 )
 from app.reviewer.models import (
     FindingCategory,
@@ -52,6 +57,7 @@ from app.reviewer.models import (
     ReviewFinding,
 )
 from app.reviewer.noise_filter import NoiseFilter
+from app.reviewer.packet_compressor import ReviewPacketCompressor
 from app.reviewer.sast_scanner import SASTScanner
 from app.reviewer.schema_drift_detector import SchemaContractDriftDetector
 from app.reviewer.test_auditor import TestHealthAuditor
@@ -131,7 +137,23 @@ async def submit_code_for_review(
     enforce_code_payload_limits(submission.code)
 
     # Fail closed if the user explicitly requested an unavailable external provider
-    if submission.model:
+    effective_model = submission.model
+    model_inversion_info = None
+    if submission.model_inversion:
+        author_family = resolve_author_family(
+            submission.author_model
+        ) or detect_author_model_family(
+            code=submission.code,
+            context=submission.context or "",
+            filename=submission.filename or "",
+        )
+        model_inversion_info = select_inverted_model(
+            author_family=author_family,
+            settings=get_settings(),
+            requested_model=submission.model,
+        )
+        effective_model = model_inversion_info["selected_model"]
+    elif submission.model:
         req_spec = get_model_spec(submission.model)
         if req_spec is None:
             raise HTTPException(
@@ -313,6 +335,35 @@ async def submit_code_for_review(
     arch_findings = arch_res.to_review_findings()
 
     # 5. Analyze code with AI review engine enriched with team rules
+    # Optional Tier-1 deterministic gate & token-compressed Review Packet (post-DLP only)
+    packet_summary = None
+    llm_code_input = sanitization_result.sanitized_code
+    llm_prompt_input = guard_result.secured_prompt
+    tier1_skip_llm = False
+    if submission.tier1_only or submission.compress_context:
+        has_sec_or_high = bool(
+            (sast_res.critical_count or sast_res.high_count)
+            or dep_audit_res.vulnerable_packages_count
+            or drift_res.has_breaking_changes
+            or sanitized_warnings
+        )
+        pkt = ReviewPacketCompressor().compress(
+            sanitization_result.sanitized_code,
+            language=effective_language,
+            filename=safe_filename,
+            tier1_only=submission.tier1_only,
+            has_security_or_high_findings=has_sec_or_high,
+        )
+        packet_summary = pkt.model_dump(exclude={"compressed_packet"})
+        tier1_skip_llm = pkt.tier1_skipped_llm
+        if submission.compress_context and not tier1_skip_llm:
+            llm_code_input = pkt.compressed_packet
+            llm_prompt_input = guard.inspect_and_wrap(
+                code=pkt.compressed_packet,
+                language=effective_language,
+                context=guard_result.sanitized_context or safe_context or "",
+            ).secured_prompt
+
     # Block LLM execution on high-risk prompt injection (>= 0.9); warn on 0.7–0.89.
     guard_warning_findings: List[ReviewFinding] = []
     if guard_result.risk_score >= 0.9:
@@ -339,6 +390,20 @@ async def submit_code_for_review(
             total_files_reviewed=0,
             fast_path_files_count=prune_res.pruned_files_count,
         )
+    elif tier1_skip_llm:
+        analysis = ReviewAnalysisResult(
+            overall_score=92,
+            summary=(
+                (packet_summary or {}).get("skip_reason")
+                or "Completed Tier-1 deterministic checks at zero LLM token cost."
+            ),
+            verdict="COMMENT",
+            category_scores={"security": 95, "bugs": 95},
+            findings=[],
+            model_used="tier1-deterministic-engine",
+            total_files_reviewed=0 if all_files_pruned else 1,
+            fast_path_files_count=prune_res.pruned_files_count,
+        )
     elif all_files_pruned:
         sc_findings = [
             ReviewFinding(
@@ -363,7 +428,7 @@ async def submit_code_for_review(
             total_files_reviewed=0,
             fast_path_files_count=prune_res.pruned_files_count,
         )
-    elif is_unified_diff(sanitization_result.sanitized_code):
+    elif is_unified_diff(llm_code_input):
         if not guard_result.is_safe:
             guard_warning_findings.append(
                 ReviewFinding(
@@ -379,12 +444,12 @@ async def submit_code_for_review(
             )
         batch_engine = BatchReviewEngine(engine=engine)
         analysis = await batch_engine.analyze_diff_parallel(
-            raw_diff=sanitization_result.sanitized_code,
+            raw_diff=llm_code_input,
             rules=prompt_rules,
             min_severity=submission.min_severity,
             skip_pruning=True,
             context=guard_result.sanitized_context or safe_context,
-            model=submission.model,
+            model=effective_model,
         )
     else:
         if not guard_result.is_safe:
@@ -401,13 +466,13 @@ async def submit_code_for_review(
                 )
             )
         analysis = await engine.analyze(
-            code=guard_result.secured_prompt,
+            code=llm_prompt_input,
             language=effective_language,
             filename=safe_filename,
             context=guard_result.sanitized_context or safe_context,
             rules=prompt_rules,
             min_severity=submission.min_severity,
-            model=submission.model,
+            model=effective_model,
         )
 
     # Always preserve supply-chain warnings from pruned lockfiles on mixed PR diffs
@@ -636,8 +701,34 @@ async def submit_code_for_review(
         intent_audit_summary=intent_audit_summary,
         contract_drift_summary=contract_drift_summary,
         architecture_lint_summary=architecture_lint_summary,
+        model_inversion_info=model_inversion_info,
+        packet_summary=packet_summary,
         analysis=analysis,
     )
+
+
+@router.post(
+    "/compress-packet",
+    response_model=PacketCompressResponse,
+    summary="Build a DLP-scrubbed, token-compressed Review Packet (zero LLM cost)",
+    dependencies=[Depends(check_api_rate_limit)],
+)
+async def compress_review_packet_endpoint(
+    req: PacketCompressRequest,
+    user: AuthenticatedUser = Depends(get_current_user),
+    sanitizer: CodeSanitizer = Depends(get_sanitizer),
+) -> PacketCompressResponse:
+    del user
+    enforce_code_payload_limits(req.code)
+    safe_code = sanitizer.sanitize(req.code).sanitized_code
+    safe_filename = sanitizer.sanitize_metadata(req.filename) if req.filename else None
+    pkt = ReviewPacketCompressor().compress(
+        safe_code,
+        language=req.language,
+        filename=safe_filename,
+        tier1_only=req.tier1_only,
+    )
+    return PacketCompressResponse(**pkt.model_dump())
 
 
 @router.post(
