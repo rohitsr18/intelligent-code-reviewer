@@ -3,10 +3,14 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%234f46e5'/%3E%3Ctext x='16' y='21' font-size='13' font-family='monospace' font-weight='bold' text-anchor='middle' fill='white'%3E%26lt;/%26gt;%3C/text%3E%3C/svg%3E">
   <title>Code Sarathi — Automated Code Review Platform</title>
   <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
+  <a href="#main-content" class="skip-link">Skip to main content</a>
+
   <header class="app-header">
     <div class="header-inner">
       <div class="brand">
@@ -19,23 +23,28 @@
           <p class="brand-subtitle">Automated Security, Architecture &amp; Code Quality Workbench</p>
         </div>
       </div>
-      <div id="system-status-pill" class="status-pill" role="status" aria-live="polite">
-        <span class="status-dot" aria-hidden="true"></span>
-        <span id="system-status-text">Checking...</span>
+      <div class="header-status-group">
+        <span id="user-identity-badge" class="badge hidden" aria-label="Signed-in user"></span>
+        <div id="system-status-pill" class="status-pill" role="status" aria-live="polite">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="system-status-text">Checking...</span>
+        </div>
       </div>
     </div>
 
     <nav class="nav-tabs" role="tablist" aria-label="Workspace sections">
-      <button type="button" class="tab-btn" role="tab" data-tab="studio" aria-selected="true" aria-controls="panel-studio">Review Studio</button>
-      <button type="button" class="tab-btn" role="tab" data-tab="history" aria-selected="false" aria-controls="panel-history">History &amp; Privacy</button>
-      <button type="button" class="tab-btn" role="tab" data-tab="growth" aria-selected="false" aria-controls="panel-growth">Growth Profile</button>
-      <button type="button" class="tab-btn" role="tab" data-tab="rules" aria-selected="false" aria-controls="panel-rules">Team Rules</button>
+      <button type="button" id="tab-studio" class="tab-btn" role="tab" data-tab="studio" aria-selected="true" aria-controls="panel-studio" tabindex="0">Review Studio</button>
+      <button type="button" id="tab-history" class="tab-btn" role="tab" data-tab="history" aria-selected="false" aria-controls="panel-history" tabindex="-1">History &amp; Privacy</button>
+      <button type="button" id="tab-growth" class="tab-btn" role="tab" data-tab="growth" aria-selected="false" aria-controls="panel-growth" tabindex="-1">Growth Profile</button>
+      <button type="button" id="tab-rules" class="tab-btn" role="tab" data-tab="rules" aria-selected="false" aria-controls="panel-rules" tabindex="-1">Team Rules</button>
     </nav>
   </header>
 
-  <main class="main-container">
+  <main id="main-content" class="main-container" tabindex="-1">
+    <div id="review-status-live" class="sr-only" role="status" aria-live="polite"></div>
+
     <!-- Tab 1: Review Studio -->
-    <section id="panel-studio" class="tab-panel" role="tabpanel">
+    <section id="panel-studio" class="tab-panel" role="tabpanel" aria-labelledby="tab-studio">
       <div class="studio-grid">
         <section class="panel" aria-label="Code submission editor">
           <div class="panel-header">
@@ -73,9 +82,11 @@
                 <option value="dockerfile">Dockerfile</option>
                 <option value="yaml">YAML</option>
                 <option value="json">JSON</option>
+                <option value="toml">TOML</option>
                 <option value="bash">Shell / Bash</option>
                 <option value="kotlin">Kotlin</option>
                 <option value="swift">Swift</option>
+                <option value="markdown">Markdown</option>
               </select>
             </div>
 
@@ -116,9 +127,9 @@
               </div>
             </div>
             <div id="code-editor-zone" class="drop-zone">
-              <textarea id="code-input" class="code-editor" spellcheck="false" placeholder="Paste source code or unified git diff, or drop a text file here (max 500 KB)..."></textarea>
+              <textarea id="code-input" class="code-editor" spellcheck="false" aria-describedby="editor-shortcut-hint" placeholder="Paste source code or unified git diff, or drop a text file here (max 500 KB)..."></textarea>
             </div>
-            <p class="hint-text">Shortcuts: Ctrl/Cmd + Enter to submit review. Esc to exit editor focus.</p>
+            <p id="editor-shortcut-hint" class="hint-text">Shortcuts: Ctrl/Cmd + Enter to submit review. Esc to exit editor focus.</p>
           </div>
 
           <div class="privacy-note">
@@ -133,7 +144,7 @@
           </div>
         </section>
 
-        <section class="panel" aria-label="Review results dashboard" aria-live="polite">
+        <section class="panel" aria-label="Review results dashboard">
           <div id="empty-state" class="empty-state">
             <h2>Ready for Review</h2>
             <p>Submit source code or a unified git diff on the left to run DLP redaction, static security/architecture checks, and AI-assisted code review.</p>
@@ -161,6 +172,15 @@
                 <span id="meta-latency" class="badge">-- ms</span>
                 <span id="meta-speedup" class="badge">1.0x</span>
                 <span id="meta-engine" class="badge">engine</span>
+              </div>
+            </div>
+
+            <div class="action-row report-actions">
+              <span id="viewed-review-meta" class="hint-text"></span>
+              <div class="meta-chips">
+                <button type="button" id="export-md-btn" class="btn btn-sm">Download Markdown</button>
+                <button type="button" id="export-json-btn" class="btn btn-sm">Download JSON</button>
+                <button type="button" id="print-report-btn" class="btn btn-sm">Print Report</button>
               </div>
             </div>
 
@@ -204,7 +224,7 @@
             <div id="nits-collapsible-container" class="hidden">
               <button type="button" id="nits-toggle-btn" class="accordion-btn" aria-expanded="false" aria-controls="nits-content">
                 <span>Style &amp; Minor Observations (<span id="nits-count">0</span>)</span>
-                <span aria-hidden="true">▾</span>
+                <span id="nits-caret" aria-hidden="true">▸</span>
               </button>
               <div id="nits-content" class="accordion-body hidden"></div>
             </div>
@@ -219,11 +239,11 @@
                 <span class="panel-title">Rate Review Accuracy</span>
                 <div class="meta-chips">
                   <div id="star-rating" class="star-group" role="radiogroup" aria-label="Review accuracy rating">
-                    <button type="button" class="star-btn" role="radio" aria-checked="false" aria-label="1 out of 5 stars" data-star="1">★</button>
-                    <button type="button" class="star-btn" role="radio" aria-checked="false" aria-label="2 out of 5 stars" data-star="2">★</button>
-                    <button type="button" class="star-btn" role="radio" aria-checked="false" aria-label="3 out of 5 stars" data-star="3">★</button>
-                    <button type="button" class="star-btn" role="radio" aria-checked="false" aria-label="4 out of 5 stars" data-star="4">★</button>
-                    <button type="button" class="star-btn" role="radio" aria-checked="false" aria-label="5 out of 5 stars" data-star="5">★</button>
+                    <button type="button" class="star-btn" role="radio" aria-checked="false" aria-label="1 out of 5 stars" data-star="1" tabindex="0">☆</button>
+                    <button type="button" class="star-btn" role="radio" aria-checked="false" aria-label="2 out of 5 stars" data-star="2" tabindex="-1">☆</button>
+                    <button type="button" class="star-btn" role="radio" aria-checked="false" aria-label="3 out of 5 stars" data-star="3" tabindex="-1">☆</button>
+                    <button type="button" class="star-btn" role="radio" aria-checked="false" aria-label="4 out of 5 stars" data-star="4" tabindex="-1">☆</button>
+                    <button type="button" class="star-btn" role="radio" aria-checked="false" aria-label="5 out of 5 stars" data-star="5" tabindex="-1">☆</button>
                   </div>
                   <span id="rating-label" class="hint-text"></span>
                 </div>
@@ -243,7 +263,7 @@
     </section>
 
     <!-- Tab 2: History & GDPR Privacy -->
-    <section id="panel-history" class="tab-panel hidden" role="tabpanel">
+    <section id="panel-history" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-history">
       <div class="panel">
         <div class="panel-header">
           <h2 class="panel-title">Recent Reviews &amp; Privacy Controls</h2>
@@ -253,34 +273,59 @@
             <button type="button" id="delete-data-btn" class="btn btn-sm btn-danger">Delete My Data</button>
           </div>
         </div>
-        <div id="delete-confirm-row" class="alert alert-danger hidden">
-          <span>Permanently delete all your stored reviews, sessions, and growth profile? </span>
+        <div class="form-grid form-grid-2">
+          <div class="field">
+            <label for="history-lang-filter">Filter by Language</label>
+            <input type="text" id="history-lang-filter" maxlength="32" placeholder="e.g. python, typescript">
+          </div>
+          <div class="field">
+            <label for="history-status-filter">Filter by Status</label>
+            <select id="history-status-filter">
+              <option value="">All statuses</option>
+              <option value="accepted">Accepted</option>
+              <option value="sanitized">Sanitized</option>
+              <option value="flagged_risk">Flagged Risk</option>
+            </select>
+          </div>
+        </div>
+        <div id="delete-confirm-row" class="alert alert-danger hidden" role="alertdialog" aria-label="Confirm data deletion">
+          <span>Permanently delete all your stored reviews, sessions, growth profile, and analytics telemetry? </span>
           <button type="button" id="confirm-delete-btn" class="btn btn-sm btn-danger">Confirm Delete</button>
           <button type="button" id="cancel-delete-btn" class="btn btn-sm">Cancel</button>
         </div>
         <div id="history-banner" class="alert hidden" role="status"></div>
         <div class="data-table-wrap">
           <table>
+            <caption class="sr-only">Submitted code reviews with scores, verdicts, and viewer actions</caption>
             <thead>
               <tr>
-                <th>Filename</th>
-                <th>Language</th>
-                <th>Score</th>
-                <th>Verdict / Status</th>
-                <th>Submitted</th>
+                <th scope="col">Filename</th>
+                <th scope="col">Language</th>
+                <th scope="col">Score</th>
+                <th scope="col">Verdict / Status</th>
+                <th scope="col">Submitted</th>
+                <th scope="col">Action</th>
               </tr>
             </thead>
             <tbody id="history-table-body"></tbody>
           </table>
         </div>
+        <div class="action-row">
+          <span id="history-page-info" class="hint-text"></span>
+          <div class="meta-chips">
+            <button type="button" id="history-prev-btn" class="btn btn-sm" disabled>Previous</button>
+            <button type="button" id="history-next-btn" class="btn btn-sm" disabled>Next</button>
+          </div>
+        </div>
       </div>
     </section>
 
     <!-- Tab 3: Growth Profile -->
-    <section id="panel-growth" class="tab-panel hidden" role="tabpanel">
+    <section id="panel-growth" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-growth">
       <div class="panel">
         <div class="panel-header">
           <h2 class="panel-title">Developer Growth Profile</h2>
+          <button type="button" id="refresh-growth-btn" class="btn btn-sm">Refresh</button>
         </div>
         <div id="growth-banner" class="alert hidden" role="status"></div>
         <div id="growth-kpis" class="kpi-grid"></div>
@@ -293,29 +338,40 @@
             <strong>Recommended Focus Areas</strong>
             <p id="growth-skills" class="hint-text">—</p>
           </div>
+          <div class="triage-card">
+            <strong>Recurring Weaknesses</strong>
+            <ul id="growth-weaknesses" class="hint-text"></ul>
+          </div>
+          <div class="triage-card">
+            <strong>Recent Score History</strong>
+            <ul id="growth-score-history" class="hint-text"></ul>
+          </div>
         </div>
       </div>
     </section>
 
     <!-- Tab 4: Team Rules -->
-    <section id="panel-rules" class="tab-panel hidden" role="tabpanel">
+    <section id="panel-rules" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-rules">
       <div class="panel">
         <div class="panel-header">
           <h2 class="panel-title">Active Team Rules</h2>
-          <div class="meta-chips">
+          <div id="rules-upload-controls" class="meta-chips">
             <input type="file" id="rules-csv-input" accept=".csv" aria-label="Upload team rules CSV">
             <button type="button" id="upload-rules-btn" class="btn btn-sm btn-primary">Upload CSV</button>
           </div>
         </div>
+        <p id="rules-role-note" class="hint-text hidden">CSV rule uploads require Reviewer or Admin role.</p>
         <div id="rules-banner" class="alert hidden" role="status"></div>
+        <ul id="rules-errors-list" class="alert alert-warn hidden" aria-label="CSV validation warnings"></ul>
         <div class="data-table-wrap">
           <table>
+            <caption class="sr-only">Active team policy rules applied during code reviews</caption>
             <thead>
               <tr>
-                <th>Rule ID</th>
-                <th>Title</th>
-                <th>Language</th>
-                <th>Severity</th>
+                <th scope="col">Rule ID</th>
+                <th scope="col">Title</th>
+                <th scope="col">Language</th>
+                <th scope="col">Severity</th>
               </tr>
             </thead>
             <tbody id="rules-table-body"></tbody>
@@ -326,7 +382,8 @@
   </main>
 
   <footer class="app-footer">
-    Code Sarathi provides automated advisory feedback only — not legal or security certification. Always perform human code review before merging to production.
+    <p>Code Sarathi provides automated advisory feedback only — not legal or security certification. Always perform human code review before merging to production.</p>
+    <p class="footer-meta">GDPR rights available under the History &amp; Privacy tab (Export / Delete).</p>
   </footer>
 
   <script src="/static/app.js" defer></script>

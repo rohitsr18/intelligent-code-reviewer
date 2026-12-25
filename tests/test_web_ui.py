@@ -148,3 +148,54 @@ def test_ui_workflows_tabs_upload_and_accessibility_elements(client: TestClient)
     assert 'id="send-feedback-btn"' in html
     assert 'id="rating-label"' in html
     assert "Ratings train team-specific historical rules in BigQuery" not in html
+
+
+def test_wcag_aa_contrast_keyboard_and_workflows_branch20(client: TestClient):
+    """Verify Branch 20 WCAG 2.1 AA, race-guard, security alert, and workflow upgrades."""
+    html = client.get("/").text
+    css = client.get("/static/styles.css").text
+    js = client.get("/static/app.js").text
+
+    # HTML a11y & new UI workflows
+    assert 'class="skip-link"' in html
+    assert 'name="color-scheme" content="dark"' in html
+    assert 'rel="icon" type="image/svg+xml"' in html
+    assert 'id="review-status-live"' in html
+    assert 'aria-labelledby="tab-studio"' in html
+    assert 'aria-describedby="editor-shortcut-hint"' in html
+    assert '<th scope="col">' in html
+    assert '<caption class="sr-only">' in html
+    assert "☆" in html
+    assert 'id="export-md-btn"' in html
+    assert 'id="export-json-btn"' in html
+    assert 'id="print-report-btn"' in html
+    assert 'id="history-lang-filter"' in html
+    assert 'id="history-prev-btn"' in html
+    assert 'id="history-next-btn"' in html
+    assert 'id="growth-weaknesses"' in html
+    assert 'id="growth-score-history"' in html
+    assert 'id="rules-errors-list"' in html
+
+    # CSS contrast, layout, and print styles
+    assert "color-scheme: dark;" in css
+    assert "--accent-hover: #4338ca;" in css
+    assert "--border-subtle: #5b6b82;" in css
+    assert "--border-strong: #64748b;" in css
+    assert "scroll-padding-top:" in css
+    assert "min-width: 0;" in css
+    assert "@media print" in css
+
+    # JS safety, concurrency guards, alerts, and backend-wired flows
+    assert 'parsed.protocol === "https:"' in js
+    assert "http:" not in js.split("function isSafeHttpUrl")[1].split("}")[0]
+    assert 'data.status !== "ready"' in js
+    assert "supply_chain_warnings" in js
+    assert "prompt-guard-blocked" in js
+    assert "loadCurrentSession" in js
+    assert "openHistoryReview" in js
+    assert "exportReportMarkdown" in js
+    assert "dragDepth" in js
+    assert "onTabKeydown" in js
+    assert "onStarKeydown" in js
+    assert "state.activeAbortController || $(\"submit-btn\").disabled" in js
+
