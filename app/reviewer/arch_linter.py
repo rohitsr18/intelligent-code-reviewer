@@ -18,7 +18,8 @@ Analyzes code and multi-file diffs to enforce enterprise clean architecture:
 import ast
 import logging
 import re
-from typing import Dict, List, Optional, Set, Tuple
+from collections import deque
+from typing import Deque, Dict, List, Optional, Set, Tuple
 
 from pydantic import BaseModel, Field
 
@@ -127,6 +128,14 @@ class RepoArchitecturalLinter:
                 seen.add(key)
                 if f.code_snippet:
                     f.code_snippet = redact_snippet(f.code_snippet)
+                if f.file_path:
+                    f.file_path = redact_snippet(f.file_path)
+                if f.title:
+                    f.title = redact_snippet(f.title) or f.title
+                if f.description:
+                    f.description = redact_snippet(f.description) or f.description
+                if f.suggested_fix:
+                    f.suggested_fix = redact_snippet(f.suggested_fix)
                 unique_findings.append(f)
 
         # Metrics
@@ -428,63 +437,95 @@ class RepoArchitecturalLinter:
                     if isinstance(node, ast.Import):
                         for name in node.names:
                             import_graph[f_norm].add(self._normalize_mod_name(name.name))
-                    elif isinstance(node, ast.ImportFrom) and node.module:
-                        import_graph[f_norm].add(self._normalize_mod_name(node.module))
+                    elif isinstance(node, ast.ImportFrom):
+                        if node.level > 0:
+                            pkg_parts = f_norm.split(".")
+                            up = max(0, len(pkg_parts) - node.level)
+                            base = ".".join(pkg_parts[:up])
+                            target_mod = (
+                                f"{base}.{node.module}"
+                                if (base and node.module)
+                                else (node.module or base)
+                            )
+                            if target_mod:
+                                import_graph[f_norm].add(self._normalize_mod_name(target_mod))
+                            for alias in node.names:
+                                cand = f"{target_mod}.{alias.name}" if target_mod else alias.name
+                                import_graph[f_norm].add(self._normalize_mod_name(cand))
+                        elif node.module:
+                            norm_mod = self._normalize_mod_name(node.module)
+                            import_graph[f_norm].add(norm_mod)
+                            for alias in node.names:
+                                import_graph[f_norm].add(
+                                    self._normalize_mod_name(f"{node.module}.{alias.name}")
+                                )
             except (SyntaxError, ValueError, RecursionError):
                 # Regex fallback for imports
                 for m in re.finditer(r"""(?:from|import)\s+([a-zA-Z0-9_\.]+)""", content):
                     import_graph[f_norm].add(self._normalize_mod_name(m.group(1)))
 
-        # Tarjan's Strongly Connected Components: O(V + E) cycle detection (immune to O(n!) DFS blowup)
+        # Iterative Tarjan's Strongly Connected Components: O(V + E), immune to RecursionError
         index_counter = 0
         indices: Dict[str, int] = {}
         lowlinks: Dict[str, int] = {}
         on_stack: Set[str] = set()
-        stack: List[str] = []
+        tarjan_stack: List[str] = []
         sccs: List[List[str]] = []
 
-        def _strongconnect(node: str) -> None:
-            nonlocal index_counter
-            indices[node] = index_counter
-            lowlinks[node] = index_counter
-            index_counter += 1
-            stack.append(node)
-            on_stack.add(node)
-
-            for dep in sorted(import_graph.get(node, set())):
-                if dep not in import_graph:
-                    continue
-                if dep not in indices:
-                    _strongconnect(dep)
-                    lowlinks[node] = min(lowlinks[node], lowlinks[dep])
-                elif dep in on_stack:
-                    lowlinks[node] = min(lowlinks[node], indices[dep])
-
-            if lowlinks[node] == indices[node]:
-                comp: List[str] = []
-                while True:
-                    w = stack.pop()
-                    on_stack.remove(w)
-                    comp.append(w)
-                    if w == node:
-                        break
-                if len(comp) >= 2:
-                    sccs.append(comp)
-
         for start_mod in sorted(import_graph.keys()):
-            if start_mod not in indices:
-                _strongconnect(start_mod)
+            if start_mod in indices:
+                continue
+            call_stack: List[Tuple[str, List[str], int]] = []
+            indices[start_mod] = index_counter
+            lowlinks[start_mod] = index_counter
+            index_counter += 1
+            tarjan_stack.append(start_mod)
+            on_stack.add(start_mod)
+            neighbors = [d for d in sorted(import_graph.get(start_mod, set())) if d in import_graph]
+            call_stack.append((start_mod, neighbors, 0))
+
+            while call_stack:
+                cur_mod, nbrs, pos = call_stack[-1]
+                if pos < len(nbrs):
+                    dep = nbrs[pos]
+                    call_stack[-1] = (cur_mod, nbrs, pos + 1)
+                    if dep not in indices:
+                        indices[dep] = index_counter
+                        lowlinks[dep] = index_counter
+                        index_counter += 1
+                        tarjan_stack.append(dep)
+                        on_stack.add(dep)
+                        dep_nbrs = [
+                            d for d in sorted(import_graph.get(dep, set())) if d in import_graph
+                        ]
+                        call_stack.append((dep, dep_nbrs, 0))
+                    elif dep in on_stack:
+                        lowlinks[cur_mod] = min(lowlinks[cur_mod], indices[dep])
+                else:
+                    call_stack.pop()
+                    if call_stack:
+                        parent = call_stack[-1][0]
+                        lowlinks[parent] = min(lowlinks[parent], lowlinks[cur_mod])
+                    if lowlinks[cur_mod] == indices[cur_mod]:
+                        comp: List[str] = []
+                        while True:
+                            w = tarjan_stack.pop()
+                            on_stack.remove(w)
+                            comp.append(w)
+                            if w == cur_mod:
+                                break
+                        if len(comp) >= 2:
+                            sccs.append(comp)
 
         # Extract one deterministic representative cycle per SCC (capped at 20 findings)
         for comp in sccs[:20]:
             comp_set = set(comp)
             start = min(comp)
             visited_local: Set[str] = {start}
-            # Iterative BFS/DFS to find shortest cycle back to `start` within this SCC
-            queue: List[Tuple[str, List[str]]] = [(start, [start])]
+            queue: Deque[Tuple[str, List[str]]] = deque([(start, [start])])
             found_cycle: Optional[List[str]] = None
             while queue and found_cycle is None:
-                curr, path = queue.pop(0)
+                curr, path = queue.popleft()
                 for nxt in sorted(import_graph.get(curr, set())):
                     if nxt not in comp_set:
                         continue

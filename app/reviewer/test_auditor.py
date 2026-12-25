@@ -447,7 +447,8 @@ class TestHealthAuditor:
                 all_findings.extend(test_res.findings)
             else:
                 _, ext = os.path.splitext(path.lower())
-                if ext in code_exts or not ext:
+                basename = os.path.basename(path.lower())
+                if ext in code_exts and not basename.startswith("."):
                     modified_sources.append(path)
 
         # If business logic was modified but zero tests were included
@@ -466,6 +467,10 @@ class TestHealthAuditor:
         for f in all_findings:
             if f.code_snippet:
                 f.code_snippet = redact_snippet(f.code_snippet)
+            if f.title:
+                f.title = redact_snippet(f.title) or f.title
+            if f.test_function:
+                f.test_function = redact_snippet(f.test_function)
             if f.description:
                 f.description = redact_snippet(f.description) or f.description
             if f.suggested_fix:
