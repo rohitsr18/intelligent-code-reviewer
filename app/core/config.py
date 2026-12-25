@@ -224,6 +224,12 @@ class Settings(BaseSettings):
                 errors.append(
                     f"ALLOWED_CORS_ORIGINS must use https:// in production/staging (got '{origin}')."
                 )
+            elif not re.fullmatch(r"https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?", origin):
+                errors.append(
+                    f"ALLOWED_CORS_ORIGINS entry must be an exact https:// origin without path/query (got '{origin}')."
+                )
+        if self.max_code_size_bytes > self.max_request_body_bytes:
+            errors.append("MAX_CODE_SIZE_BYTES must not exceed MAX_REQUEST_BODY_BYTES.")
         if any(e.strip().lower() == "admin@company.com" for e in self.admin_emails):
             errors.append(
                 "ADMIN_EMAILS must not contain placeholder 'admin@company.com' in production/staging."

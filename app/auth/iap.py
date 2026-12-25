@@ -29,6 +29,7 @@ CLOCK_SKEW_LEEWAY_SECONDS = 30
 # In-memory cache for Google IAP public signing keys
 _cached_jwk_keys: Optional[Dict[str, Any]] = None
 _jwk_cached_at: float = 0.0
+_jwk_last_fail_at: float = 0.0
 _jwk_locks: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock]" = (
     weakref.WeakKeyDictionary()
 )
@@ -36,6 +37,8 @@ _B64URL_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 JWK_CACHE_TTL = 3600  # 1 hour
 JWK_MAX_STALE_SECONDS = 86400  # 24 hours max staleness if Google endpoint fails
 JWK_FORCE_REFRESH_COOLDOWN = 60  # seconds
+JWK_FAILURE_BACKOFF_SECONDS = 15  # seconds
+MAX_IAP_JWT_BYTES = 16_384
 
 
 def _get_jwk_lock() -> asyncio.Lock:
@@ -96,8 +99,17 @@ def _load_public_key(key_material: Union[str, bytes, Dict[str, Any]], alg: str):
     return pub_key
 
 
+def _no_duplicate_keys_hook(pairs):
+    obj: Dict[str, Any] = {}
+    for k, v in pairs:
+        if k in obj:
+            raise ValueError(f"Duplicate JSON key in JWT: {k}")
+        obj[k] = v
+    return obj
+
+
 def _decode_jwt_segments(token: str) -> Tuple[Dict[str, Any], Dict[str, Any], bytes, bytes]:
-    if not token or not isinstance(token, str):
+    if not token or not isinstance(token, str) or len(token) > MAX_IAP_JWT_BYTES:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid IAP token assertion",
@@ -112,10 +124,12 @@ def _decode_jwt_segments(token: str) -> Tuple[Dict[str, Any], Dict[str, Any], by
         header = json.loads(
             _b64url_decode(parts[0]).decode("utf-8"),
             parse_constant=_reject_json_constants,
+            object_pairs_hook=_no_duplicate_keys_hook,
         )
         claims = json.loads(
             _b64url_decode(parts[1]).decode("utf-8"),
             parse_constant=_reject_json_constants,
+            object_pairs_hook=_no_duplicate_keys_hook,
         )
         signature = _b64url_decode(parts[2])
     except Exception as e:
@@ -128,6 +142,17 @@ def _decode_jwt_segments(token: str) -> Tuple[Dict[str, Any], Dict[str, Any], by
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Malformed IAP token payload",
+        )
+    if "crit" in header:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Unsupported critical JWT header parameter",
+        )
+    typ = header.get("typ")
+    if typ is not None and (not isinstance(typ, str) or typ.upper() != "JWT"):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid IAP token type",
         )
 
     signing_input = f"{parts[0]}.{parts[1]}".encode("ascii")
@@ -154,7 +179,7 @@ async def get_iap_public_keys(
     client: Optional[httpx.AsyncClient] = None,
     force_refresh: bool = False,
 ) -> Dict[str, Any]:
-    global _cached_jwk_keys, _jwk_cached_at
+    global _cached_jwk_keys, _jwk_cached_at, _jwk_last_fail_at
     now = time.monotonic()
     if not force_refresh and _cached_jwk_keys and (now - _jwk_cached_at < JWK_CACHE_TTL):
         return _cached_jwk_keys
@@ -169,6 +194,13 @@ async def get_iap_public_keys(
             and (now - _jwk_cached_at < JWK_FORCE_REFRESH_COOLDOWN)
         ):
             return _cached_jwk_keys
+        if _jwk_last_fail_at > 0.0 and (now - _jwk_last_fail_at < JWK_FAILURE_BACKOFF_SECONDS):
+            if _cached_jwk_keys and (now - _jwk_cached_at < JWK_MAX_STALE_SECONDS):
+                return _cached_jwk_keys
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Failed to fetch IAP verification keys",
+            )
 
         try:
             if client:
@@ -178,12 +210,18 @@ async def get_iap_public_keys(
                     res = await c.get(IAP_JWK_URL, timeout=5.0)
             res.raise_for_status()
             data = res.json()
-            if not isinstance(data, dict) or not isinstance(data.get("keys"), list):
-                raise ValueError("Invalid JWK document structure")
+            if (
+                not isinstance(data, dict)
+                or not isinstance(data.get("keys"), list)
+                or len(data["keys"]) == 0
+            ):
+                raise ValueError("Invalid or empty JWK document structure")
             _cached_jwk_keys = data
             _jwk_cached_at = now
+            _jwk_last_fail_at = 0.0
             return _cached_jwk_keys
         except Exception as e:
+            _jwk_last_fail_at = now
             logger.warning("Failed to refresh Google IAP public keys: %s", str(e)[:200])
             if _cached_jwk_keys and (now - _jwk_cached_at < JWK_MAX_STALE_SECONDS):
                 return _cached_jwk_keys
@@ -193,10 +231,10 @@ async def get_iap_public_keys(
             ) from e
 
 
-def resolve_role(email: str, claims: Dict[str, Any]) -> Role:
+def resolve_role(email: str, claims: Dict[str, Any], *, is_mock: bool = False) -> Role:
     """Resolve user role strictly from server-side allowlists.
 
-    Untrusted JWT 'role' claims are ignored outside explicit dev/test mock mode.
+    Untrusted JWT 'role' claims are ignored outside explicit dev/test mock header paths.
     """
     settings = get_settings()
     email_lower = (email or "").strip().lower()
@@ -205,8 +243,8 @@ def resolve_role(email: str, claims: Dict[str, Any]) -> Role:
     if email_lower in {rev.strip().lower() for rev in settings.reviewer_emails}:
         return Role.REVIEWER
 
-    # Only honor explicit role claim when running in local mock auth mode
-    if claims.get("dev_mode") is True and settings.is_local_env and settings.enable_mock_auth:
+    # Only honor explicit role claim on verified local mock-header paths (never from signed JWTs)
+    if is_mock and settings.is_local_env and settings.enable_mock_auth:
         mock_role = str(claims.get("role", "")).strip().lower()
         if mock_role == "admin":
             return Role.ADMIN
@@ -268,6 +306,13 @@ async def verify_iap_token(
         )
 
     try:
+        if isinstance(key, dict):
+            jwk_use = key.get("use")
+            if jwk_use is not None and jwk_use != "sig":
+                raise ValueError("JWK key use must be 'sig'")
+            jwk_alg = key.get("alg")
+            if jwk_alg is not None and jwk_alg != alg:
+                raise ValueError("JWK key alg does not match JWT header alg")
         pub_key = _load_public_key(key, alg)
         _verify_signature(pub_key, alg, signing_input, signature)
     except (InvalidSignature, ValueError, KeyError, TypeError) as e:
@@ -346,7 +391,8 @@ def _enforce_hosted_domain(claims: Dict[str, Any]) -> None:
     settings = get_settings()
     if not settings.allowed_hosted_domains:
         return
-    hd = str(claims.get("hd") or "").strip().lower()
+    raw_hd = claims.get("hd")
+    hd = raw_hd.strip().lower() if isinstance(raw_hd, str) else ""
     allowed = {d.strip().lower() for d in settings.allowed_hosted_domains}
     if not hd or hd not in allowed:
         logger.warning("Rejected IAP user with disallowed hosted domain: %s", (hd or "<none>")[:64])
@@ -400,7 +446,7 @@ async def get_current_user(
                 )
             sub_raw = claims.get("sub")
             sub = sub_raw if isinstance(sub_raw, str) and sub_raw.strip() else email
-            role = resolve_role(email, claims)
+            role = resolve_role(email, claims, is_mock=True)
             return _attach_user_state(
                 request,
                 AuthenticatedUser(
@@ -418,7 +464,7 @@ async def get_current_user(
             claims = {"dev_mode": True}
             if x_mock_user_role:
                 claims["role"] = x_mock_user_role.lower()
-            role = resolve_role(email, claims)
+            role = resolve_role(email, claims, is_mock=True)
             email_digest = hashlib.sha256(email.strip().lower().encode("utf-8")).hexdigest()[:8]
             local_part = re.sub(r"[^a-zA-Z0-9._-]", "", email.split("@")[0])[:32] or "user"
             user_id = x_mock_user_id or f"dev-user-{local_part}-{email_digest}"
@@ -490,6 +536,7 @@ async def get_current_user(
 
 def reset_jwk_cache() -> None:
     """Helper for isolated unit tests."""
-    global _cached_jwk_keys, _jwk_cached_at
+    global _cached_jwk_keys, _jwk_cached_at, _jwk_last_fail_at
     _cached_jwk_keys = None
     _jwk_cached_at = 0.0
+    _jwk_last_fail_at = 0.0

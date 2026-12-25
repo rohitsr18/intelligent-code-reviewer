@@ -123,25 +123,37 @@ class MaxRequestBodyMiddleware:
                     return
 
         received_bytes = 0
+        too_large = False
+        response_started = False
 
         async def _limited_receive() -> Message:
-            nonlocal received_bytes
+            nonlocal received_bytes, too_large
             message = await receive()
             if message["type"] == "http.request":
                 chunk = message.get("body", b"")
                 received_bytes += len(chunk)
                 if received_bytes > limit:
+                    too_large = True
                     raise _PayloadTooLargeError(limit)
             return message
 
+        async def _guarded_send(message: Message) -> None:
+            nonlocal response_started
+            if too_large and not response_started:
+                return
+            if message["type"] == "http.response.start":
+                response_started = True
+            await send(message)
+
         try:
-            await self.app(scope, _limited_receive, send)
-        except _PayloadTooLargeError as exc:
+            await self.app(scope, _limited_receive, _guarded_send)
+        except _PayloadTooLargeError:
+            pass
+
+        if too_large and not response_started:
             resp = JSONResponse(
                 status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-                content={
-                    "detail": f"Request body exceeds maximum allowed size of {exc.limit} bytes."
-                },
+                content={"detail": f"Request body exceeds maximum allowed size of {limit} bytes."},
                 headers=_build_security_headers(str(uuid.uuid4())),
             )
             await resp(scope, receive, send)
@@ -228,9 +240,8 @@ async def validation_exception_handler(
 @app.exception_handler(HTTPException)
 async def http_exception_handler(request: Request, exc: HTTPException) -> JSONResponse:
     request_id = getattr(request.state, "request_id", str(uuid.uuid4()))
-    merged_headers = dict(_build_security_headers(request_id))
-    if exc.headers:
-        merged_headers.update(exc.headers)
+    merged_headers: dict = dict(exc.headers) if exc.headers else {}
+    merged_headers.update(_build_security_headers(request_id))
     return JSONResponse(
         status_code=exc.status_code,
         content={"detail": exc.detail, "request_id": request_id},

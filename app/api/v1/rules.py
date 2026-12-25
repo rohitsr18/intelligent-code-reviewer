@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, 
 
 from app.analytics.models import HistoricalRule, RuleIngestResult
 from app.analytics.service import HistoricalLearningService, get_historical_learning_service
+from app.api.v1.models import validate_firestore_doc_id
 from app.auth.iap import get_current_user
 from app.auth.models import AuthenticatedUser, Role
 from app.auth.rbac import require_role
@@ -113,7 +114,7 @@ async def list_rules(
 )
 async def get_review_analytics(
     user_id: Optional[str] = Query(
-        None, max_length=128, description="Filter by user ID (reviewer/admin only)"
+        None, min_length=1, max_length=128, description="Filter by user ID (reviewer/admin only)"
     ),
     limit: int = Query(50, ge=1, le=100),
     user: AuthenticatedUser = Depends(get_current_user),
@@ -121,6 +122,8 @@ async def get_review_analytics(
 ) -> List[Dict[str, Any]]:
     """Retrieves review event metrics for Looker Studio telemetry inspection."""
     if user.is_reviewer_or_above:
+        if user_id is not None:
+            validate_firestore_doc_id(user_id, "user_id")
         target_user_id = user_id
         if target_user_id != user.user_id:
             logger.info(
