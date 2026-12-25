@@ -23,10 +23,32 @@ if _REPO_ROOT not in sys.path:
 
 import httpx  # noqa: E402
 
+from app.reviewer.blast_radius import BlastRadiusScorer  # noqa: E402
 from app.reviewer.diff_pruner import DiffPruner  # noqa: E402
 from app.reviewer.diff_utils import split_lines_lf  # noqa: E402
 from app.reviewer.language_detector import LanguageDetector  # noqa: E402
+from app.reviewer.mcp_scanner import MCPAgentSecurityScanner  # noqa: E402
+from app.reviewer.slop_detector import AISlopDetector  # noqa: E402
 from app.security.sanitizer import CodeSanitizer  # noqa: E402
+
+_PROPRIETARY_BLOCK_RE = re.compile(
+    r"(?is)(?:(?:#|//)\s*PROPRIETARY_BEGIN\b.*?)(?:(?:#|//)\s*PROPRIETARY_END\b|\Z)"
+)
+
+
+def redact_client_payload(text: str) -> tuple:
+    """Scrubs secrets, .env keys, tokens, and PROPRIETARY_BEGIN..END blocks locally before egress."""
+    prop_count = 0
+
+    def _mask_prop(_match: re.Match) -> str:
+        nonlocal prop_count
+        prop_count += 1
+        return f"# <REDACTED_PROPRIETARY_BLOCK:{prop_count}>"
+
+    without_prop = _PROPRIETARY_BLOCK_RE.sub(_mask_prop, text or "")
+    san_res = CodeSanitizer().sanitize(without_prop)
+    return san_res.sanitized_code, san_res.total_redactions + prop_count
+
 
 _MAX_GITHUB_COMMENT_CHARS = 65_536
 _GH_COMMENTS_PATH_RE = re.compile(r"^/repos/[^/]+/[^/]+/issues/\d+/comments\Z")
@@ -183,8 +205,13 @@ def analyze_diff_remotely(
     repo_name: str,
     auth_token: Optional[str] = None,
     timeout: float = 30.0,
+    model_inversion: bool = False,
+    author_model: Optional[str] = None,
+    tier1_only: bool = False,
+    compress_context: bool = True,
+    quiet_mode: bool = True,
 ) -> Optional[Dict[str, Any]]:
-    """Sanitizes diff client-side before calling the deployed review service over HTTPS."""
+    """Sanitizes diff & proprietary blocks client-side before calling the deployed service."""
     safe_base_url = _safe_url(service_url)
     if not safe_base_url:
         sys.stderr.write("Warning: Invalid REVIEWER_SERVICE_URL; falling back to local mode.\n")
@@ -197,9 +224,8 @@ def analyze_diff_remotely(
         )
         return None
 
-    # Pre-flight client-side secret/PII scrubbing so raw secrets never leave the CI runner/workstation
-    sanitizer = CodeSanitizer()
-    scrubbed_diff = sanitizer.sanitize(diff_text).sanitized_code
+    # Pre-flight client-side secret/.env/proprietary scrubbing before bytes leave workstation
+    scrubbed_diff, _ = redact_client_payload(diff_text)
 
     endpoint = f"{safe_base_url.rstrip('/')}/api/v1/review/submit"
     payload = {
@@ -207,6 +233,11 @@ def analyze_diff_remotely(
         "language": language,
         "filename": "pull_request.diff",
         "repo_name": repo_name,
+        "model_inversion": model_inversion,
+        "author_model": author_model,
+        "tier1_only": tier1_only,
+        "compress_context": compress_context,
+        "quiet_mode": quiet_mode,
     }
     headers = {"Content-Type": "application/json"}
     if token:
@@ -299,6 +330,38 @@ def analyze_diff_locally(diff_text: str, language: str) -> Dict[str, Any]:
                 }
             )
 
+    # Zero-cost Tier-1 local analyzers: MCP/Agentic security, AI slop, and Blast-Radius scoring
+    mcp_res = MCPAgentSecurityScanner().scan(added_text)
+    for mf in mcp_res.findings:
+        findings.append(
+            {
+                "category": "security",
+                "severity": mf.severity.value,
+                "title": mf.title,
+                "description": mf.description,
+                "suggested_fix": mf.suggested_fix,
+                "line_start": mf.line_start,
+                "rule_id": mf.rule_id,
+            }
+        )
+    slop_res = AISlopDetector().detect(added_text, language=language)
+    style_nits = []
+    for sf in slop_res.findings:
+        item = {
+            "category": "maintainability",
+            "severity": sf.severity.value,
+            "title": sf.title,
+            "description": sf.description,
+            "suggested_fix": sf.suggested_fix,
+            "line_start": sf.line_start,
+            "rule_id": sf.rule_id,
+        }
+        if sf.severity.value in ("info", "low"):
+            style_nits.append(item)
+        else:
+            findings.append(item)
+    blast_res = BlastRadiusScorer().score(diff_text)
+
     has_critical = any(f["severity"] == "critical" for f in findings)
     overall_score = 45 if has_critical else 90 if not findings else 70
 
@@ -316,10 +379,12 @@ def analyze_diff_locally(diff_text: str, language: str) -> Dict[str, Any]:
             }
             for r in redactions
         ],
+        "blast_radius_summary": blast_res.model_dump(),
         "analysis": {
             "overall_score": overall_score,
             "summary": "Automated local security and quality check completed (added lines only).",
             "findings": findings,
+            "style_nits": style_nits,
             "growth_tips": [
                 {
                     "topic": "Zero Secret Commits",
@@ -413,6 +478,14 @@ def format_markdown_pr_comment(review_data: Dict[str, Any]) -> str:
         )
 
     summary = _escape_md_text(analysis.get("summary", "Analysis completed."))
+    blast = review_data.get("blast_radius_summary") or {}
+    if isinstance(blast, dict) and blast.get("risk_level"):
+        md.append(
+            f"**Merge Risk (Blast Radius):** `{_escape_inline_code(blast.get('risk_level'))}` "
+            f"(`{_safe_int(blast.get('risk_score'), 0)}/100`) — "
+            f"Routing: `{_escape_inline_code(blast.get('routing_recommendation', 'standard_review'))}`"
+        )
+        md.append("")
     md.extend(["### 📋 Summary", summary, ""])
 
     if findings:
@@ -549,6 +622,26 @@ def main() -> int:
         default=True,
         help="Exit non-zero if critical findings are found",
     )
+    parser.add_argument(
+        "--model-inversion",
+        action="store_true",
+        help="Route remote review to a different model family than the authoring model",
+    )
+    parser.add_argument(
+        "--author-model",
+        default="",
+        help="Optional author model hint (claude, gpt, gemini, auto)",
+    )
+    parser.add_argument(
+        "--tier1-only",
+        action="store_true",
+        help="Run zero-cost deterministic analyzers only without calling an LLM",
+    )
+    parser.add_argument(
+        "--dry-run-payload",
+        action="store_true",
+        help="Print the locally redacted payload and exit without making any network call",
+    )
     args = parser.parse_args()
 
     # pre-commit scans staged changes; pre-push scans outgoing commits vs upstream/base
@@ -584,9 +677,23 @@ def main() -> int:
         f"🔍 Analyzing diff ({diff_to_analyze.count(chr(10)) + 1 if diff_to_analyze else 0} lines, detected {language})..."
     )
 
+    if args.dry_run_payload:
+        scrubbed_preview, total_redacted = redact_client_payload(diff_to_analyze)
+        print(f"🔒 Pre-flight local redaction removed {total_redacted} secret/proprietary item(s):")
+        print(scrubbed_preview)
+        return 0
+
     review_data = None
-    if args.service_url and diff_to_analyze:
-        review_data = analyze_diff_remotely(args.service_url, diff_to_analyze, language, repo_name)
+    if args.service_url and diff_to_analyze and not args.tier1_only:
+        review_data = analyze_diff_remotely(
+            args.service_url,
+            diff_to_analyze,
+            language,
+            repo_name,
+            model_inversion=args.model_inversion,
+            author_model=args.author_model or None,
+            tier1_only=args.tier1_only,
+        )
     if not review_data:
         review_data = (
             analyze_diff_locally(diff_to_analyze, language)
