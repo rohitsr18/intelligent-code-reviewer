@@ -13,6 +13,7 @@ Performs static analysis on test files and application code/diffs to ensure test
 
 import ast
 import logging
+import os
 import re
 from typing import Any, Dict, List, Optional, Set, Tuple
 from pydantic import BaseModel, Field
@@ -236,9 +237,9 @@ class TestHealthAuditor:
             FindingSeverity.HIGH,
             "Assert the actual function output instead of hardcoded true == true.",
         ),
-        # JavaScript setTimeout/sleep in test
+        # JavaScript setTimeout(fn, ms) / setTimeout(ms) / sleep(ms) in test
         (
-            re.compile(r"""(?:setTimeout|sleep)\s*\(\s*\d{3,}\s*\)"""),
+            re.compile(r"""(?:\bsetTimeout\s*\((?:[^,\n]+,\s*)?\d{3,}|\bsleep\s*\(\s*\d{3,}\s*\))"""),
             "TEST-JS-SLEEP-001",
             "Fixed Sleep/Delay in JavaScript Test",
             FindingSeverity.MEDIUM,
@@ -258,28 +259,23 @@ class TestHealthAuditor:
         pass
 
     def is_test_file(self, filename: Optional[str], code: str) -> bool:
-        """Determine whether the target file or snippet is a test file."""
+        """Determine whether target file is a test suite using exact path/segment & boundary rules."""
         if filename:
-            name = filename.lower()
-            if any(
-                part in name
-                for part in (
-                    "test_",
-                    "_test.",
-                    ".test.",
-                    ".spec.",
-                    "tests/",
-                    "__tests__/",
-                    "test/",
-                )
-            ):
+            norm = filename.replace("\\", "/").lower()
+            parts = [p for p in norm.split("/") if p]
+            base = parts[-1] if parts else ""
+            dirs = set(parts[:-1])
+            if dirs & {"tests", "test", "__tests__"}:
                 return True
-        # Check code keywords
-        lower = code.lower()
-        if any(
-            marker in lower
-            for marker in ("def test_", "describe(", "it('", "it(\"", "test('", "test(\"", "func test")
-        ):
+            if base.startswith("test_") or any(tok in base for tok in ("_test.", ".test.", ".spec.")):
+                return True
+            # Explicit non-test source filename should not be tricked by code substring matches
+            _, ext = os.path.splitext(base)
+            if ext in (".md", ".rst", ".txt", ".json", ".yaml", ".yml", ".toml", ".lock"):
+                return False
+
+        # Anchor test framework markers with word boundaries
+        if re.search(r"(?:^|\n)\s*(?:def\s+test_|func\s+Test\w+|(?:describe|it|test)\s*\(\s*['\"])", code):
             return True
         return False
 
@@ -401,33 +397,30 @@ class TestHealthAuditor:
         )
 
     def audit_diff(self, diff_content: str) -> TestAuditResult:
-        """Audits a multi-file git diff for test health and test-to-code balance."""
-        files = diff_content.split("diff --git a/")
+        """Audits a multi-file git diff using diff_utils (handles context lines, deletions, docs-only PRs)."""
+        from app.reviewer.diff_utils import extract_target_lines_with_numbers, split_unified_diff
+        parsed_files = split_unified_diff(diff_content)
         modified_sources = []
         modified_tests = []
         all_findings = []
+        total_cases = 0
 
-        for f_block in files[1:]:
-            block_lines = f_block.splitlines()
-            if not block_lines or not f_block.strip():
+        code_exts = {".py", ".js", ".jsx", ".ts", ".tsx", ".go", ".java", ".rs", ".rb", ".php", ".cs", ".cpp", ".c", ".kt", ".swift"}
+
+        for pf in parsed_files:
+            if pf.is_deleted or not pf.display_path:
                 continue
-            first_line = block_lines[0]
-            m_path = re.match(r"^.*?\s+b/(.*)$", first_line)
-            path = m_path.group(1).strip() if m_path else first_line.split(" ")[0].strip()
-            # Extract added/context code lines so AST test checks actually run on unified diffs
-            clean_block_lines = [
-                ln[1:] if (ln.startswith("+") and not ln.startswith("+++")) else ln
-                for ln in f_block.splitlines()[1:]
-                if not (ln.startswith("-") and not ln.startswith("---"))
-                and not ln.startswith(("index ", "--- ", "+++ ", "@@ "))
-            ]
-            clean_block = "\n".join(clean_block_lines)
+            path = pf.display_path
+            clean_block = "\n".join(ln for _, ln in extract_target_lines_with_numbers(pf.lines))
             if self.is_test_file(path, clean_block):
                 modified_tests.append(path)
                 test_res = self.audit_code(clean_block, filename=path)
+                total_cases += test_res.total_test_cases
                 all_findings.extend(test_res.findings)
             else:
-                modified_sources.append(path)
+                _, ext = os.path.splitext(path.lower())
+                if ext in code_exts or not ext:
+                    modified_sources.append(path)
 
         # If business logic was modified but zero tests were included
         if modified_sources and not modified_tests:
@@ -452,7 +445,7 @@ class TestHealthAuditor:
 
         return TestAuditResult(
             is_test_file=len(modified_tests) > 0,
-            total_test_cases=len(modified_tests),
+            total_test_cases=total_cases,
             impacted_test_files=[t for s in modified_sources for t in self.predict_impacted_tests(s)],
             has_missing_coverage=bool(modified_sources and not modified_tests),
             findings=all_findings,

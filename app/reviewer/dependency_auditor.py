@@ -94,35 +94,48 @@ class DependencyAuditResult(BaseModel):
 
 
 def _parse_version_tuple(v_str: str) -> Optional[Tuple[int, ...]]:
-    """Extract integer version components, returning None for non-numeric specs like 'latest' or '*'."""
+    """Extract numeric version tuple, rejecting ranges (`||`) and preserving 4-part versions."""
     if not v_str:
         return None
     stripped = v_str.strip()
-    if stripped.lower() in ("latest", "*", "main", "master", "head") or stripped.startswith(("git+", "http://", "https://", "file:")):
+    if (
+        stripped.lower() in ("latest", "*", "main", "master", "head")
+        or stripped.startswith(("git+", "http://", "https://", "file:"))
+        or "||" in stripped
+    ):
         return None
     cleaned = re.sub(r"^[^\d]+", "", stripped)
     if not cleaned or not cleaned[0].isdigit():
         return None
+    core = re.split(r"[\-+]", cleaned, maxsplit=1)[0]
     parts = []
-    for chunk in re.split(r"[.\-+]", cleaned):
-        if chunk.isdigit():
+    for chunk in core.split("."):
+        m_dig = re.match(r"^(\d+)", chunk)
+        if m_dig and m_dig.group(1) == chunk:
             parts.append(int(chunk))
         else:
-            break
+            return None
     if not parts:
         return None
     while len(parts) < 3:
         parts.append(0)
-    return tuple(parts[:3])
+    return tuple(parts[:4])
 
 
 def _is_version_vulnerable(installed: str, vulnerable_below: str) -> bool:
-    """Return True only when both versions are parseable and installed < vulnerable_below."""
-    inst_tuple = _parse_version_tuple(installed)
-    target_tuple = _parse_version_tuple(vulnerable_below)
-    if inst_tuple is None or target_tuple is None:
+    """Return True when ANY branch of an `||` version spec is strictly below vulnerable_below."""
+    if not installed or not vulnerable_below:
         return False
-    return inst_tuple < target_tuple
+    target_tuple = _parse_version_tuple(vulnerable_below)
+    if target_tuple is None:
+        return False
+    t4 = (target_tuple + (0,))[:4]
+    branches = [b.strip() for b in installed.split("||") if b.strip()]
+    for branch in branches:
+        inst_tuple = _parse_version_tuple(branch)
+        if inst_tuple is not None and (inst_tuple + (0,))[:4] < t4:
+            return True
+    return False
 
 
 # Curated Known Critical/High CVE Advisories Database
@@ -425,13 +438,15 @@ class DependencyAuditor:
             if not raw or raw.startswith("#") or raw.startswith("-"):
                 continue
 
-            # Support quoted pyproject.toml entries like "requests>=2.20.0",
+            # Support quoted pyproject.toml entries, extras `pkg[sec]==1.0`, and PEP 503 normalization
             candidate = raw.rstrip(",").strip().strip('"').strip("'")
-            m = re.match(r"^([a-zA-Z0-9_\-\.]+)\s*([=><~]=?)\s*([0-9\.\w\-]+)", candidate)
+            m = re.match(r"^([a-zA-Z0-9_\-\.]+)(?:\[[^\]]*\])?\s*(===|==|>=|<=|~=|!=|>|<)\s*([0-9][0-9\.\w\-]*)", candidate)
             if m:
-                pkg_name = m.group(1).lower()
+                pkg_name = re.sub(r"[-_.]+", "-", m.group(1)).lower()
                 op = m.group(2)
                 ver = m.group(3)
+                if op in ("<", "<=", "!="):
+                    continue
                 results.append(
                     DiscoveredDependency(
                         name=pkg_name,
@@ -449,7 +464,7 @@ class DependencyAuditor:
         results: List[DiscoveredDependency] = []
         lines = content.splitlines()
 
-        # Check if full JSON structure
+        # Check if full JSON structure (handles package.json + package-lock.json v1/v2/v3)
         try:
             data = json.loads(content)
             if isinstance(data, dict):
@@ -457,33 +472,53 @@ class DependencyAuditor:
                     deps = data.get(dep_key, {})
                     if isinstance(deps, dict):
                         for pkg, ver in deps.items():
-                            clean_ver = re.sub(r"^[^\d]+", "", str(ver))
+                            ver_str = ver.get("version", "") if isinstance(ver, dict) else str(ver)
+                            if not ver_str:
+                                continue
+                            clean_ver = re.sub(r"^[^\d]+", "", ver_str)
                             results.append(
                                 DiscoveredDependency(
                                     name=pkg.lower(),
-                                    version_spec=str(ver),
+                                    version_spec=ver_str,
                                     parsed_version=clean_ver,
                                     ecosystem="npm",
-                                    raw_line=f'"{pkg}": "{ver}"',
+                                    raw_line=f'"{pkg}": "{ver_str}"',
                                 )
                             )
+                packages = data.get("packages", {})
+                if isinstance(packages, dict):
+                    for pkg_path, meta in packages.items():
+                        if not isinstance(meta, dict) or not meta.get("version") or "node_modules/" not in pkg_path:
+                            continue
+                        pkg_name = pkg_path.rsplit("node_modules/", 1)[-1].lower()
+                        ver_str = str(meta["version"])
+                        clean_ver = re.sub(r"^[^\d]+", "", ver_str)
+                        results.append(
+                            DiscoveredDependency(
+                                name=pkg_name,
+                                version_spec=ver_str,
+                                parsed_version=clean_ver,
+                                ecosystem="npm",
+                                raw_line=f'"{pkg_name}": "{ver_str}"',
+                            )
+                        )
                 return results
         except Exception:
             pass
 
-        # Regex parsing for partial diff additions
+        # Regex parsing for partial diff additions (skip deleted `-` lines!)
         for idx, line in enumerate(lines, start=1):
-            raw = line.strip()
-            if raw.startswith("+") and not raw.startswith("+++"):
-                raw = raw[1:].strip()
+            stripped_ln = line.strip()
+            if stripped_ln.startswith("-") and not stripped_ln.startswith("---"):
+                continue
+            raw = stripped_ln[1:].strip() if (stripped_ln.startswith("+") and not stripped_ln.startswith("+++")) else stripped_ln
 
             m = re.search(r'"([@a-zA-Z0-9_\-\/]+)"\s*:\s*"([^"]+)"', raw)
             if m:
                 pkg = m.group(1).lower()
                 ver = m.group(2)
                 clean_ver = re.sub(r"^[^\d]+", "", ver)
-                # Ignore metadata fields like scripts, name, version, main
-                if pkg not in ("name", "version", "main", "author", "license", "description"):
+                if pkg not in ("name", "version", "main", "author", "license", "description", "start", "build", "test"):
                     results.append(
                         DiscoveredDependency(
                             name=pkg,
@@ -497,14 +532,16 @@ class DependencyAuditor:
         return results
 
     def _parse_go_dependencies(self, content: str) -> List[DiscoveredDependency]:
-        """Extract Go dependencies from go.mod or diff lines."""
+        """Extract Go dependencies from go.mod or diff lines (skip deleted lines & replace LHS)."""
         results: List[DiscoveredDependency] = []
         for idx, line in enumerate(content.splitlines(), start=1):
-            raw = line.strip()
-            if raw.startswith("+") and not raw.startswith("+++"):
-                raw = raw[1:].strip()
+            stripped_ln = line.strip()
+            if (stripped_ln.startswith("-") and not stripped_ln.startswith("---")) or stripped_ln.startswith("//"):
+                continue
+            raw = stripped_ln[1:].strip() if (stripped_ln.startswith("+") and not stripped_ln.startswith("+++")) else stripped_ln
+            if "=>" in raw:
+                raw = raw.split("=>", 1)[1].strip()
 
-            # e.g. github.com/gin-gonic/gin v1.8.0 or require (...)
             m = re.search(r"^\s*(?:require\s+)?([a-zA-Z0-9_\-\.\/]+)\s+v?([0-9\.\w\-]+)", raw)
             if m:
                 pkg = m.group(1)
@@ -562,12 +599,13 @@ class DependencyAuditor:
         return results
 
     def _parse_cargo_dependencies(self, content: str) -> List[DiscoveredDependency]:
-        """Extract Rust dependencies from Cargo.toml."""
+        """Extract Rust dependencies from Cargo.toml, skipping deleted diff lines."""
         results: List[DiscoveredDependency] = []
         for idx, line in enumerate(content.splitlines(), start=1):
-            raw = line.strip()
-            if raw.startswith("+") and not raw.startswith("+++"):
-                raw = raw[1:].strip()
+            stripped_ln = line.strip()
+            if stripped_ln.startswith("-") and not stripped_ln.startswith("---"):
+                continue
+            raw = stripped_ln[1:].strip() if (stripped_ln.startswith("+") and not stripped_ln.startswith("+++")) else stripped_ln
 
             m = re.match(r"^([a-zA-Z0-9_\-]+)\s*=\s*\"([^\"]+)\"", raw)
             if m:
@@ -674,22 +712,31 @@ class DependencyAuditor:
             if lic_name:
                 # Redact BEFORE uppercasing so secrets/tokens embedded in license strings never leak!
                 safe_lic = (redact_snippet(lic_name) or lic_name).upper()
-                for bad_lic in RESTRICTIVE_LICENSES:
-                    if re.search(rf"(?<![A-Za-z0-9-]){re.escape(bad_lic)}(?![A-Za-z0-9-])", safe_lic):
-                        findings.append(
-                            DependencyFinding(
-                                package="project_manifest",
-                                installed_version=safe_lic,
-                                issue_type="license",
-                                cve_id=None,
-                                severity=FindingSeverity.HIGH,
-                                title=f"[License Policy Violation] Restrictive License Declared: {safe_lic}",
-                                description=f"Manifest declares '{safe_lic}'. Confirm compatibility with organizational licensing policy (automated indicator — not legal advice).",
-                                remediation="Consult legal counsel or consider a permissive license such as MIT or Apache-2.0.",
-                                line_number=None,
+                or_branches = [b.strip() for b in re.split(r"\s+OR\s+", safe_lic) if b.strip()]
+                has_permissive_branch = any(
+                    any(perm in br for perm in ("MIT", "APACHE-2.0", "BSD-", "ISC", "UNLICENSE", "CC0"))
+                    for br in or_branches
+                )
+                if not (len(or_branches) > 1 and has_permissive_branch):
+                    for bad_lic in RESTRICTIVE_LICENSES:
+                        if re.search(
+                            rf"(?<![A-Za-z0-9-]){re.escape(bad_lic)}(?:-(?:ONLY|OR-LATER))?(?![A-Za-z0-9-])",
+                            safe_lic,
+                        ):
+                            findings.append(
+                                DependencyFinding(
+                                    package="project_manifest",
+                                    installed_version=safe_lic,
+                                    issue_type="license",
+                                    cve_id=None,
+                                    severity=FindingSeverity.HIGH,
+                                    title=f"[License Policy Violation] Restrictive License Declared: {safe_lic}",
+                                    description=f"Manifest declares '{safe_lic}'. Confirm compatibility with organizational licensing policy (automated indicator — not legal advice).",
+                                    remediation="Consult legal counsel or consider a permissive license such as MIT or Apache-2.0.",
+                                    line_number=None,
+                                )
                             )
-                        )
-                        break
+                            break
 
         # Never leak credentials/tokens embedded in manifest fields, versions, or finding text
         for dep in discovered:

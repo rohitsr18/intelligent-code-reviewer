@@ -157,28 +157,16 @@ class RepoArchitecturalLinter:
         )
 
     def _extract_diff_files(self, diff_text: str) -> Dict[str, str]:
-        """Split a unified diff into a map of filename -> modified/added content."""
-        files: Dict[str, List[str]] = {}
-        current_file = None
-        diff_hdr_re = re.compile(r"^diff --git a/(.*?) b/(.*)$")
-
-        for line in diff_text.splitlines():
-            m = diff_hdr_re.match(line)
-            if m:
-                current_file = m.group(2).strip()
-                files[current_file] = []
-            elif line.startswith("+++ b/"):
-                current_file = line[6:].strip()
-                files.setdefault(current_file, [])
-            elif current_file:
-                if line.startswith("+") and not line.startswith("+++"):
-                    files[current_file].append(line[1:])
-                elif line.startswith(" "):
-                    files[current_file].append(line[1:])
-                elif not line.startswith(("-", "@@", "---", "index ")):
-                    files[current_file].append(line)
-
-        return {k: "\n".join(v) for k, v in files.items() if v}
+        """Split a unified diff cleanly using diff_utils (handles quoted paths, metadata headers, deletions)."""
+        from app.reviewer.diff_utils import extract_target_lines_with_numbers, split_unified_diff
+        files: Dict[str, str] = {}
+        for pf in split_unified_diff(diff_text):
+            if pf.is_deleted or not pf.display_path:
+                continue
+            target_lines = [ln for _, ln in extract_target_lines_with_numbers(pf.lines)]
+            if target_lines:
+                files[pf.display_path] = "\n".join(target_lines)
+        return files
 
     _CORE_INFRA_ALLOWLIST = {"config.py", "logging.py", "rate_limiter.py", "settings.py", "telemetry.py"}
 
@@ -192,12 +180,16 @@ class RepoArchitecturalLinter:
         if "." in basename and not basename.endswith(".py"):
             return findings
 
+        parts = [p for p in fname.split("/") if p]
+        dir_parts = set(parts[:-1])
+        is_test_path = "tests" in dir_parts or "test" in dir_parts
         is_core_layer = (
-            any(p in fname for p in ("core/", "domain/", "/domain/", "/core/", "entities/"))
+            not is_test_path
+            and bool(dir_parts & {"core", "domain", "entities"})
             and basename not in self._CORE_INFRA_ALLOWLIST
         )
-        is_service_layer = any(p in fname for p in ("services/", "service/", "use_cases/", "/service/"))
-        is_controller_layer = any(p in fname for p in ("api/", "routers/", "controllers/", "routes/"))
+        is_service_layer = not is_test_path and bool(dir_parts & {"services", "service", "use_cases"})
+        is_controller_layer = not is_test_path and bool(dir_parts & {"api", "routers", "controllers", "routes"})
 
         try:
             tree = ast.parse(code)
@@ -209,8 +201,13 @@ class RepoArchitecturalLinter:
                     imported_modules = []
                     if isinstance(node, ast.Import):
                         imported_modules = [a.name for a in node.names]
-                    elif isinstance(node, ast.ImportFrom) and node.module:
-                        imported_modules = [node.module]
+                    elif isinstance(node, ast.ImportFrom):
+                        base = node.module or ""
+                        if base:
+                            imported_modules.append(base)
+                        for a in node.names:
+                            if a.name != "*":
+                                imported_modules.append(f"{base}.{a.name}" if base else a.name)
 
                     lineno = getattr(node, "lineno", 1)
                     snippet = lines[lineno - 1].strip() if 1 <= lineno <= len(lines) else ""
