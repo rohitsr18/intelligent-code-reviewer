@@ -175,12 +175,13 @@ class _PythonASTTestVisitor(ast.NodeVisitor):
             duration = None
             if node.args and isinstance(node.args[0], ast.Constant):
                 duration = node.args[0].value
+            duration_label = "" if duration is None else str(duration)
             self.findings.append(
                 TestHealthFinding(
                     rule_id="TEST-FLAKY-SLEEP-001",
                     severity=FindingSeverity.MEDIUM,
                     title="Hardcoded Sleep Timer in Test Case",
-                    description=f"Using {call_name}({duration or ''}) in tests introduces flakiness and slows CI pipelines.",
+                    description=f"Using {call_name}({duration_label}) in tests introduces flakiness and slows CI pipelines.",
                     line_number=lineno,
                     code_snippet=snippet,
                     suggested_fix="Replace sleep with condition polling (e.g. wait_until), async event awaiting, or mocking.",
@@ -297,9 +298,10 @@ class TestHealthAuditor:
         if ext == "py":
             impacted.append(f"tests/test_{name_no_ext}.py")
             impacted.append(f"tests/{name_no_ext}_test.py")
-            if "app/" in clean_path:
-                sub = clean_path.replace("app/", "tests/test_")
-                impacted.append(sub)
+            if clean_path.startswith("app/"):
+                rel_dir = "/".join(clean_path.split("/")[1:-1])
+                if rel_dir:
+                    impacted.append(f"tests/{rel_dir}/test_{name_no_ext}.py")
 
         # JS / TS conventions
         elif ext in ("js", "jsx", "ts", "tsx"):
@@ -402,10 +404,19 @@ class TestHealthAuditor:
 
         for f_block in files[1:]:
             first_line = f_block.splitlines()[0]
-            path = first_line.split(" ")[0].strip()
-            if self.is_test_file(path, f_block):
+            m_path = re.match(r"^.*?\s+b/(.*)$", first_line)
+            path = m_path.group(1).strip() if m_path else first_line.split(" ")[0].strip()
+            # Extract added/context code lines so AST test checks actually run on unified diffs
+            clean_block_lines = [
+                ln[1:] if (ln.startswith("+") and not ln.startswith("+++")) else ln
+                for ln in f_block.splitlines()[1:]
+                if not (ln.startswith("-") and not ln.startswith("---"))
+                and not ln.startswith(("index ", "--- ", "+++ ", "@@ "))
+            ]
+            clean_block = "\n".join(clean_block_lines)
+            if self.is_test_file(path, clean_block):
                 modified_tests.append(path)
-                test_res = self.audit_code(f_block, filename=path)
+                test_res = self.audit_code(clean_block, filename=path)
                 all_findings.extend(test_res.findings)
             else:
                 modified_sources.append(path)

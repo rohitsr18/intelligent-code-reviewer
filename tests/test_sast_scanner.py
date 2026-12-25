@@ -239,3 +239,13 @@ def test_sast_catches_import_aliasing_and_ignores_js_relative_imports(scanner):
     js_import = "import { helper } from '../utils/helper';\n"
     res_js = scanner.scan(js_import, language="typescript", filename="app.ts")
     assert not any(f.rule_id == "SEC-GEN-PATH-001" for f in res_js.findings)
+
+
+def test_sast_review_findings_preserve_line_numbers(scanner):
+    code = "x = 1\ny = 2\nimport pickle\npickle.loads(data)\n"
+    res = scanner.scan(code, language="python")
+    rfs = res.to_review_findings()
+    assert len(rfs) == 1
+    assert rfs[0].line_start == 4
+    assert rfs[0].line_end == 4
+    assert rfs[0].rule_id == "SEC-PY-DESER-001"

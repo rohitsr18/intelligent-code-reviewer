@@ -236,14 +236,19 @@ class SchemaContractDriftDetector:
             return []
 
         for lineno, line in enumerate(lines, 1):
-            # In diffs, only check added lines or general lines
-            if line.startswith("- ") and not line.startswith("---"):
+            # In diffs, skip deleted lines (both '- ' and '-field')
+            if line.startswith("-") and not line.startswith("---"):
                 continue
 
             for pattern, rule_id, sev, c_type, comp, title, desc_tmpl, fix in self.DB_MIGRATION_PATTERNS:
-                if rule_id == "DRIFT-DB-NOT-NULL-NO-DEFAULT-001" and "server_default" in line.lower():
-                    continue
-                m = pattern.search(line)
+                if rule_id == "DRIFT-DB-NOT-NULL-NO-DEFAULT-001":
+                    # Check multiline window until closing ')' for server_default
+                    window = " ".join(lines[lineno - 1 : min(len(lines), lineno + 4)])
+                    if "server_default" in window.lower():
+                        continue
+                    m = pattern.search(window) if "op.add_column" in line.lower() else None
+                else:
+                    m = pattern.search(line)
                 if m:
                     groups = m.groups()
                     desc = desc_tmpl
@@ -317,12 +322,9 @@ class SchemaContractDriftDetector:
                     )
                 )
 
-            # 2. Track deleted and added model fields in diff
-            # E.g. -    user_id: str
-            # E.g. +    user_id: int
-            if line.startswith("- ") and not line.startswith("--- "):
+            # 2. Track deleted and added model fields in diff (handles both '- field' and '-field')
+            if line.startswith("-") and not line.startswith("---"):
                 content = line[1:].strip()
-                # Pattern: field_name: type [= ...]
                 m_field = re.match(r"^([a-zA-Z_][a-zA-Z0-9_]*)\s*:\s*([^=;#\n]+)(?:=.*)?$", content)
                 if m_field:
                     f_name = m_field.group(1).strip()
@@ -330,9 +332,8 @@ class SchemaContractDriftDetector:
                     if f_name not in ("self", "cls", "pass", "return"):
                         deleted_fields[f_name] = (lineno, f_type)
 
-            elif line.startswith("+ ") and not line.startswith("+++ "):
+            elif line.startswith("+") and not line.startswith("+++"):
                 content = line[1:].strip()
-                # Pattern: field_name: type [= ...]
                 m_field = re.match(r"^([a-zA-Z_][a-zA-Z0-9_]*)\s*:\s*([^=;#\n]+)(?:=(.*))?$", content)
                 if m_field:
                     f_name = m_field.group(1).strip()
@@ -375,10 +376,16 @@ class SchemaContractDriftDetector:
                     )
                 )
 
-        # Check for newly added required fields without defaults
+        # Check for newly added required fields without defaults (exact Optional/None type match)
         for f_name, (lineno, f_type, f_default) in added_fields.items():
             if f_name not in deleted_fields:
-                is_optional = "optional" in f_type.lower() or "none" in f_type.lower() or "union[" in f_type.lower() and "none" in f_type.lower()
+                is_optional = bool(
+                    re.search(r"(?:^|\b)(?:Optional|Nullable)\s*\[|\|\s*None\b|\bNone\s*\|", f_type)
+                    or (
+                        re.search(r"\bUnion\s*\[", f_type)
+                        and re.search(r"\bNone\b", f_type)
+                    )
+                )
                 has_default = f_default is not None and f_default.strip() not in ("...", "Field(...)")
                 if not is_optional and not has_default:
                     findings.append(

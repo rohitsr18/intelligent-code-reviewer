@@ -95,3 +95,27 @@ async def test_mock_engine_validates_fixes_end_to_end():
     perf_finding = next(f for f in result.findings if f.category == FindingCategory.PERFORMANCE)
     assert perf_finding.is_fix_valid is True
     assert "enumerate" in perf_finding.suggested_fix
+
+
+def test_comment_apostrophe_unified_diff_and_non_python_honesty(validator: FixValidator):
+    assert validator.validate_fix("# don't break\nx = 1\n", language="python").is_valid is True
+    diff_res = validator.validate_fix("--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-x=1\n+x=2", language="python")
+    assert diff_res.is_valid is True
+    assert diff_res.validation_method == "unified_diff"
+    js_res = validator.validate_fix("const x = 1;", language="javascript")
+    assert js_res.validation_method == "heuristic_delimiters"
+    assert js_res.syntax_confidence == 0.5
+    bad_json = validator.validate_and_sanitize_findings(
+        [
+            ReviewFinding(
+                category=FindingCategory.BUG,
+                severity=FindingSeverity.LOW,
+                title="Bad JSON",
+                description="Broken JSON",
+                suggested_fix="{bad: 1}",
+            )
+        ],
+        language="json",
+    )
+    assert bad_json[0].is_fix_valid is False
+    assert not bad_json[0].suggested_fix.startswith("#")

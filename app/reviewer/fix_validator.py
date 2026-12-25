@@ -1,17 +1,27 @@
 """AST Compilation and Syntax Dry-Run Fix Validator.
 
-Eliminates broken, non-compiling, or hallucinated AI refactoring suggestions.
-Performs deterministic AST parsing, delimiter balancing, and indentation verification
-on suggested code fixes before they are presented to developers or committed to PRs.
+Performs deterministic AST parsing (Python), JSON validation, unified-diff detection,
+and comment/triple-quote-aware delimiter balancing on suggested code fixes.
+Non-Python/non-JSON languages are honestly labeled as heuristic-checked rather than
+compiler-validated.
 """
 
 import ast
 import json
+import re
 import textwrap
 from typing import List, Optional, Tuple
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from app.reviewer.models import ReviewFinding
+
+_PY_BLOCK_HEADER_RE = re.compile(
+    r"^\s*(?:async\s+)?(?:def|class|if|elif|else|for|while|try|except|finally|with|match|case)\b.*:\s*$"
+)
+_SLASH_COMMENT_LANGS = {
+    "javascript", "js", "typescript", "ts", "go", "golang", "rust", "rs",
+    "java", "c", "cpp", "csharp", "cs", "kotlin", "swift", "php", "css",
+}
 
 
 class FixValidationResult(BaseModel):
@@ -19,158 +29,211 @@ class FixValidationResult(BaseModel):
     cleaned_fix: Optional[str] = None
     error_message: Optional[str] = None
     syntax_confidence: float = 1.0
+    validation_method: str = "ast"
 
 
 class FixValidator:
-    """Automated syntax compiler and dry-run validator for code suggestions."""
-
-    def __init__(self) -> None:
-        pass
+    """Automated syntax validator for suggested code fixes."""
 
     def validate_fix(self, fix_snippet: str, language: str = "python") -> FixValidationResult:
-        """Validates that a suggested code fix is syntactically sound and non-hallucinated."""
         if not fix_snippet or not fix_snippet.strip():
             return FixValidationResult(
                 is_valid=False,
                 cleaned_fix=None,
                 error_message="Empty suggested fix",
                 syntax_confidence=0.0,
+                validation_method="none",
             )
 
         lang = language.lower().strip()
         cleaned = fix_snippet.strip()
 
-        # Strip markdown fences if LLM accidentally wrapped the snippet in ```
+        # Strip markdown fences if wrapped in ```
         if cleaned.startswith("```"):
             lines = cleaned.splitlines()
-            if lines[0].startswith("```"):
+            if lines and lines[0].startswith("```"):
                 lines = lines[1:]
             if lines and lines[-1].strip() == "```":
                 lines = lines[:-1]
             cleaned = "\n".join(lines).strip()
 
-        # 1. Delimiter balance verification (universal check)
-        is_balanced, balance_err = self._check_delimiter_balance(cleaned)
+        # Recognize unified diff patches (do not pass patch headers to ast.parse)
+        if self._looks_like_unified_diff(cleaned):
+            return FixValidationResult(
+                is_valid=True,
+                cleaned_fix=cleaned,
+                error_message=None,
+                syntax_confidence=0.85,
+                validation_method="unified_diff",
+            )
+
+        # Comment- and triple-quote-aware delimiter check
+        is_balanced, balance_err = self._check_delimiter_balance(cleaned, language=lang)
         if not is_balanced:
             return FixValidationResult(
                 is_valid=False,
                 cleaned_fix=cleaned,
                 error_message=f"Syntax Error: Unbalanced delimiters ({balance_err})",
                 syntax_confidence=0.2,
+                validation_method="heuristic_delimiters",
             )
 
-        # 2. Language-specific deep compiler validation
         if lang in ("python", "py"):
             return self._validate_python_syntax(cleaned)
-        elif lang in ("json",):
+        if lang == "json":
             return self._validate_json_syntax(cleaned)
-        else:
-            # For languages where local native compiler isn't bundled (JS/TS/Go/Rust/C++),
-            # rely on delimiter integrity, non-hallucination checks, and token balance
-            return FixValidationResult(
-                is_valid=True,
-                cleaned_fix=cleaned,
-                error_message=None,
-                syntax_confidence=0.9,
-            )
+
+        # Honest confidence for languages without a bundled local compiler
+        return FixValidationResult(
+            is_valid=True,
+            cleaned_fix=cleaned,
+            error_message=None,
+            syntax_confidence=0.5,
+            validation_method="heuristic_delimiters",
+        )
+
+    def _looks_like_unified_diff(self, text: str) -> bool:
+        lines = text.splitlines()
+        has_hunk = any(ln.startswith("@@ ") for ln in lines)
+        has_hdr = any(ln.startswith(("--- ", "+++ ", "diff --git ")) for ln in lines)
+        return has_hunk or has_hdr
 
     def _validate_python_syntax(self, code: str) -> FixValidationResult:
-        """Verifies Python code compiles cleanly using the native AST compiler."""
-        # LLMs often suggest block headers like 'for i, item in enumerate(seq):' or 'if cond:'
-        # If the last non-empty line ends with ':', append 'pass' to complete the block for AST parse
         code_to_parse = code
-        stripped_lines = [l for l in code.splitlines() if l.strip()]
-        if stripped_lines and stripped_lines[-1].strip().endswith(":"):
+        non_empty = [l for l in code.splitlines() if l.strip() and not l.strip().startswith("#")]
+        if non_empty and _PY_BLOCK_HEADER_RE.match(non_empty[-1]):
             code_to_parse = code + "\n    pass"
 
-        # 1. Direct AST parse
         try:
             ast.parse(code_to_parse)
-            return FixValidationResult(is_valid=True, cleaned_fix=code, syntax_confidence=1.0)
+            return FixValidationResult(
+                is_valid=True, cleaned_fix=code, syntax_confidence=1.0, validation_method="ast"
+            )
         except SyntaxError:
             pass
 
-        # 2. Attempt dedenting (frequent LLM issue with indented blocks)
         dedented = textwrap.dedent(code_to_parse)
         try:
             ast.parse(dedented)
-            return FixValidationResult(is_valid=True, cleaned_fix=textwrap.dedent(code), syntax_confidence=0.95)
+            return FixValidationResult(
+                is_valid=True,
+                cleaned_fix=textwrap.dedent(code),
+                syntax_confidence=0.95,
+                validation_method="ast",
+            )
         except SyntaxError:
             pass
 
-        # 3. Attempt single expression wrapping (e.g. for dict or tuple snippets)
         try:
             ast.parse(f"dummy_assignment = (\n{dedented}\n)")
-            return FixValidationResult(is_valid=True, cleaned_fix=textwrap.dedent(code), syntax_confidence=0.9)
+            return FixValidationResult(
+                is_valid=True,
+                cleaned_fix=textwrap.dedent(code),
+                syntax_confidence=0.9,
+                validation_method="ast",
+            )
         except SyntaxError as e:
             return FixValidationResult(
                 is_valid=False,
                 cleaned_fix=code,
                 error_message=f"Python Syntax Compilation Error: {e.msg} at line {e.lineno}",
                 syntax_confidence=0.0,
+                validation_method="ast",
             )
 
     def _validate_json_syntax(self, code: str) -> FixValidationResult:
-        """Verifies JSON snippet parses without syntax errors."""
         try:
             json.loads(code)
-            return FixValidationResult(is_valid=True, cleaned_fix=code, syntax_confidence=1.0)
+            return FixValidationResult(
+                is_valid=True, cleaned_fix=code, syntax_confidence=1.0, validation_method="json"
+            )
         except Exception as e:
             return FixValidationResult(
                 is_valid=False,
                 cleaned_fix=code,
                 error_message=f"Invalid JSON: {e}",
                 syntax_confidence=0.0,
+                validation_method="json",
             )
 
-    def _check_delimiter_balance(self, code: str) -> Tuple[bool, Optional[str]]:
-        """Checks for unclosed parentheses, brackets, and braces while ignoring string literals."""
+    def _check_delimiter_balance(
+        self, code: str, language: str = "python"
+    ) -> Tuple[bool, Optional[str]]:
+        """Checks delimiter balance while properly skipping comments and triple-quoted strings."""
         stack: List[str] = []
         matching = {")": "(", "]": "[", "}": "{"}
+        uses_slash_comments = language in _SLASH_COMMENT_LANGS
+        uses_hash_comments = language in ("python", "py", "bash", "sh", "shell", "yaml", "yml", "ruby", "rb", "dockerfile")
 
-        in_single_quote = False
-        in_double_quote = False
-        escape_next = False
+        i = 0
+        n = len(code)
+        quote: Optional[str] = None
 
-        for idx, char in enumerate(code):
-            if escape_next:
-                escape_next = False
+        while i < n:
+            ch = code[i]
+            nxt = code[i : i + 2]
+
+            if quote is not None:
+                if ch == "\\":
+                    i += 2
+                    continue
+                if code.startswith(quote, i):
+                    i += len(quote)
+                    quote = None
+                    continue
+                i += 1
                 continue
 
-            if char == "\\":
-                escape_next = True
+            # Comments
+            if uses_hash_comments and ch == "#":
+                nl = code.find("\n", i)
+                i = n if nl == -1 else nl + 1
+                continue
+            if uses_slash_comments and nxt == "//":
+                nl = code.find("\n", i)
+                i = n if nl == -1 else nl + 1
+                continue
+            if uses_slash_comments and nxt == "/*":
+                end_c = code.find("*/", i + 2)
+                if end_c == -1:
+                    return False, "Unterminated block comment"
+                i = end_c + 2
                 continue
 
-            if char == "'" and not in_double_quote:
-                in_single_quote = not in_single_quote
+            # Triple-quoted strings
+            if code[i : i + 3] in ('"""', "'''"):
+                quote = code[i : i + 3]
+                i += 3
+                continue
+            if ch in ("'", '"', "`"):
+                quote = ch
+                i += 1
                 continue
 
-            if char == '"' and not in_single_quote:
-                in_double_quote = not in_double_quote
-                continue
-
-            if in_single_quote or in_double_quote:
-                continue
-
-            if char in matching.values():
-                stack.append(char)
-            elif char in matching:
-                if not stack or stack[-1] != matching[char]:
-                    return False, f"Unexpected closing '{char}' at position {idx}"
+            if ch in matching.values():
+                stack.append(ch)
+            elif ch in matching:
+                if not stack or stack[-1] != matching[ch]:
+                    return False, f"Unexpected closing '{char_repr(ch)}' at position {i}"
                 stack.pop()
+            i += 1
 
-        if in_single_quote or in_double_quote:
+        if quote is not None:
             return False, "Unterminated string literal"
-
         if stack:
             return False, f"Unclosed delimiter '{stack[-1]}'"
-
         return True, None
+
+    def _warning_prefix(self, language: str) -> str:
+        lang = language.lower().strip()
+        if lang in _SLASH_COMMENT_LANGS:
+            return "//"
+        return "#"
 
     def validate_and_sanitize_findings(
         self, findings: List[ReviewFinding], language: str = "python"
     ) -> List[ReviewFinding]:
-        """Dry-runs and validates fixes on all findings, annotating and filtering invalid code."""
+        prefix = self._warning_prefix(language)
         for finding in findings:
             if not finding.suggested_fix:
                 continue
@@ -179,9 +242,22 @@ class FixValidator:
             finding.is_fix_valid = val_res.is_valid
             if val_res.is_valid:
                 finding.suggested_fix = val_res.cleaned_fix
+                if val_res.validation_method == "heuristic_delimiters":
+                    finding.fix_validation_note = (
+                        f"Delimiter-checked only (no bundled compiler for {language})."
+                    )
             else:
                 finding.fix_validation_note = val_res.error_message
-                # Append warning to suggested fix so users aren't misled by hallucinated code
-                finding.suggested_fix = f"# [Dry-Run Warning: Code suggestion failed syntax check]\n# Error: {val_res.error_message}\n{finding.suggested_fix}"
-
+                if language.lower().strip() == "json":
+                    # Do not corrupt JSON snippets with comments
+                    continue
+                finding.suggested_fix = (
+                    f"{prefix} [Dry-Run Warning: Code suggestion failed syntax check]\n"
+                    f"{prefix} Error: {val_res.error_message}\n"
+                    f"{finding.suggested_fix}"
+                )
         return findings
+
+
+def char_repr(ch: str) -> str:
+    return ch

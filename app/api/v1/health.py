@@ -5,6 +5,7 @@ from app.core.config import get_settings
 router = APIRouter(tags=["Health"])
 
 
+@router.get("/health")
 @router.get("/health/live")
 async def liveness() -> Dict[str, str]:
     return {"status": "alive"}

@@ -157,6 +157,15 @@ class LanguageDetector:
         "dockerfile": [
             (r"^(FROM|RUN|COPY|ADD|ENTRYPOINT|CMD|ENV|EXPOSE)\s+", 5),
         ],
+        "yaml": [
+            (r"^[a-zA-Z_][a-zA-Z0-9_-]*:\s*(?:\S.*)?$", 2),
+            (r"^\s+-\s+\S+", 2),
+            (r"^---\s*$", 4),
+        ],
+        "css": [
+            (r"[.#a-zA-Z][a-zA-Z0-9_.\-#\s,>+~]*\{\s*[a-zA-Z-]+\s*:", 5),
+            (r"@(?:media|keyframes|import|layer)\b", 4),
+        ],
         "bash": [
             (r"^#!\s*\/bin\/(bash|sh|zsh)", 6),
             (r"\bif\s+\[\[?.*?\]\]?;\s*then\b", 4),
@@ -182,6 +191,8 @@ class LanguageDetector:
 
         if base in self.EXTENSION_MAP:
             return self.EXTENSION_MAP[base]
+        if base.startswith("dockerfile.") or base.endswith(".dockerfile"):
+            return "dockerfile"
 
         _, ext = os.path.splitext(base)
         if ext in self.EXTENSION_MAP:
@@ -210,7 +221,7 @@ class LanguageDetector:
                 return "python"
             if "node" in line_lower:
                 return "javascript"
-            if "bash" in line_lower or "sh" in line_lower or "zsh" in line_lower:
+            if any(tok in line_lower for tok in ("/bash", "/sh", "/zsh", " bash", " sh", " zsh")):
                 return "bash"
             if "ruby" in line_lower:
                 return "ruby"
