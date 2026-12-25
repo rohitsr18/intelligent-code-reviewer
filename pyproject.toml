@@ -35,6 +35,46 @@ markers = [
 line-length = 100
 target-version = "py311"
 
+[tool.ruff.lint]
+# Explicit rule set prevents future Ruff releases from breaking CI with new defaults.
+# UP006/UP007/UP017/UP035/UP045 are intentionally omitted to keep Python 3.9+ local dev compatibility.
+select = [
+    "E4",
+    "E7",
+    "E9",
+    "F",
+    "I",
+    "W",
+    "B",
+    "C4",
+    "EXE",
+    "FURB188",
+    "PIE810",
+    "RUF013",
+    "RUF019",
+    "RUF022",
+    "RUF059",
+    "SIM114",
+    "SIM115",
+    "UP011",
+    "UP012",
+]
+ignore = [
+    # zip(..., strict=...) requires Python 3.10+; keep Python 3.9+ local dev compatibility.
+    "B905",
+]
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = [
+    "app.auth.rbac.require_role",
+    "fastapi.Body",
+    "fastapi.Depends",
+    "fastapi.File",
+    "fastapi.Header",
+    "fastapi.Path",
+    "fastapi.Query",
+]
+
 [tool.black]
 line-length = 100
 target-version = ['py311']

@@ -1,8 +1,10 @@
-import pytest
 import json
 from unittest.mock import MagicMock
-from app.reviewer.engine import repair_truncated_json, GeminiReviewEngine
-from app.reviewer.models import ReviewAnalysisResult, FindingSeverity, FindingCategory
+
+import pytest
+
+from app.reviewer.engine import GeminiReviewEngine, repair_truncated_json
+from app.reviewer.models import FindingSeverity, ReviewAnalysisResult
 
 
 def test_repair_already_valid_json():
@@ -23,11 +25,11 @@ def test_repair_markdown_fenced_json():
 def test_repair_user_exact_truncated_json():
     """Reproduces and verifies fix for the user's reported EOF while parsing a string error."""
     truncated = (
-        '{\n'
+        "{\n"
         '  "overall_score": 70,\n'
         '  "summary": "Identified potential security risks",\n'
         '  "findings": [\n'
-        '    {\n'
+        "    {\n"
         '      "category": "security",\n'
         '      "severity": "critical",\n'
         '      "title": "Directory Traversal",\n'
@@ -80,11 +82,11 @@ async def test_gemini_review_engine_survives_truncated_json(monkeypatch):
 
     # Truncated response directly from upstream model
     mock_resp.text = (
-        '{\n'
+        "{\n"
         '  "overall_score": 75,\n'
         '  "summary": "Upstream model truncated output",\n'
         '  "findings": [\n'
-        '    {\n'
+        "    {\n"
         '      "category": "security",\n'
         '      "severity": "high",\n'
         '      "title": "Insecure Secret",\n'
@@ -124,4 +126,3 @@ def test_repair_partial_boolean_and_null_tokens():
     repaired = repair_truncated_json(truncated)
     parsed = json.loads(repaired)
     assert parsed["overall_score"] == 80
-

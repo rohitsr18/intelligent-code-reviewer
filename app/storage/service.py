@@ -1,16 +1,17 @@
 import logging
 import uuid
 from datetime import datetime, timezone
-from typing import Optional, List, Tuple, Dict, Any
-from app.storage.models import (
-    ReviewDocument,
-    ReviewSummaryItem,
-    DeveloperGrowthProfile,
-    ReviewSessionDocument,
-    SessionRevisionItem,
-    PaginatedReviewsResponse,
-)
+from typing import Any, Dict, Optional
+
 from app.storage.firestore import BaseFirestoreBackend, get_firestore_backend
+from app.storage.models import (
+    DeveloperGrowthProfile,
+    PaginatedReviewsResponse,
+    ReviewDocument,
+    ReviewSessionDocument,
+    ReviewSummaryItem,
+    SessionRevisionItem,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +59,9 @@ class StorageService:
                 redactions_count=len(doc.redactions),
                 risk_score=doc.risk_score,
                 is_safe_prompt=doc.is_safe_prompt,
-                overall_score=doc.analysis.get("overall_score") if isinstance(doc.analysis, dict) else None,
+                overall_score=(
+                    doc.analysis.get("overall_score") if isinstance(doc.analysis, dict) else None
+                ),
                 verdict=doc.analysis.get("verdict") if isinstance(doc.analysis, dict) else None,
                 rules_applied_count=doc.rules_applied_count,
                 feedback=doc.feedback,

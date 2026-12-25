@@ -41,18 +41,14 @@ def _load_view_template(view_name: str) -> str:
 
 
 # Single source of truth populated directly from sql/views/*.sql
-VIEW_DEFINITIONS: Dict[str, str] = {
-    name: _load_view_template(name) for name in VIEW_FILES
-}
+VIEW_DEFINITIONS: Dict[str, str] = {name: _load_view_template(name) for name in VIEW_FILES}
 
 
 def get_rendered_view_sql(view_name: str, project_id: str, dataset_id: str) -> str:
     _validate_view_identifiers(project_id, dataset_id)
     template = _load_view_template(view_name)
     return (
-        template.replace("{{project_id}}", project_id)
-        .replace("{{dataset_id}}", dataset_id)
-        .strip()
+        template.replace("{{project_id}}", project_id).replace("{{dataset_id}}", dataset_id).strip()
     )
 
 
@@ -82,7 +78,9 @@ def provision_looker_views(client: Any, project_id: str, dataset_id: str) -> Dic
                     results[view_name] = True
                     logger.info("Successfully updated BigQuery view %s", view_name)
                 except Exception as upd_err:
-                    logger.warning("Could not update view %s: %s", view_name, type(upd_err).__name__)
+                    logger.warning(
+                        "Could not update view %s: %s", view_name, type(upd_err).__name__
+                    )
                     results[view_name] = False
             else:
                 logger.warning("Could not provision view %s: %s", view_name, err_name)

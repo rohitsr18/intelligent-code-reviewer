@@ -2,7 +2,8 @@ import hashlib
 import re
 from datetime import datetime, timezone
 from enum import Enum
-from typing import List, Optional, Tuple, Dict, Any
+from typing import Any, Dict, List, Optional
+
 from pydantic import BaseModel, Field, field_validator
 
 _RULE_ID_RE = re.compile(r"^[A-Z0-9][A-Z0-9._-]{1,63}\Z")
@@ -35,7 +36,9 @@ class RuleSeverity(str, Enum):
 class HistoricalRule(BaseModel):
     rule_id: str = Field(..., description="Unique rule code, e.g. SEC-001 or PERF-PY-01")
     title: str = Field(..., description="Short summary of the rule")
-    language: str = Field(default="all", description="Target language: python, typescript, all, etc.")
+    language: str = Field(
+        default="all", description="Target language: python, typescript, all, etc."
+    )
     category: RuleCategory = Field(default=RuleCategory.ARCHITECTURE)
     severity: RuleSeverity = Field(default=RuleSeverity.MEDIUM)
     pattern_or_anti_pattern: str = Field(..., description="Description of anti-pattern to avoid")
@@ -117,4 +120,3 @@ class ReviewAnalyticsEvent(BaseModel):
             "matched_rule_ids": self.matched_rule_ids,
             "review_status": self.review_status,
         }
-

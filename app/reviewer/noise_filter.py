@@ -5,7 +5,13 @@ while never dropping distinct findings on long file paths or demoting substantiv
 """
 
 from typing import Dict, List, Optional, Tuple
-from app.reviewer.models import FindingCategory, FindingSeverity, ReviewAnalysisResult, ReviewFinding
+
+from app.reviewer.models import (
+    FindingCategory,
+    FindingSeverity,
+    ReviewAnalysisResult,
+    ReviewFinding,
+)
 
 
 class NoiseFilter:
@@ -56,10 +62,14 @@ class NoiseFilter:
 
     def deduplicate_findings(self, findings: List[ReviewFinding]) -> List[ReviewFinding]:
         """Deduplicates genuinely redundant findings preserving line range and rule IDs."""
-        seen: Dict[Tuple[Optional[int], Optional[int], FindingCategory, str, str], ReviewFinding] = {}
+        seen: Dict[
+            Tuple[Optional[int], Optional[int], FindingCategory, str, str], ReviewFinding
+        ] = {}
 
         for f in findings:
-            norm_title = "".join(ch for ch in f.title.lower() if ch.isalnum()) or f.title.strip().lower()
+            norm_title = (
+                "".join(ch for ch in f.title.lower() if ch.isalnum()) or f.title.strip().lower()
+            )
             key = (f.line_start, f.line_end, f.category, norm_title, f.rule_id or "")
 
             if key not in seen:

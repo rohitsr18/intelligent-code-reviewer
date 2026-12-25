@@ -1,7 +1,8 @@
 import pytest
-from app.reviewer.fix_validator import FixValidator, FixValidationResult
-from app.reviewer.models import ReviewFinding, FindingCategory, FindingSeverity
+
 from app.reviewer.engine import MockReviewEngine
+from app.reviewer.fix_validator import FixValidator
+from app.reviewer.models import FindingCategory, FindingSeverity, ReviewFinding
 
 
 @pytest.fixture
@@ -99,7 +100,9 @@ async def test_mock_engine_validates_fixes_end_to_end():
 
 def test_comment_apostrophe_unified_diff_and_non_python_honesty(validator: FixValidator):
     assert validator.validate_fix("# don't break\nx = 1\n", language="python").is_valid is True
-    diff_res = validator.validate_fix("--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-x=1\n+x=2", language="python")
+    diff_res = validator.validate_fix(
+        "--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-x=1\n+x=2", language="python"
+    )
     assert diff_res.is_valid is True
     assert diff_res.validation_method == "unified_diff"
     js_res = validator.validate_fix("const x = 1;", language="javascript")

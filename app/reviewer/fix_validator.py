@@ -11,6 +11,7 @@ import json
 import re
 import textwrap
 from typing import List, Optional, Tuple
+
 from pydantic import BaseModel
 
 from app.reviewer.diff_utils import is_unified_diff
@@ -20,13 +21,49 @@ _PY_BLOCK_HEADER_RE = re.compile(
     r"^\s*(?:async\s+)?(?:def|class|if|elif|else|for|while|try|except|finally|with|match|case)\b.*:\s*$"
 )
 _SLASH_COMMENT_LANGS = {
-    "javascript", "js", "mjs", "cjs", "jsx", "typescript", "ts", "mts", "cts", "tsx",
-    "go", "golang", "rust", "rs", "java", "c", "cpp", "c++", "csharp", "cs",
-    "kotlin", "kt", "swift", "php", "css", "scss",
+    "javascript",
+    "js",
+    "mjs",
+    "cjs",
+    "jsx",
+    "typescript",
+    "ts",
+    "mts",
+    "cts",
+    "tsx",
+    "go",
+    "golang",
+    "rust",
+    "rs",
+    "java",
+    "c",
+    "cpp",
+    "c++",
+    "csharp",
+    "cs",
+    "kotlin",
+    "kt",
+    "swift",
+    "php",
+    "css",
+    "scss",
 }
 _HASH_COMMENT_LANGS = {
-    "python", "python3", "py", "py3", "bash", "sh", "shell", "zsh",
-    "yaml", "yml", "ruby", "rb", "dockerfile", "toml", "ini",
+    "python",
+    "python3",
+    "py",
+    "py3",
+    "bash",
+    "sh",
+    "shell",
+    "zsh",
+    "yaml",
+    "yml",
+    "ruby",
+    "rb",
+    "dockerfile",
+    "toml",
+    "ini",
 }
 
 
@@ -134,7 +171,9 @@ class FixValidator:
             )
 
         code_to_parse = code
-        non_empty = [l for l in code.splitlines() if l.strip() and not l.strip().startswith("#")]
+        non_empty = [
+            ln for ln in code.splitlines() if ln.strip() and not ln.strip().startswith("#")
+        ]
         if non_empty and _PY_BLOCK_HEADER_RE.match(non_empty[-1]):
             last_indent = len(non_empty[-1]) - len(non_empty[-1].lstrip(" \t"))
             code_to_parse = code + "\n" + (" " * (last_indent + 4)) + "pass"
@@ -258,7 +297,12 @@ class FixValidator:
                 continue
 
             # Rust lifetimes (e.g. 'a, 'static) are NOT char literals
-            if is_rust and ch == "'" and i + 1 < n and (code[i + 1].isalpha() or code[i + 1] == "_"):
+            if (
+                is_rust
+                and ch == "'"
+                and i + 1 < n
+                and (code[i + 1].isalpha() or code[i + 1] == "_")
+            ):
                 j = i + 1
                 while j < n and (code[j].isalnum() or code[j] == "_"):
                     j += 1

@@ -14,6 +14,7 @@ import json
 import logging
 import re
 from typing import Dict, List, Optional, Set, Tuple
+
 from pydantic import BaseModel, Field
 
 from app.reviewer.models import FindingCategory, FindingSeverity, ReviewFinding
@@ -435,12 +436,15 @@ class DependencyAuditor:
             raw = line.strip()
             if raw.startswith("+") and not raw.startswith("+++"):
                 raw = raw[1:].strip()
-            if not raw or raw.startswith("#") or raw.startswith("-"):
+            if not raw or raw.startswith(("#", "-")):
                 continue
 
             # Support quoted pyproject.toml entries, extras `pkg[sec]==1.0`, and PEP 503 normalization
             candidate = raw.rstrip(",").strip().strip('"').strip("'")
-            m = re.match(r"^([a-zA-Z0-9_\-\.]+)(?:\[[^\]]*\])?\s*(===|==|>=|<=|~=|!=|>|<)\s*([0-9][0-9\.\w\-]*)", candidate)
+            m = re.match(
+                r"^([a-zA-Z0-9_\-\.]+)(?:\[[^\]]*\])?\s*(===|==|>=|<=|~=|!=|>|<)\s*([0-9][0-9\.\w\-]*)",
+                candidate,
+            )
             if m:
                 pkg_name = re.sub(r"[-_.]+", "-", m.group(1)).lower()
                 op = m.group(2)
@@ -488,7 +492,11 @@ class DependencyAuditor:
                 packages = data.get("packages", {})
                 if isinstance(packages, dict):
                     for pkg_path, meta in packages.items():
-                        if not isinstance(meta, dict) or not meta.get("version") or "node_modules/" not in pkg_path:
+                        if (
+                            not isinstance(meta, dict)
+                            or not meta.get("version")
+                            or "node_modules/" not in pkg_path
+                        ):
                             continue
                         pkg_name = pkg_path.rsplit("node_modules/", 1)[-1].lower()
                         ver_str = str(meta["version"])
@@ -511,14 +519,28 @@ class DependencyAuditor:
             stripped_ln = line.strip()
             if stripped_ln.startswith("-") and not stripped_ln.startswith("---"):
                 continue
-            raw = stripped_ln[1:].strip() if (stripped_ln.startswith("+") and not stripped_ln.startswith("+++")) else stripped_ln
+            raw = (
+                stripped_ln[1:].strip()
+                if (stripped_ln.startswith("+") and not stripped_ln.startswith("+++"))
+                else stripped_ln
+            )
 
             m = re.search(r'"([@a-zA-Z0-9_\-\/]+)"\s*:\s*"([^"]+)"', raw)
             if m:
                 pkg = m.group(1).lower()
                 ver = m.group(2)
                 clean_ver = re.sub(r"^[^\d]+", "", ver)
-                if pkg not in ("name", "version", "main", "author", "license", "description", "start", "build", "test"):
+                if pkg not in (
+                    "name",
+                    "version",
+                    "main",
+                    "author",
+                    "license",
+                    "description",
+                    "start",
+                    "build",
+                    "test",
+                ):
                     results.append(
                         DiscoveredDependency(
                             name=pkg,
@@ -536,9 +558,15 @@ class DependencyAuditor:
         results: List[DiscoveredDependency] = []
         for idx, line in enumerate(content.splitlines(), start=1):
             stripped_ln = line.strip()
-            if (stripped_ln.startswith("-") and not stripped_ln.startswith("---")) or stripped_ln.startswith("//"):
+            if (
+                stripped_ln.startswith("-") and not stripped_ln.startswith("---")
+            ) or stripped_ln.startswith("//"):
                 continue
-            raw = stripped_ln[1:].strip() if (stripped_ln.startswith("+") and not stripped_ln.startswith("+++")) else stripped_ln
+            raw = (
+                stripped_ln[1:].strip()
+                if (stripped_ln.startswith("+") and not stripped_ln.startswith("+++"))
+                else stripped_ln
+            )
             if "=>" in raw:
                 raw = raw.split("=>", 1)[1].strip()
 
@@ -605,7 +633,11 @@ class DependencyAuditor:
             stripped_ln = line.strip()
             if stripped_ln.startswith("-") and not stripped_ln.startswith("---"):
                 continue
-            raw = stripped_ln[1:].strip() if (stripped_ln.startswith("+") and not stripped_ln.startswith("+++")) else stripped_ln
+            raw = (
+                stripped_ln[1:].strip()
+                if (stripped_ln.startswith("+") and not stripped_ln.startswith("+++"))
+                else stripped_ln
+            )
 
             m = re.match(r"^([a-zA-Z0-9_\-]+)\s*=\s*\"([^\"]+)\"", raw)
             if m:
@@ -661,7 +693,9 @@ class DependencyAuditor:
         for dep in discovered:
             for adv in KNOWN_ADVISORIES:
                 if adv.ecosystem == dep.ecosystem and adv.package.lower() == dep.name.lower():
-                    if dep.parsed_version and _is_version_vulnerable(dep.parsed_version, adv.vulnerable_below):
+                    if dep.parsed_version and _is_version_vulnerable(
+                        dep.parsed_version, adv.vulnerable_below
+                    ):
                         findings.append(
                             DependencyFinding(
                                 package=dep.name,
@@ -714,7 +748,10 @@ class DependencyAuditor:
                 safe_lic = (redact_snippet(lic_name) or lic_name).upper()
                 or_branches = [b.strip() for b in re.split(r"\s+OR\s+", safe_lic) if b.strip()]
                 has_permissive_branch = any(
-                    any(perm in br for perm in ("MIT", "APACHE-2.0", "BSD-", "ISC", "UNLICENSE", "CC0"))
+                    any(
+                        perm in br
+                        for perm in ("MIT", "APACHE-2.0", "BSD-", "ISC", "UNLICENSE", "CC0")
+                    )
                     for br in or_branches
                 )
                 if not (len(or_branches) > 1 and has_permissive_branch):

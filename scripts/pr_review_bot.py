@@ -10,10 +10,10 @@ import argparse
 import html
 import json
 import os
-from pathlib import Path
 import re
 import subprocess
 import sys
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
 from urllib.parse import urlparse
 
@@ -21,11 +21,12 @@ _REPO_ROOT = str(Path(__file__).resolve().parent.parent)
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
-import httpx
-from app.reviewer.diff_pruner import DiffPruner
-from app.reviewer.diff_utils import split_lines_lf
-from app.reviewer.language_detector import LanguageDetector
-from app.security.sanitizer import CodeSanitizer
+import httpx  # noqa: E402
+
+from app.reviewer.diff_pruner import DiffPruner  # noqa: E402
+from app.reviewer.diff_utils import split_lines_lf  # noqa: E402
+from app.reviewer.language_detector import LanguageDetector  # noqa: E402
+from app.security.sanitizer import CodeSanitizer  # noqa: E402
 
 _MAX_GITHUB_COMMENT_CHARS = 65_536
 _GH_COMMENTS_PATH_RE = re.compile(r"^/repos/[^/]+/[^/]+/issues/\d+/comments\Z")
@@ -129,11 +130,14 @@ def get_git_diff(base_ref: Optional[str] = None, staged_only: bool = False) -> s
             ).strip()
             cmd.extend([f"{upstream}..HEAD"])
         except Exception:
-            has_parent = subprocess.run(
-                ["git", "rev-parse", "--verify", "HEAD~1"],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            ).returncode == 0
+            has_parent = (
+                subprocess.run(
+                    ["git", "rev-parse", "--verify", "HEAD~1"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                ).returncode
+                == 0
+            )
             if has_parent:
                 cmd.extend(["HEAD~1..HEAD"])
             else:
@@ -185,7 +189,11 @@ def analyze_diff_remotely(
             "Warning: Refusing plaintext HTTP REVIEWER_SERVICE_URL for non-loopback host; falling back to local mode.\n"
         )
         return None
-    if token and urlparse(safe_base_url).scheme.lower() != "https" and not _is_loopback_http(safe_base_url):
+    if (
+        token
+        and urlparse(safe_base_url).scheme.lower() != "https"
+        and not _is_loopback_http(safe_base_url)
+    ):
         sys.stderr.write("Warning: Refusing to transmit auth token over HTTP.\n")
         return None
 
@@ -220,9 +228,7 @@ def analyze_diff_locally(diff_text: str, language: str) -> Dict[str, Any]:
     """Offline analyzer scanning ONLY added lines in diffs so secret-removal PRs pass."""
     sanitizer = CodeSanitizer()
     lines = split_lines_lf(diff_text)
-    has_diff_markers = any(
-        ln.startswith(("diff --git ", "@@ ", "+++ ", "--- ")) for ln in lines
-    )
+    has_diff_markers = any(ln.startswith(("diff --git ", "@@ ", "+++ ", "--- ")) for ln in lines)
 
     added_entries: List[tuple] = []
     if has_diff_markers:
@@ -254,29 +260,33 @@ def analyze_diff_locally(diff_text: str, language: str) -> Dict[str, Any]:
             if r.line_number and 1 <= r.line_number <= len(added_entries)
             else r.line_number
         )
-        findings.append({
-            "category": "security",
-            "severity": "critical",
-            "title": f"Sensitive {r.secret_type} Detected",
-            "description": (
-                f"Added diff line contains sensitive {r.secret_type} at line {mapped_line}. "
-                "Secret was masked to prevent leakage."
-            ),
-            "suggested_fix": "# Store credentials in Secret Manager, never in source code.",
-            "line_start": mapped_line,
-        })
+        findings.append(
+            {
+                "category": "security",
+                "severity": "critical",
+                "title": f"Sensitive {r.secret_type} Detected",
+                "description": (
+                    f"Added diff line contains sensitive {r.secret_type} at line {mapped_line}. "
+                    "Secret was masked to prevent leakage."
+                ),
+                "suggested_fix": "# Store credentials in Secret Manager, never in source code.",
+                "line_start": mapped_line,
+            }
+        )
 
     for line_no, raw_code in added_entries:
         code_line = raw_code.strip()
         if "eval(" in code_line or "exec(" in code_line:
-            findings.append({
-                "category": "security",
-                "severity": "high",
-                "title": "Arbitrary Code Execution Risk",
-                "description": "Dynamic execution via eval() or exec() detected in added lines.",
-                "suggested_fix": "Use safe parsing (e.g. ast.literal_eval or json.loads).",
-                "line_start": line_no,
-            })
+            findings.append(
+                {
+                    "category": "security",
+                    "severity": "high",
+                    "title": "Arbitrary Code Execution Risk",
+                    "description": "Dynamic execution via eval() or exec() detected in added lines.",
+                    "suggested_fix": "Use safe parsing (e.g. ast.literal_eval or json.loads).",
+                    "line_start": line_no,
+                }
+            )
 
     has_critical = any(f["severity"] == "critical" for f in findings)
     overall_score = 45 if has_critical else 90 if not findings else 70
@@ -323,9 +333,7 @@ def format_markdown_pr_comment(review_data: Dict[str, Any]) -> str:
     status_label = (
         "Advisory: High Quality (Human Review Required)"
         if score >= 85
-        else "Needs Improvements"
-        if score >= 70
-        else "Blocked (Critical Issues)"
+        else "Needs Improvements" if score >= 70 else "Blocked (Critical Issues)"
     )
 
     md = [
@@ -337,38 +345,46 @@ def format_markdown_pr_comment(review_data: Dict[str, Any]) -> str:
     ]
 
     if redactions_count > 0:
-        md.extend([
-            "> [!CAUTION]",
-            f"> **Pre-LLM Data Leak Prevention Alert:** Detected and masked **{redactions_count} sensitive credentials** before external evaluation.",
-            "",
-        ])
+        md.extend(
+            [
+                "> [!CAUTION]",
+                f"> **Pre-LLM Data Leak Prevention Alert:** Detected and masked **{redactions_count} sensitive credentials** before external evaluation.",
+                "",
+            ]
+        )
 
     if analysis.get("is_truncated"):
-        md.extend([
-            "> [!WARNING]",
-            "> **Truncated Analysis Warning:** Upstream response reached token limits and may be incomplete.",
-            "",
-        ])
+        md.extend(
+            [
+                "> [!WARNING]",
+                "> **Truncated Analysis Warning:** Upstream response reached token limits and may be incomplete.",
+                "",
+            ]
+        )
 
     pruning = review_data.get("pruning_summary") or {}
     if isinstance(pruning, dict) and _safe_int(pruning.get("pruned_files_count"), 0) > 0:
         p_count = _safe_int(pruning.get("pruned_files_count"), 0)
         p_pct = _safe_float(pruning.get("reduction_percentage"), 0.0)
         p_tokens = _safe_int(pruning.get("tokens_saved_estimate"), 0)
-        md.extend([
-            "> [!NOTE]",
-            f"> **⚡ Token & Cost Optimizer:** Automatically pruned **{p_count} generated/lockfiles** ({p_pct}% diff reduction, saved ~{p_tokens:,} tokens).",
-            "",
-        ])
+        md.extend(
+            [
+                "> [!NOTE]",
+                f"> **⚡ Token & Cost Optimizer:** Automatically pruned **{p_count} generated/lockfiles** ({p_pct}% diff reduction, saved ~{p_tokens:,} tokens).",
+                "",
+            ]
+        )
 
     supply_chain_warnings = (
         pruning.get("supply_chain_warnings") if isinstance(pruning, dict) else None
     ) or []
     if supply_chain_warnings:
-        md.extend([
-            "> [!WARNING]",
-            f"> **Lockfile Supply-Chain Warnings ({len(supply_chain_warnings)}):**",
-        ])
+        md.extend(
+            [
+                "> [!WARNING]",
+                f"> **Lockfile Supply-Chain Warnings ({len(supply_chain_warnings)}):**",
+            ]
+        )
         for w in supply_chain_warnings[:10]:
             md.append(f"> - {_escape_md_text(w)}")
         md.append("")
@@ -377,11 +393,13 @@ def format_markdown_pr_comment(review_data: Dict[str, Any]) -> str:
     speedup = _safe_float(analysis.get("parallel_speedup_factor"), 1.0)
     fast_path_files = _safe_int(analysis.get("fast_path_files_count"), 0)
     if files_reviewed > 1:
-        md.extend([
-            "> [!TIP]",
-            f"> **⚡ Parallel Review & Fast-Path Triage:** Evaluated **{files_reviewed} files concurrently** ({fast_path_files} fast-pathed) achieving **~{speedup}x throughput speedup** over sequential review.",
-            "",
-        ])
+        md.extend(
+            [
+                "> [!TIP]",
+                f"> **⚡ Parallel Review & Fast-Path Triage:** Evaluated **{files_reviewed} files concurrently** ({fast_path_files} fast-pathed) achieving **~{speedup}x throughput speedup** over sequential review.",
+                "",
+            ]
+        )
 
     summary = _escape_md_text(analysis.get("summary", "Analysis completed."))
     md.extend(["### 📋 Summary", summary, ""])
@@ -394,7 +412,11 @@ def format_markdown_pr_comment(review_data: Dict[str, Any]) -> str:
             desc = _escape_md_text(f.get("description", ""))
             fix = f.get("suggested_fix")
             line = f.get("line_start")
-            loc_str = f" `Line {int(line)}`" if isinstance(line, int) and not isinstance(line, bool) else ""
+            loc_str = (
+                f" `Line {int(line)}`"
+                if isinstance(line, int) and not isinstance(line, bool)
+                else ""
+            )
 
             badge = "🚨" if sev == "CRITICAL" else "⚠️" if sev in ("HIGH", "MEDIUM") else "ℹ️"
             md.append(f"#### {badge} [{sev}] {title}{loc_str}")
@@ -404,25 +426,33 @@ def format_markdown_pr_comment(review_data: Dict[str, Any]) -> str:
                 md.append(_safe_code_fence(fix))
             md.append("")
     else:
-        md.extend([
-            "### ✅ No Critical Defects Found",
-            "This change adheres to automated code quality and security checks. Human review is still required before merging.",
-            "",
-        ])
+        md.extend(
+            [
+                "### ✅ No Critical Defects Found",
+                "This change adheres to automated code quality and security checks. Human review is still required before merging.",
+                "",
+            ]
+        )
 
     style_nits = analysis.get("style_nits") or []
     if style_nits:
-        md.extend([
-            "<details>",
-            f"<summary>🎨 <b>Style & Minor Suggestions ({len(style_nits)})</b> — Non-blocking</summary>",
-            "",
-        ])
+        md.extend(
+            [
+                "<details>",
+                f"<summary>🎨 <b>Style & Minor Suggestions ({len(style_nits)})</b> — Non-blocking</summary>",
+                "",
+            ]
+        )
         for nit in style_nits:
             title = _escape_md_text(nit.get("title", "Style recommendation"))
             desc = _escape_md_text(nit.get("description", ""))
             fix = nit.get("suggested_fix")
             line = nit.get("line_start")
-            loc_str = f" `Line {int(line)}`" if isinstance(line, int) and not isinstance(line, bool) else ""
+            loc_str = (
+                f" `Line {int(line)}`"
+                if isinstance(line, int) and not isinstance(line, bool)
+                else ""
+            )
             md.append(f"- **{title}**{loc_str}: {desc}")
             if fix:
                 md.append(f"  - *Suggested adjustment:* `{_escape_inline_code(str(fix).strip())}`")
@@ -440,7 +470,9 @@ def format_markdown_pr_comment(review_data: Dict[str, Any]) -> str:
         md.append("")
 
     md.append("---")
-    md.append("*Automated advisory report generated by Code Sarathi. Always perform human peer review.*")
+    md.append(
+        "*Automated advisory report generated by Code Sarathi. Always perform human peer review.*"
+    )
     return _truncate_comment("\n".join(md))
 
 
@@ -486,9 +518,20 @@ def post_github_pr_comment(comment_body: str) -> bool:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Automated Intelligent Code Reviewer Bot")
-    parser.add_argument("--mode", choices=["pr", "pre-push", "pre-commit", "local"], default="local", help="Review trigger mode")
-    parser.add_argument("--base-ref", default="origin/main", help="Base git reference to diff against in PR mode")
-    parser.add_argument("--service-url", default=os.environ.get("REVIEWER_SERVICE_URL", ""), help="Deployed Code Sarathi service URL")
+    parser.add_argument(
+        "--mode",
+        choices=["pr", "pre-push", "pre-commit", "local"],
+        default="local",
+        help="Review trigger mode",
+    )
+    parser.add_argument(
+        "--base-ref", default="origin/main", help="Base git reference to diff against in PR mode"
+    )
+    parser.add_argument(
+        "--service-url",
+        default=os.environ.get("REVIEWER_SERVICE_URL", ""),
+        help="Deployed Code Sarathi service URL",
+    )
     parser.add_argument(
         "--fail-on-critical",
         action=argparse.BooleanOptionalAction,
@@ -512,40 +555,50 @@ def main() -> int:
         print("ℹ️ All modified files were excluded as generated/lockfile/asset files.")
         return 0
 
-    local_pruning_summary = {
-        "pruned_files_count": pruned_res.pruned_files_count,
-        "reviewed_files_count": pruned_res.reviewed_files_count,
-        "tokens_saved_estimate": pruned_res.estimated_tokens_saved,
-        "reduction_percentage": pruned_res.reduction_percentage,
-        "supply_chain_warnings": pruned_res.supply_chain_warnings,
-    } if pruned_res.pruned_files_count > 0 else None
+    local_pruning_summary = (
+        {
+            "pruned_files_count": pruned_res.pruned_files_count,
+            "reviewed_files_count": pruned_res.reviewed_files_count,
+            "tokens_saved_estimate": pruned_res.estimated_tokens_saved,
+            "reduction_percentage": pruned_res.reduction_percentage,
+            "supply_chain_warnings": pruned_res.supply_chain_warnings,
+        }
+        if pruned_res.pruned_files_count > 0
+        else None
+    )
 
     language = detect_language_from_diff(diff_to_analyze) if diff_to_analyze else "text"
     repo_name = os.environ.get("GITHUB_REPOSITORY", "intelligent-code-reviewer")
-    print(f"🔍 Analyzing diff ({diff_to_analyze.count(chr(10)) + 1 if diff_to_analyze else 0} lines, detected {language})...")
+    print(
+        f"🔍 Analyzing diff ({diff_to_analyze.count(chr(10)) + 1 if diff_to_analyze else 0} lines, detected {language})..."
+    )
 
     review_data = None
     if args.service_url and diff_to_analyze:
         review_data = analyze_diff_remotely(args.service_url, diff_to_analyze, language, repo_name)
     if not review_data:
-        review_data = analyze_diff_locally(diff_to_analyze, language) if diff_to_analyze else {
-            "review_id": "local-supply-chain-only",
-            "redactions_count": 0,
-            "analysis": {
-                "overall_score": 65 if pruned_res.supply_chain_warnings else 100,
-                "summary": "All files were excluded as generated/lockfile/asset files.",
-                "findings": [
-                    {
-                        "category": "security",
-                        "severity": "high",
-                        "title": "Lockfile Supply-Chain Warning",
-                        "description": warn,
-                    }
-                    for warn in pruned_res.supply_chain_warnings
-                ],
-                "model_used": "diff-pruner-fast-path",
-            },
-        }
+        review_data = (
+            analyze_diff_locally(diff_to_analyze, language)
+            if diff_to_analyze
+            else {
+                "review_id": "local-supply-chain-only",
+                "redactions_count": 0,
+                "analysis": {
+                    "overall_score": 65 if pruned_res.supply_chain_warnings else 100,
+                    "summary": "All files were excluded as generated/lockfile/asset files.",
+                    "findings": [
+                        {
+                            "category": "security",
+                            "severity": "high",
+                            "title": "Lockfile Supply-Chain Warning",
+                            "description": warn,
+                        }
+                        for warn in pruned_res.supply_chain_warnings
+                    ],
+                    "model_used": "diff-pruner-fast-path",
+                },
+            }
+        )
 
     if local_pruning_summary:
         existing_ps = review_data.get("pruning_summary")
@@ -567,7 +620,9 @@ def main() -> int:
     has_critical = any(str(f.get("severity", "")).lower() == "critical" for f in findings)
 
     if has_critical and args.fail_on_critical:
-        sys.stderr.write("❌ Review Quality Gate Failed: Critical security or defect issues detected.\n")
+        sys.stderr.write(
+            "❌ Review Quality Gate Failed: Critical security or defect issues detected.\n"
+        )
         return 1
 
     print("✅ Quality Gate Passed.")

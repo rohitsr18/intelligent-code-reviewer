@@ -48,12 +48,24 @@ class GoogleVertexTuningBackend(BaseVertexTuningBackend):
             project=self.settings.gcp_project_id,
             location=self.settings.gcp_location,
         )
+        adapter_size_map = {
+            1: types.AdapterSize.ADAPTER_SIZE_ONE,
+            2: types.AdapterSize.ADAPTER_SIZE_TWO,
+            4: types.AdapterSize.ADAPTER_SIZE_FOUR,
+            8: types.AdapterSize.ADAPTER_SIZE_EIGHT,
+            16: types.AdapterSize.ADAPTER_SIZE_SIXTEEN,
+            32: types.AdapterSize.ADAPTER_SIZE_THIRTY_TWO,
+        }
+        adapter_size = adapter_size_map.get(req.adapter_size)
+        if adapter_size is None:
+            raise ValueError(f"Unsupported Vertex AI adapter_size: {req.adapter_size}")
+
         job = client.tunings.tune(
             base_model=req.base_model,
             training_dataset=types.TuningDataset(gcs_uri=req.gcs_dataset_uri),
             config=types.CreateTuningJobConfig(
                 epoch_count=req.epochs,
-                adapter_size=f"ADAPTER_SIZE_{req.adapter_size}",
+                adapter_size=adapter_size,
                 tuned_model_display_name=req.display_name,
             ),
         )

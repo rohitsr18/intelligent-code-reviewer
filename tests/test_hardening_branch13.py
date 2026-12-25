@@ -1,7 +1,9 @@
 """Targeted tests for Branch 13: LLMReviewOutput schema, style_nits promotion, cache safety, JSON repair, MockReviewEngine."""
 
 import json
+
 import pytest
+
 from app.reviewer.engine import (
     GeminiReviewEngine,
     MockReviewEngine,
@@ -24,13 +26,24 @@ from app.reviewer.noise_filter import NoiseFilter
 def test_llm_review_output_excludes_server_fields_and_additional_properties():
     schema = LLMReviewOutput.model_json_schema()
     props = schema["properties"]
-    for forbidden in ("style_nits", "is_fallback", "is_truncated", "truncation_warning", "noise_reduction_applied"):
+    for forbidden in (
+        "style_nits",
+        "is_fallback",
+        "is_truncated",
+        "truncation_warning",
+        "noise_reduction_applied",
+    ):
         assert forbidden not in props
     assert "additionalProperties" not in json.dumps(schema["$defs"]["CategoryScores"])
     assert is_valid_gemini_model("gemini-2.5-flash-evil") is False
     assert is_valid_gemini_model("gemini-2.5-flash-001") is True
-    assert GrowthTip(topic="X", advice="Y", learning_resource="javascript:alert(1)").learning_resource is None
-    assert GrowthTip(topic="X", advice="Y", learning_resource="https://docs.python.org/3/").learning_resource.startswith("https://")
+    assert (
+        GrowthTip(topic="X", advice="Y", learning_resource="javascript:alert(1)").learning_resource
+        is None
+    )
+    assert GrowthTip(
+        topic="X", advice="Y", learning_resource="https://docs.python.org/3/"
+    ).learning_resource.startswith("https://")
 
 
 def test_noise_filter_promotes_critical_security_from_style_nits():
@@ -121,7 +134,9 @@ async def test_gemini_client_none_never_poisons_cache(monkeypatch):
 
 
 def test_repair_truncated_json_edge_cases():
-    r1, ok1 = repair_truncated_json_with_status('```JSON\n{"overall_score": 80, "summary": "ok"}\n```')
+    r1, ok1 = repair_truncated_json_with_status(
+        '```JSON\n{"overall_score": 80, "summary": "ok"}\n```'
+    )
     assert json.loads(r1)["overall_score"] == 80
     assert ok1 is False
 
@@ -131,7 +146,9 @@ def test_repair_truncated_json_edge_cases():
     r3, ok3 = repair_truncated_json_with_status('{"overall_score": 80, "summary": "ok", "fin')
     assert ok3 is True and json.loads(r3)["overall_score"] == 80
 
-    r4, ok4 = repair_truncated_json_with_status('{"overall_score": 80, "summary": "ok", "flag": fals')
+    r4, ok4 = repair_truncated_json_with_status(
+        '{"overall_score": 80, "summary": "ok", "flag": fals'
+    )
     assert ok4 is True and "flag" not in json.loads(r4)
 
     r5, ok5 = repair_truncated_json_with_status('{"overall_score": 80, "summary": "code ```')

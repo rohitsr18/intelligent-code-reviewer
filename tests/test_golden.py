@@ -24,7 +24,9 @@ def _contrast(c1: str, c2: str) -> float:
 
 
 def _extract_css_tokens(css: str) -> dict:
-    return {m.group(1): m.group(2).strip() for m in re.finditer(r"(--[a-z0-9-]+)\s*:\s*([^;]+);", css)}
+    return {
+        m.group(1): m.group(2).strip() for m in re.finditer(r"(--[a-z0-9-]+)\s*:\s*([^;]+);", css)
+    }
 
 
 @pytest.mark.golden
@@ -35,15 +37,28 @@ def test_golden_theme_tokens_and_wcag_contrast():
 
     assert f"color-scheme: {baseline['theme']['color_scheme']};" in css
     for name, expected in baseline["theme"]["tokens"].items():
-        assert tokens.get(name) == expected, f"Golden token drift for {name}: got {tokens.get(name)!r}, expected {expected!r}"
+        assert (
+            tokens.get(name) == expected
+        ), f"Golden token drift for {name}: got {tokens.get(name)!r}, expected {expected!r}"
 
     mins = baseline["theme"]["min_contrast"]
-    assert _contrast(tokens["--text-primary"], tokens["--bg-surface"]) >= mins["text_primary_on_surface"]
-    assert _contrast(tokens["--text-muted"], tokens["--bg-elevated"]) >= mins["text_muted_on_elevated"]
+    assert (
+        _contrast(tokens["--text-primary"], tokens["--bg-surface"])
+        >= mins["text_primary_on_surface"]
+    )
+    assert (
+        _contrast(tokens["--text-muted"], tokens["--bg-elevated"]) >= mins["text_muted_on_elevated"]
+    )
     assert _contrast("#ffffff", tokens["--accent-strong"]) >= mins["btn_primary_on_strong"]
     assert _contrast("#ffffff", tokens["--accent-hover"]) >= mins["btn_primary_on_hover"]
-    assert _contrast(tokens["--border-subtle"], tokens["--bg-elevated"]) >= mins["border_subtle_on_elevated"]
-    assert _contrast(tokens["--border-strong"], tokens["--bg-elevated"]) >= mins["border_strong_on_elevated"]
+    assert (
+        _contrast(tokens["--border-subtle"], tokens["--bg-elevated"])
+        >= mins["border_subtle_on_elevated"]
+    )
+    assert (
+        _contrast(tokens["--border-strong"], tokens["--bg-elevated"])
+        >= mins["border_strong_on_elevated"]
+    )
 
 
 @pytest.mark.golden

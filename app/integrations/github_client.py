@@ -33,9 +33,7 @@ class GitHubAppClient:
     ) -> None:
         self.app_id = app_id
         self._private_key_pem = private_key_pem
-        self.api_base_url = validate_scm_base_url(
-            api_base_url, allowed_hosts or ["api.github.com"]
-        )
+        self.api_base_url = validate_scm_base_url(api_base_url, allowed_hosts or ["api.github.com"])
         self.timeout_seconds = timeout_seconds
         self._transport = transport
         self._token_lock = threading.Lock()
@@ -171,7 +169,9 @@ class GitHubAppClient:
             ref_url = f"{self.api_base_url}/repos/{safe_repo}/git/ref/heads/{base_branch}"
             ref_resp = await client.get(ref_url, headers=self._headers(token))
             if ref_resp.status_code != 200:
-                raise RuntimeError(f"Failed to read base ref '{base_branch}' (HTTP {ref_resp.status_code})")
+                raise RuntimeError(
+                    f"Failed to read base ref '{base_branch}' (HTTP {ref_resp.status_code})"
+                )
             base_sha = ref_resp.json()["object"]["sha"]
 
             # 2. Create isolated feature branch
@@ -182,7 +182,9 @@ class GitHubAppClient:
                 headers=self._headers(token),
             )
             if create_resp.status_code not in (200, 201):
-                raise RuntimeError(f"Failed to create branch '{new_branch}' (HTTP {create_resp.status_code})")
+                raise RuntimeError(
+                    f"Failed to create branch '{new_branch}' (HTTP {create_resp.status_code})"
+                )
 
             # 3. Update each file on the new branch
             for path, content in files.items():
@@ -203,9 +205,7 @@ class GitHubAppClient:
                     content_url, json=put_payload, headers=self._headers(token)
                 )
                 if put_resp.status_code not in (200, 201):
-                    raise RuntimeError(
-                        f"Failed to commit '{path}' (HTTP {put_resp.status_code})"
-                    )
+                    raise RuntimeError(f"Failed to commit '{path}' (HTTP {put_resp.status_code})")
 
             # 4. Open Draft Pull Request (never auto-merged)
             pr_url = f"{self.api_base_url}/repos/{safe_repo}/pulls"

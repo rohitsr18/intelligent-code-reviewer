@@ -27,7 +27,9 @@ def _validate_target_url(raw_url: str) -> str:
     host = (parsed.hostname or "").lower()
     is_loopback = host in ("localhost", "127.0.0.1", "::1")
     if parsed.scheme.lower() != "https" and not (parsed.scheme.lower() == "http" and is_loopback):
-        raise ValueError("Canary target URL must use https:// (http:// permitted only on loopback).")
+        raise ValueError(
+            "Canary target URL must use https:// (http:// permitted only on loopback)."
+        )
     return raw_url.strip().rstrip("/")
 
 
@@ -60,7 +62,9 @@ def run_canary_checks(
                 body = resp.json()
                 if body.get("status") != "ready":
                     errors += 1
-                    failures.append(f"Probe {idx + 1}: status={body.get('status')!r} (expected 'ready')")
+                    failures.append(
+                        f"Probe {idx + 1}: status={body.get('status')!r} (expected 'ready')"
+                    )
                 if idx == 0:
                     lower_hdrs = {k.lower(): v for k, v in resp.headers.items()}
                     for req_hdr in REQUIRED_SECURITY_HEADERS:
@@ -87,11 +91,16 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Code Sarathi Canary Rollout Verifier")
     parser.add_argument("--url", required=True, help="Canary revision HTTPS base URL")
     parser.add_argument("--probes", type=int, default=5, help="Number of readiness probes")
-    parser.add_argument("--max-p95-ms", type=float, default=1500.0, help="Max allowed p95 latency (ms)")
-    parser.add_argument("--max-error-rate", type=float, default=0.0, help="Max allowed error ratio (0.0-1.0)")
+    parser.add_argument(
+        "--max-p95-ms", type=float, default=1500.0, help="Max allowed p95 latency (ms)"
+    )
+    parser.add_argument(
+        "--max-error-rate", type=float, default=0.0, help="Max allowed error ratio (0.0-1.0)"
+    )
     args = parser.parse_args()
 
     import os
+
     token = os.environ.get("CANARY_AUTH_TOKEN")
     passed, failures = run_canary_checks(
         args.url,
@@ -103,7 +112,9 @@ def main() -> int:
     if passed:
         print(f"CANARY PASSED ({args.probes} probes healthy, headers & latency within budget).")
         return 0
-    sys.stderr.write("CANARY FAILED — abort promotion / roll back traffic:\n- " + "\n- ".join(failures) + "\n")
+    sys.stderr.write(
+        "CANARY FAILED — abort promotion / roll back traffic:\n- " + "\n- ".join(failures) + "\n"
+    )
     return 1
 
 

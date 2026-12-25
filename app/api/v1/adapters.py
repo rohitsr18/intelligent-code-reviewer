@@ -49,7 +49,7 @@ async def build_adapter_dataset(
     try:
         return service.build_dataset(req)
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
 @router.post(
@@ -66,9 +66,11 @@ async def start_adapter_tuning_job(
     try:
         return await service.start_tuning_job(req=req, actor_user_id=user.user_id)
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     except RuntimeError as exc:
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+        ) from exc
 
 
 @router.post(
@@ -85,8 +87,10 @@ async def evaluate_adapter(
 ) -> EnterpriseAdapterRecord:
     try:
         return service.evaluate(adapter_id, metrics)
-    except KeyError:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Adapter not found")
+    except KeyError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Adapter not found"
+        ) from exc
 
 
 @router.post(
@@ -102,10 +106,12 @@ async def promote_adapter(
 ) -> EnterpriseAdapterRecord:
     try:
         return service.promote(adapter_id, approver_user_id=user.user_id)
-    except KeyError:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Adapter not found")
+    except KeyError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Adapter not found"
+        ) from exc
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
 
 @router.post(
@@ -121,5 +127,7 @@ async def rollback_adapter(
 ) -> EnterpriseAdapterRecord:
     try:
         return service.rollback(adapter_id, actor_user_id=user.user_id)
-    except KeyError:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Adapter not found")
+    except KeyError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Adapter not found"
+        ) from exc

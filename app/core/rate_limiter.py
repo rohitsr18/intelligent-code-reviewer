@@ -2,7 +2,9 @@ import threading
 import time
 from collections import OrderedDict
 from typing import List
+
 from fastapi import Depends, HTTPException, Request, status
+
 from app.auth.iap import get_current_user
 from app.auth.models import AuthenticatedUser
 from app.core.config import get_settings
@@ -23,7 +25,9 @@ class SimpleRateLimiter:
 
     def _evict_expired(self, cutoff: float) -> None:
         stale_keys = [
-            k for k, timestamps in self._history.items() if not timestamps or timestamps[-1] <= cutoff
+            k
+            for k, timestamps in self._history.items()
+            if not timestamps or timestamps[-1] <= cutoff
         ]
         for k in stale_keys:
             self._history.pop(k, None)

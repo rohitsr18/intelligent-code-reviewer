@@ -6,12 +6,15 @@ from httpx import AsyncClient
 
 from app.api.v1.autofix import get_auto_pr_agent
 from app.autofix.agent import AutoPRAgent
-from app.autofix.models import AutoPRCreateRequest, AutoPRStatus
-from app.autofix.patch_builder import build_verified_patches, validate_branch_name, validate_safe_patch_path
+from app.autofix.models import AutoPRStatus
+from app.autofix.patch_builder import (
+    build_verified_patches,
+    validate_branch_name,
+    validate_safe_patch_path,
+)
 from app.core.config import Settings
 from app.integrations.github_client import GitHubAppClient
 from app.integrations.gitlab_client import GitLabClient
-from app.integrations.models import SCMProvider
 from app.integrations.service import IntegrationService
 from app.main import app
 from app.reviewer.models import FindingCategory, FindingSeverity, ReviewFinding
@@ -51,11 +54,7 @@ def test_patch_path_and_branch_validators():
 
 
 def test_build_verified_patches_enforces_all_safety_gates():
-    original_py = (
-        "import ast\n"
-        "def parse(raw):\n"
-        "    return eval(raw)\n"
-    )
+    original_py = "import ast\n" "def parse(raw):\n" "    return eval(raw)\n"
     findings = [
         # Eligible AST-verified fix
         ReviewFinding(
@@ -238,7 +237,11 @@ async def test_autofix_api_rbac_dry_run_and_draft_pr_creation(async_client: Asyn
             "review_id": "rev-autofix-001",
             "dry_run": True,
         },
-        headers={"x-mock-user-role": "engineer", "x-mock-user-email": "owner@company.com", "x-mock-user-id": "u-owner-af"},
+        headers={
+            "x-mock-user-role": "engineer",
+            "x-mock-user-email": "owner@company.com",
+            "x-mock-user-id": "u-owner-af",
+        },
     )
     assert create_forb.status_code == 403
 
@@ -293,23 +296,32 @@ async def test_autofix_api_rbac_dry_run_and_draft_pr_creation(async_client: Asyn
             return httpx.Response(200, json={"content": {}})
         if request.url.path.endswith("/pulls"):
             import json as _json
+
             captured_gh["body"] = _json.loads(request.content.decode())
-            return httpx.Response(201, json={"html_url": "https://github.com/org/repo/pull/42", "number": 42})
+            return httpx.Response(
+                201, json={"html_url": "https://github.com/org/repo/pull/42", "number": 42}
+            )
         return httpx.Response(404)
 
     def gl_handler(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/repository/commits"):
             return httpx.Response(201, json={"id": "c1"})
         if request.url.path.endswith("/merge_requests"):
-            return httpx.Response(201, json={"web_url": "https://gitlab.com/org/repo/-/merge_requests/9", "iid": 9})
+            return httpx.Response(
+                201, json={"web_url": "https://gitlab.com/org/repo/-/merge_requests/9", "iid": 9}
+            )
         return httpx.Response(404)
 
     svc = IntegrationService(
         settings=cfg,
-        github_client=GitHubAppClient(app_id="1", private_key_pem=pem, transport=httpx.MockTransport(gh_handler)),
+        github_client=GitHubAppClient(
+            app_id="1", private_key_pem=pem, transport=httpx.MockTransport(gh_handler)
+        ),
         gitlab_client=GitLabClient(access_token="gl", transport=httpx.MockTransport(gl_handler)),
     )
-    app.dependency_overrides[get_auto_pr_agent] = lambda: AutoPRAgent(settings=cfg, integration_service=svc)
+    app.dependency_overrides[get_auto_pr_agent] = lambda: AutoPRAgent(
+        settings=cfg, integration_service=svc
+    )
     try:
         # Unallowlisted repo rejected (403)
         unallowed = await async_client.post(

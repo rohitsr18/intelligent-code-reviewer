@@ -2,6 +2,7 @@ import json
 import logging
 import sys
 from typing import Any, Dict, Optional, Set
+
 from app.security.sanitizer import CodeSanitizer
 
 _SENSITIVE_LABEL_KEYS = (
@@ -31,6 +32,7 @@ _SENSITIVE_LABEL_KEYS = (
 def _get_log_sanitizer() -> CodeSanitizer:
     try:
         from app.core.config import get_settings
+
         threshold = float(get_settings().entropy_threshold)
     except Exception:
         threshold = 4.5

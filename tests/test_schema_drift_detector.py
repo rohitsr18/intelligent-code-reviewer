@@ -4,7 +4,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
-from app.reviewer.models import FindingSeverity
 from app.reviewer.schema_drift_detector import SchemaContractDriftDetector
 
 
@@ -198,4 +197,3 @@ def test_unindented_diff_and_non_optional_substring_regression(detector):
     rule_ids = {f.rule_id for f in report.findings}
     assert "DRIFT-API-TYPE-MUTATION-001" in rule_ids
     assert "DRIFT-API-REQUIRED-FIELD-NO-DEFAULT-001" in rule_ids
-

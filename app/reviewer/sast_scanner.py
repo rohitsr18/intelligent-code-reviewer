@@ -16,7 +16,8 @@ Performs deterministic static analysis and AST traversal to detect high-risk vul
 import ast
 import logging
 import re
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Dict, List, Optional
+
 from pydantic import BaseModel, Field
 
 from app.reviewer.models import FindingCategory, FindingSeverity, ReviewFinding
@@ -138,8 +139,19 @@ class _PythonASTSecurityVisitor(ast.NodeVisitor):
         lineno = getattr(node, "lineno", None)
 
         # 1. SQL Injection Checks (exact method allowlist to eliminate withdraw/draw/df.filter FPs)
-        sql_method_suffixes = (".execute", ".executemany", ".executescript", ".raw", ".exec_driver_sql")
-        is_sql_call = func_name in ("execute", "executemany", "executescript", "exec_driver_sql") or func_name.endswith(sql_method_suffixes)
+        sql_method_suffixes = (
+            ".execute",
+            ".executemany",
+            ".executescript",
+            ".raw",
+            ".exec_driver_sql",
+        )
+        is_sql_call = func_name in (
+            "execute",
+            "executemany",
+            "executescript",
+            "exec_driver_sql",
+        ) or func_name.endswith(sql_method_suffixes)
         if is_sql_call:
             sql_arg = node.args[0] if node.args else None
             if sql_arg is None:
@@ -150,14 +162,25 @@ class _PythonASTSecurityVisitor(ast.NodeVisitor):
             # Unwrap SQLAlchemy text(...)
             if (
                 isinstance(sql_arg, ast.Call)
-                and self._resolve_alias(self._get_call_name(sql_arg.func)) in ("text", "sqlalchemy.text")
+                and self._resolve_alias(self._get_call_name(sql_arg.func))
+                in ("text", "sqlalchemy.text")
                 and sql_arg.args
             ):
                 sql_arg = sql_arg.args[0]
 
             if sql_arg is not None:
+
                 def _contains_sql_literal(expr: ast.AST) -> bool:
-                    sql_kws = ("select ", "insert ", "update ", "delete ", "drop ", "alter ", "create ", "with ")
+                    sql_kws = (
+                        "select ",
+                        "insert ",
+                        "update ",
+                        "delete ",
+                        "drop ",
+                        "alter ",
+                        "create ",
+                        "with ",
+                    )
                     for sub in ast.walk(expr):
                         if isinstance(sub, ast.Constant) and isinstance(sub.value, str):
                             low = sub.value.lower()
@@ -180,7 +203,11 @@ class _PythonASTSecurityVisitor(ast.NodeVisitor):
                             remediation_guide="Never concatenate or interpolate user input directly into SQL strings. Always use database parameterization.",
                         )
                     )
-                elif isinstance(sql_arg, ast.BinOp) and isinstance(sql_arg.op, (ast.Add, ast.Mod)) and _contains_sql_literal(sql_arg):
+                elif (
+                    isinstance(sql_arg, ast.BinOp)
+                    and isinstance(sql_arg.op, (ast.Add, ast.Mod))
+                    and _contains_sql_literal(sql_arg)
+                ):
                     self.findings.append(
                         SASTFinding(
                             rule_id="SEC-PY-SQLI-002",
@@ -195,7 +222,12 @@ class _PythonASTSecurityVisitor(ast.NodeVisitor):
                             remediation_guide="Replace string formatting with query parameters to let the database driver safely escape values.",
                         )
                     )
-                elif isinstance(sql_arg, ast.Call) and isinstance(sql_arg.func, ast.Attribute) and sql_arg.func.attr == "format" and _contains_sql_literal(sql_arg.func.value):
+                elif (
+                    isinstance(sql_arg, ast.Call)
+                    and isinstance(sql_arg.func, ast.Attribute)
+                    and sql_arg.func.attr == "format"
+                    and _contains_sql_literal(sql_arg.func.value)
+                ):
                     self.findings.append(
                         SASTFinding(
                             rule_id="SEC-PY-SQLI-003",
@@ -212,7 +244,11 @@ class _PythonASTSecurityVisitor(ast.NodeVisitor):
                     )
 
         # 2. Command Injection / RCE
-        if func_name in ("subprocess.getoutput", "subprocess.getstatusoutput", "asyncio.create_subprocess_shell"):
+        if func_name in (
+            "subprocess.getoutput",
+            "subprocess.getstatusoutput",
+            "asyncio.create_subprocess_shell",
+        ):
             self.findings.append(
                 SASTFinding(
                     rule_id="SEC-PY-CMD-001",
@@ -280,7 +316,13 @@ class _PythonASTSecurityVisitor(ast.NodeVisitor):
                 )
 
         # 3. Insecure Deserialization
-        if func_name in ("pickle.loads", "pickle.load", "_pickle.loads", "_pickle.load", "cPickle.loads"):
+        if func_name in (
+            "pickle.loads",
+            "pickle.load",
+            "_pickle.loads",
+            "_pickle.load",
+            "cPickle.loads",
+        ):
             self.findings.append(
                 SASTFinding(
                     rule_id="SEC-PY-DESER-001",
@@ -356,7 +398,11 @@ class _PythonASTSecurityVisitor(ast.NodeVisitor):
             # Check if used_for_security=False keyword is present
             used_for_sec = True
             for kw in node.keywords:
-                if kw.arg == "usedforsecurity" and isinstance(kw.value, ast.Constant) and kw.value.value is False:
+                if (
+                    kw.arg == "usedforsecurity"
+                    and isinstance(kw.value, ast.Constant)
+                    and kw.value.value is False
+                ):
                     used_for_sec = False
             if used_for_sec:
                 alg = "MD5" if "md5" in func_name else "SHA-1"
@@ -374,7 +420,9 @@ class _PythonASTSecurityVisitor(ast.NodeVisitor):
                         remediation_guide="Upgrade to modern hash algorithms like SHA-256/SHA-512 or Argon2id for password verification.",
                     )
                 )
-        elif any(c in func_name for c in ("Crypto.Cipher.DES", "Cryptodome.Cipher.DES", "Blowfish")):
+        elif any(
+            c in func_name for c in ("Crypto.Cipher.DES", "Cryptodome.Cipher.DES", "Blowfish")
+        ):
             self.findings.append(
                 SASTFinding(
                     rule_id="SEC-PY-CRYPTO-002",
@@ -394,7 +442,19 @@ class _PythonASTSecurityVisitor(ast.NodeVisitor):
         if func_name in ("random.random", "random.randint", "random.choice", "random.randrange"):
             # Check if assigned to or used in token, secret, password, key context
             parent_ctx = snippet.lower()
-            if any(sec_term in parent_ctx for sec_term in ("token", "secret", "password", "key", "auth", "session", "salt", "nonce")):
+            if any(
+                sec_term in parent_ctx
+                for sec_term in (
+                    "token",
+                    "secret",
+                    "password",
+                    "key",
+                    "auth",
+                    "session",
+                    "salt",
+                    "nonce",
+                )
+            ):
                 self.findings.append(
                     SASTFinding(
                         rule_id="SEC-PY-RAND-001",
@@ -428,7 +488,11 @@ class _PythonASTSecurityVisitor(ast.NodeVisitor):
             )
 
         # 8. Insecure XML Parsing / XXE
-        if func_name in ("xml.etree.ElementTree.parse", "xml.etree.ElementTree.fromstring", "xml.dom.minidom.parse"):
+        if func_name in (
+            "xml.etree.ElementTree.parse",
+            "xml.etree.ElementTree.fromstring",
+            "xml.dom.minidom.parse",
+        ):
             self.findings.append(
                 SASTFinding(
                     rule_id="SEC-PY-XXE-001",
@@ -494,7 +558,10 @@ class SASTScanner:
     MULTI_LANG_PATTERNS = [
         # JavaScript / TypeScript Command Injection
         (
-            re.compile(r"""\b(?:child_process\.execSync|child_process\.exec|execSync|exec)\s*\(\s*(?:`[^`\n]{0,200}\$\{|["'][^"'\n]{0,200}["']\s*\+)""", re.IGNORECASE),
+            re.compile(
+                r"""\b(?:child_process\.execSync|child_process\.exec|execSync|exec)\s*\(\s*(?:`[^`\n]{0,200}\$\{|["'][^"'\n]{0,200}["']\s*\+)""",
+                re.IGNORECASE,
+            ),
             ("javascript", "typescript", "js", "ts"),
             "OS Command Injection in child_process.exec",
             "SEC-JS-CMD-001",
@@ -505,7 +572,9 @@ class SASTScanner:
         ),
         # JavaScript / TypeScript SQL Injection
         (
-            re.compile(r"""(?:\.query|\.execute)\s*\(\s*`[^`\n]{0,250}\$\{[^}\n]{1,100}\}""", re.IGNORECASE),
+            re.compile(
+                r"""(?:\.query|\.execute)\s*\(\s*`[^`\n]{0,250}\$\{[^}\n]{1,100}\}""", re.IGNORECASE
+            ),
             ("javascript", "typescript", "js", "ts"),
             "SQL Injection via Template Literal in Database Query",
             "SEC-JS-SQLI-001",
@@ -527,7 +596,10 @@ class SASTScanner:
         ),
         # Go Command Injection
         (
-            re.compile(r"""exec\.Command\s*\(\s*["'](?:sh|bash)["']\s*,\s*["']-c["']\s*,\s*fmt\.Sprintf""", re.IGNORECASE),
+            re.compile(
+                r"""exec\.Command\s*\(\s*["'](?:sh|bash)["']\s*,\s*["']-c["']\s*,\s*fmt\.Sprintf""",
+                re.IGNORECASE,
+            ),
             ("go", "golang"),
             "OS Command Injection via exec.Command with shell wrapper",
             "SEC-GO-CMD-001",
@@ -549,7 +621,10 @@ class SASTScanner:
         ),
         # Java SQL Injection
         (
-            re.compile(r"""(?:executeQuery|executeUpdate)\s*\(\s*["'][^"'\n]{0,200}["']\s*\+""", re.IGNORECASE),
+            re.compile(
+                r"""(?:executeQuery|executeUpdate)\s*\(\s*["'][^"'\n]{0,200}["']\s*\+""",
+                re.IGNORECASE,
+            ),
             ("java", "kotlin"),
             "SQL Injection via String Concatenation in Statement Execution",
             "SEC-JAVA-SQLI-001",
@@ -560,7 +635,9 @@ class SASTScanner:
         ),
         # Path Traversal (skip standalone JS/TS import/export/require-only module paths, NOT chained fs calls!)
         (
-            re.compile(r"""^(?!\s*(?:import|export)\b)(?!\s*(?:const|let|var)\s+\w+\s*=\s*require\s*\(\s*['"]\.\.?/).*(?:\.\./|\.\.\\)"""),
+            re.compile(
+                r"""^(?!\s*(?:import|export)\b)(?!\s*(?:const|let|var)\s+\w+\s*=\s*require\s*\(\s*['"]\.\.?/).*(?:\.\./|\.\.\\)"""
+            ),
             ("python", "javascript", "typescript", "go", "java", "ruby", "php"),
             "Potential Path Traversal Pattern ('../')",
             "SEC-GEN-PATH-001",
@@ -574,7 +651,9 @@ class SASTScanner:
     def __init__(self) -> None:
         pass
 
-    def scan(self, code: str, language: str = "auto", filename: Optional[str] = None) -> SASTScanResult:
+    def scan(
+        self, code: str, language: str = "auto", filename: Optional[str] = None
+    ) -> SASTScanResult:
         """Execute deep static security scanning across AST and pattern analyzers."""
         if not code or not code.strip():
             return SASTScanResult(
@@ -599,7 +678,11 @@ class SASTScanner:
                 visitor.visit(tree)
                 findings.extend(visitor.findings)
             except (SyntaxError, ValueError, RecursionError) as e:
-                logger.debug("Python AST parsing failed (%s): %s. Falling back to regex scanner.", type(e).__name__, e)
+                logger.debug(
+                    "Python AST parsing failed (%s): %s. Falling back to regex scanner.",
+                    type(e).__name__,
+                    e,
+                )
 
         # 2. Hardcoded Secret Patterns (Universal across all languages)
         for lineno, line in enumerate(source_lines, 1):
@@ -629,7 +712,16 @@ class SASTScanner:
             stripped = line.strip()
             if stripped.startswith(("#", "//", "/*", "*")):
                 continue
-            for pattern, supported_langs, title, rule_id, cwe, owasp, sev, fix in self.MULTI_LANG_PATTERNS:
+            for (
+                pattern,
+                supported_langs,
+                title,
+                rule_id,
+                cwe,
+                owasp,
+                sev,
+                fix,
+            ) in self.MULTI_LANG_PATTERNS:
                 if detected_lang in supported_langs:
                     if pattern.search(line):
                         findings.append(
@@ -662,7 +754,9 @@ class SASTScanner:
         crit = sum(1 for f in unique_findings if f.severity == FindingSeverity.CRITICAL)
         high = sum(1 for f in unique_findings if f.severity == FindingSeverity.HIGH)
         med = sum(1 for f in unique_findings if f.severity == FindingSeverity.MEDIUM)
-        low = sum(1 for f in unique_findings if f.severity in (FindingSeverity.LOW, FindingSeverity.INFO))
+        low = sum(
+            1 for f in unique_findings if f.severity in (FindingSeverity.LOW, FindingSeverity.INFO)
+        )
 
         return SASTScanResult(
             language=detected_lang,

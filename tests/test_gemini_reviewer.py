@@ -1,22 +1,21 @@
 import json
-import pytest
 from unittest.mock import MagicMock
+
+import pytest
+
+from app.reviewer.engine import (
+    GeminiReviewEngine,
+    MockReviewEngine,
+    is_valid_gemini_model,
+)
 from app.reviewer.models import (
     FindingCategory,
     FindingSeverity,
-    ReviewFinding,
     GrowthTip,
     ReviewAnalysisResult,
+    ReviewFinding,
 )
-from app.reviewer.prompts import build_review_prompt, SYSTEM_INSTRUCTION
-from app.reviewer.engine import (
-    MockReviewEngine,
-    GeminiReviewEngine,
-    is_valid_gemini_model,
-    VALID_STABLE_GEMINI_MODELS,
-    is_gemini_35_plus,
-    SUPPORTED_GEMINI_35_PLUS_MODELS,
-)
+from app.reviewer.prompts import build_review_prompt
 
 
 def test_build_review_prompt():
@@ -166,6 +165,7 @@ async def test_gemini_review_engine_retries_and_fallback(monkeypatch):
 
     # Monkeypatch sleep to avoid slowing down tests
     import time
+
     monkeypatch.setattr(time, "sleep", lambda x: None)
 
     result = await engine.analyze(
@@ -207,14 +207,16 @@ async def test_gemini_review_engine_model_fallback_on_404(monkeypatch):
             raise RuntimeError("404 NOT_FOUND. Publisher model gemini-3.8-flash was not found")
         # Fallback model succeeds
         mock_resp = MagicMock()
-        mock_resp.text = json.dumps({
-            "overall_score": 92,
-            "summary": f"Reviewed using {model}",
-            "category_scores": {"bugs": 95, "security": 90},
-            "findings": [],
-            "growth_tips": [],
-            "model_used": model,
-        })
+        mock_resp.text = json.dumps(
+            {
+                "overall_score": 92,
+                "summary": f"Reviewed using {model}",
+                "category_scores": {"bugs": 95, "security": 90},
+                "findings": [],
+                "growth_tips": [],
+                "model_used": model,
+            }
+        )
         return mock_resp
 
     mock_client.models.generate_content.side_effect = mock_generate_content
@@ -240,7 +242,7 @@ async def test_gemini_review_engine_model_fallback_on_404(monkeypatch):
 @pytest.mark.asyncio
 async def test_deterministic_review_cache_returns_identical_result(monkeypatch):
     """Verify that identical code inputs return 100% identical findings and scores via cache."""
-    from app.reviewer.engine import ReviewDeterministicCache, GeminiReviewEngine
+    from app.reviewer.engine import GeminiReviewEngine, ReviewDeterministicCache
 
     cache = ReviewDeterministicCache(capacity=10)
     engine = GeminiReviewEngine()
@@ -248,23 +250,25 @@ async def test_deterministic_review_cache_returns_identical_result(monkeypatch):
 
     mock_client = MagicMock()
     mock_resp = MagicMock()
-    mock_resp.text = json.dumps({
-        "overall_score": 87,
-        "summary": "Deterministic code review analysis",
-        "category_scores": {"bugs": 90, "security": 85},
-        "findings": [
-            {
-                "category": "security",
-                "severity": "high",
-                "title": "Insecure Randomness",
-                "description": "Use secrets instead of random",
-                "line_start": 3,
-                "suggested_fix": "import secrets",
-            }
-        ],
-        "growth_tips": [],
-        "model_used": "gemini-3.8-flash",
-    })
+    mock_resp.text = json.dumps(
+        {
+            "overall_score": 87,
+            "summary": "Deterministic code review analysis",
+            "category_scores": {"bugs": 90, "security": 85},
+            "findings": [
+                {
+                    "category": "security",
+                    "severity": "high",
+                    "title": "Insecure Randomness",
+                    "description": "Use secrets instead of random",
+                    "line_start": 3,
+                    "suggested_fix": "import secrets",
+                }
+            ],
+            "growth_tips": [],
+            "model_used": "gemini-3.8-flash",
+        }
+    )
     mock_client.models.generate_content.return_value = mock_resp
     monkeypatch.setattr(engine, "_get_client", lambda: mock_client)
 
@@ -397,14 +401,16 @@ async def test_gemini_engine_sanitizes_unreleased_models(monkeypatch):
     def mock_generate_content(model, contents, config):
         called_models.append(model)
         mock_resp = MagicMock()
-        mock_resp.text = json.dumps({
-            "overall_score": 90,
-            "summary": "OK",
-            "category_scores": {"bugs": 90},
-            "findings": [],
-            "growth_tips": [],
-            "model_used": model,
-        })
+        mock_resp.text = json.dumps(
+            {
+                "overall_score": 90,
+                "summary": "OK",
+                "category_scores": {"bugs": 90},
+                "findings": [],
+                "growth_tips": [],
+                "model_used": model,
+            }
+        )
         return mock_resp
 
     mock_client.models.generate_content.side_effect = mock_generate_content
@@ -433,14 +439,16 @@ async def test_gemini_engine_fast_paths_discovered_working_model(monkeypatch):
         if model == "gemini-3.8-flash":
             raise RuntimeError("404 NOT_FOUND. Model gemini-3.8-flash not found")
         mock_resp = MagicMock()
-        mock_resp.text = json.dumps({
-            "overall_score": 95,
-            "summary": "Great code",
-            "category_scores": {"bugs": 95},
-            "findings": [],
-            "growth_tips": [],
-            "model_used": model,
-        })
+        mock_resp.text = json.dumps(
+            {
+                "overall_score": 95,
+                "summary": "Great code",
+                "category_scores": {"bugs": 95},
+                "findings": [],
+                "growth_tips": [],
+                "model_used": model,
+            }
+        )
         return mock_resp
 
     mock_client.models.generate_content.side_effect = mock_generate_content
@@ -474,14 +482,16 @@ async def test_gemini_engine_thinking_budget_applied_in_config(monkeypatch):
     def mock_generate_content(model, contents, config):
         captured_config.append(config)
         mock_resp = MagicMock()
-        mock_resp.text = json.dumps({
-            "overall_score": 90,
-            "summary": "Pass",
-            "category_scores": {"bugs": 90},
-            "findings": [],
-            "growth_tips": [],
-            "model_used": model,
-        })
+        mock_resp.text = json.dumps(
+            {
+                "overall_score": 90,
+                "summary": "Pass",
+                "category_scores": {"bugs": 90},
+                "findings": [],
+                "growth_tips": [],
+                "model_used": model,
+            }
+        )
         return mock_resp
 
     mock_client.models.generate_content.side_effect = mock_generate_content
@@ -510,14 +520,16 @@ async def test_gemini_engine_retries_if_thinking_config_unsupported(monkeypatch)
         if getattr(config, "thinking_config", None) is not None:
             raise RuntimeError("400 Bad Request. Thinking is not supported for this model")
         mock_resp = MagicMock()
-        mock_resp.text = json.dumps({
-            "overall_score": 90,
-            "summary": "Recovered",
-            "category_scores": {"bugs": 90},
-            "findings": [],
-            "growth_tips": [],
-            "model_used": model,
-        })
+        mock_resp.text = json.dumps(
+            {
+                "overall_score": 90,
+                "summary": "Recovered",
+                "category_scores": {"bugs": 90},
+                "findings": [],
+                "growth_tips": [],
+                "model_used": model,
+            }
+        )
         return mock_resp
 
     mock_client.models.generate_content.side_effect = mock_generate_content
@@ -539,7 +551,9 @@ async def test_fallback_error_is_sanitized_and_not_cached(monkeypatch):
     engine.cache = cache
 
     mock_client = MagicMock()
-    mock_client.models.generate_content.side_effect = RuntimeError("internal-project-12345 quota blew up")
+    mock_client.models.generate_content.side_effect = RuntimeError(
+        "internal-project-12345 quota blew up"
+    )
     monkeypatch.setattr(engine, "_get_client", lambda: mock_client)
 
     res = await engine.analyze(code="def test_fn(): return 1", language="python")
@@ -584,7 +598,3 @@ def test_canonicalize_enforces_hard_score_caps_and_verdict():
     out_high = canonicalize_review_result(inflated_high)
     assert out_high.overall_score <= 70
     assert out_high.verdict == "REQUEST_CHANGES"
-
-
-
-

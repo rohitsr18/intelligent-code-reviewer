@@ -5,7 +5,6 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 from app.reviewer.arch_linter import RepoArchitecturalLinter
-from app.reviewer.models import FindingSeverity
 
 
 @pytest.fixture
@@ -180,4 +179,3 @@ def test_arch_linter_self_lint_annassign_and_three_node_cycle(linter):
     )
     res_cyc = linter.lint(diff_3cycle)
     assert res_cyc.circular_deps_count >= 1
-

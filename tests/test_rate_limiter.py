@@ -1,6 +1,7 @@
 import pytest
 from fastapi import HTTPException
 from httpx import AsyncClient
+
 from app.core.rate_limiter import SimpleRateLimiter
 
 
@@ -51,7 +52,10 @@ async def test_secondary_endpoints_enforce_payload_limit_and_validation(async_cl
     assert bad_sev.status_code == 422
 
     # CSV upload size limit (1 MiB default)
-    big_csv = b"rule_id,title,language,category,severity,pattern_or_anti_pattern,guidance,tags\n" + (b"x" * 1_100_000)
+    big_csv = (
+        b"rule_id,title,language,category,severity,pattern_or_anti_pattern,guidance,tags\n"
+        + (b"x" * 1_100_000)
+    )
     res_csv = await async_client.post(
         "/api/v1/rules/upload-csv",
         files={"file": ("big.csv", big_csv, "text/csv")},

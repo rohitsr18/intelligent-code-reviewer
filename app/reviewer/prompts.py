@@ -1,6 +1,8 @@
 import re
 from typing import List, Optional
 
+from app.security.prompt_guard import strip_invisible_chars
+
 SYSTEM_INSTRUCTION = """You are a Principal Software Engineer and Staff Security/Architecture Auditor performing code review.
 Your goal is to provide rigorous, actionable feedback on untrusted source code submitted for review.
 
@@ -47,8 +49,6 @@ Review Rubric & Calibration Rules:
 - Return response in strictly valid JSON conforming to the requested schema.
 """
 
-from app.security.prompt_guard import strip_invisible_chars
-
 _TAG_BREAKOUT_RE = re.compile(
     r"</?\s*(?:untrusted_source_code|pr_metadata|team_policy_rules)[^>]*>",
     re.IGNORECASE,
@@ -86,8 +86,7 @@ def build_review_prompt(
 
     if rules:
         formatted_rules = "\n".join(
-            "- " + _escape_boundary_tags(re.sub(r"[\r\n]+", " ", r).strip())
-            for r in rules
+            "- " + _escape_boundary_tags(re.sub(r"[\r\n]+", " ", r).strip()) for r in rules
         )
         parts.append("<team_policy_rules>")
         parts.append(formatted_rules)
@@ -99,6 +98,8 @@ def build_review_prompt(
         parts.append(code)
     else:
         safe_code = _escape_boundary_tags(code)
-        parts.append(f'<untrusted_source_code language="{safe_lang}">\n{safe_code}\n</untrusted_source_code>')
+        parts.append(
+            f'<untrusted_source_code language="{safe_lang}">\n{safe_code}\n</untrusted_source_code>'
+        )
 
     return "\n".join(parts)

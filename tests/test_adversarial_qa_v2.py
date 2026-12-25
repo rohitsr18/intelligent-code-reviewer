@@ -91,7 +91,13 @@ def test_quoted_git_path_after_lockfile_not_dropped():
 
 def test_llm_schema_excludes_server_flags_and_additional_properties():
     fields = set(LLMReviewOutput.model_fields.keys())
-    for forbidden in ("style_nits", "is_fallback", "is_truncated", "truncation_warning", "noise_reduction_applied"):
+    for forbidden in (
+        "style_nits",
+        "is_fallback",
+        "is_truncated",
+        "truncation_warning",
+        "noise_reduction_applied",
+    ):
         assert forbidden not in fields
 
     schema = LLMReviewOutput.model_json_schema()
@@ -418,13 +424,20 @@ async def test_csv_and_rules_error_branches_and_500_security_headers(
 
     all_bad = await async_client.post(
         "/api/v1/rules/upload-csv",
-        files={"file": ("bad.csv", b"rule_id,title,pattern_or_anti_pattern,guidance\nSEC-BAD,OnlyTitle,,\n", "text/csv")},
+        files={
+            "file": (
+                "bad.csv",
+                b"rule_id,title,pattern_or_anti_pattern,guidance\nSEC-BAD,OnlyTitle,,\n",
+                "text/csv",
+            )
+        },
         headers=rev_headers,
     )
     assert all_bad.status_code == 422
 
     # Unhandled 500 error path still carries strict security headers and no stack trace
     from fastapi.testclient import TestClient
+
     from app.storage.service import get_storage_service
 
     boom_storage = MagicMock()
@@ -440,5 +453,3 @@ async def test_csv_and_rules_error_branches_and_500_security_headers(
             assert r500.headers.get("x-request-id")
     finally:
         app.dependency_overrides.pop(get_storage_service, None)
-
-

@@ -18,7 +18,8 @@ Detects backward-incompatible API contract breaks and database schema migration 
 import ast
 import logging
 import re
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Dict, List, Optional, Tuple
+
 from pydantic import BaseModel, Field
 
 from app.reviewer.models import FindingCategory, FindingSeverity, ReviewFinding
@@ -50,7 +51,11 @@ class ContractDriftReport(BaseModel):
         """Convert drift findings into unified ReviewFinding objects."""
         review_findings = []
         for f in self.findings:
-            cat = FindingCategory.ARCHITECTURE if f.component in ("database", "api") else FindingCategory.BUG
+            cat = (
+                FindingCategory.ARCHITECTURE
+                if f.component in ("database", "api")
+                else FindingCategory.BUG
+            )
             review_findings.append(
                 ReviewFinding(
                     category=cat,
@@ -73,7 +78,10 @@ class SchemaContractDriftDetector:
     DB_MIGRATION_PATTERNS = [
         # Alembic op.drop_column
         (
-            re.compile(r"""\bop\.drop_column\s*\(\s*['"]([^'"]+)['"]\s*,\s*['"]([^'"]+)['"]""", re.IGNORECASE),
+            re.compile(
+                r"""\bop\.drop_column\s*\(\s*['"]([^'"]+)['"]\s*,\s*['"]([^'"]+)['"]""",
+                re.IGNORECASE,
+            ),
             "DRIFT-DB-DROP-COLUMN-001",
             FindingSeverity.CRITICAL,
             "breaking",
@@ -95,7 +103,9 @@ class SchemaContractDriftDetector:
         ),
         # Raw SQL DROP COLUMN / DROP TABLE
         (
-            re.compile(r"""\bALTER\s+TABLE\s+([^\s]+)\s+DROP\s+(?:COLUMN\s+)?([^\s;,]+)""", re.IGNORECASE),
+            re.compile(
+                r"""\bALTER\s+TABLE\s+([^\s]+)\s+DROP\s+(?:COLUMN\s+)?([^\s;,]+)""", re.IGNORECASE
+            ),
             "DRIFT-DB-SQL-DROP-COLUMN-001",
             FindingSeverity.CRITICAL,
             "breaking",
@@ -130,7 +140,10 @@ class SchemaContractDriftDetector:
         ),
         # Column / Table Rename in place
         (
-            re.compile(r"""\bop\.alter_column\s*\([^)]*new_column_name\s*=\s*['"]([^'"]+)['"]""", re.IGNORECASE),
+            re.compile(
+                r"""\bop\.alter_column\s*\([^)]*new_column_name\s*=\s*['"]([^'"]+)['"]""",
+                re.IGNORECASE,
+            ),
             "DRIFT-DB-RENAME-COLUMN-001",
             FindingSeverity.HIGH,
             "breaking",
@@ -140,7 +153,10 @@ class SchemaContractDriftDetector:
             "Add the new column, replicate data dual-writing, switch queries, then drop the old column.",
         ),
         (
-            re.compile(r"""\bop\.rename_table\s*\(\s*['"]([^'"]+)['"]\s*,\s*['"]([^'"]+)['"]""", re.IGNORECASE),
+            re.compile(
+                r"""\bop\.rename_table\s*\(\s*['"]([^'"]+)['"]\s*,\s*['"]([^'"]+)['"]""",
+                re.IGNORECASE,
+            ),
             "DRIFT-DB-RENAME-TABLE-001",
             FindingSeverity.HIGH,
             "breaking",
@@ -171,7 +187,9 @@ class SchemaContractDriftDetector:
             return ContractDriftReport()
 
         findings: List[ContractDriftFinding] = []
-        is_diff = "diff --git a/" in code_or_diff or "\n@@ " in code_or_diff or "\n+++ " in code_or_diff
+        is_diff = (
+            "diff --git a/" in code_or_diff or "\n@@ " in code_or_diff or "\n+++ " in code_or_diff
+        )
 
         # 1. Database Schema & Migration Drift
         findings.extend(self._scan_db_drift(code_or_diff, filename=filename))
@@ -227,16 +245,24 @@ class SchemaContractDriftDetector:
             findings=unique_findings,
         )
 
-    def _scan_db_drift(self, code_or_diff: str, filename: Optional[str] = None) -> List[ContractDriftFinding]:
+    def _scan_db_drift(
+        self, code_or_diff: str, filename: Optional[str] = None
+    ) -> List[ContractDriftFinding]:
         """Scan for database migration breaking operations."""
         findings = []
         lines = code_or_diff.splitlines()
 
         # Check if file is related to DB/migrations
         fname = (filename or "").lower()
-        is_db_context = any(
-            p in fname for p in ("migration", "versions/", "alembic", ".sql", "schema", "models.py", "db/")
-        ) or "op." in code_or_diff or "ALTER TABLE" in code_or_diff.upper() or "DROP TABLE" in code_or_diff.upper()
+        is_db_context = (
+            any(
+                p in fname
+                for p in ("migration", "versions/", "alembic", ".sql", "schema", "models.py", "db/")
+            )
+            or "op." in code_or_diff
+            or "ALTER TABLE" in code_or_diff.upper()
+            or "DROP TABLE" in code_or_diff.upper()
+        )
 
         if not is_db_context:
             return []
@@ -244,10 +270,21 @@ class SchemaContractDriftDetector:
         for lineno, line in enumerate(lines, 1):
             stripped = line.strip()
             # In diffs, skip deleted lines; also skip comment lines
-            if (line.startswith("-") and not line.startswith("---")) or stripped.startswith(("#", "--")):
+            if (line.startswith("-") and not line.startswith("---")) or stripped.startswith(
+                ("#", "--")
+            ):
                 continue
 
-            for pattern, rule_id, sev, c_type, comp, title, desc_tmpl, fix in self.DB_MIGRATION_PATTERNS:
+            for (
+                pattern,
+                rule_id,
+                sev,
+                c_type,
+                comp,
+                title,
+                desc_tmpl,
+                fix,
+            ) in self.DB_MIGRATION_PATTERNS:
                 if rule_id == "DRIFT-DB-NOT-NULL-NO-DEFAULT-001":
                     if "op.add_column" not in line.lower():
                         continue
@@ -258,7 +295,11 @@ class SchemaContractDriftDetector:
                     for win_ln in lines[lineno - 1 : min(len(lines), lineno + 15)]:
                         if win_ln.startswith("-") and not win_ln.startswith("---"):
                             continue
-                        clean_w = win_ln[1:] if (win_ln.startswith("+") and not win_ln.startswith("+++")) else win_ln
+                        clean_w = (
+                            win_ln[1:]
+                            if (win_ln.startswith("+") and not win_ln.startswith("+++"))
+                            else win_ln
+                        )
                         if clean_w.strip().startswith("#"):
                             continue
                         call_chunks.append(clean_w)
@@ -300,9 +341,11 @@ class SchemaContractDriftDetector:
 
         return findings
 
-    def _check_empty_downgrade(self, code_or_diff: str, filename: Optional[str] = None) -> List[ContractDriftFinding]:
+    def _check_empty_downgrade(
+        self, code_or_diff: str, filename: Optional[str] = None
+    ) -> List[ContractDriftFinding]:
         """Flag empty downgrade() step in migration files (AST-accurate, never flags real multi-line downgrades)."""
-        findings = []
+        findings: List[ContractDriftFinding] = []
         fname = (filename or "").lower()
         if not ("alembic" in fname or "versions/" in fname or "migration" in fname):
             return findings
@@ -321,13 +364,28 @@ class SchemaContractDriftDetector:
             for node in ast.walk(tree):
                 if isinstance(node, ast.FunctionDef) and node.name == "downgrade":
                     non_doc = [
-                        stmt for stmt in node.body
-                        if not (isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant) and isinstance(stmt.value.value, str))
+                        stmt
+                        for stmt in node.body
+                        if not (
+                            isinstance(stmt, ast.Expr)
+                            and isinstance(stmt.value, ast.Constant)
+                            and isinstance(stmt.value.value, str)
+                        )
                     ]
                     is_empty = not non_doc or all(
                         isinstance(s, ast.Pass)
-                        or (isinstance(s, ast.Expr) and isinstance(s.value, ast.Constant) and s.value.value is Ellipsis)
-                        or (isinstance(s, ast.Return) and (s.value is None or (isinstance(s.value, ast.Constant) and s.value.value is None)))
+                        or (
+                            isinstance(s, ast.Expr)
+                            and isinstance(s.value, ast.Constant)
+                            and s.value.value is Ellipsis
+                        )
+                        or (
+                            isinstance(s, ast.Return)
+                            and (
+                                s.value is None
+                                or (isinstance(s.value, ast.Constant) and s.value.value is None)
+                            )
+                        )
                         for s in non_doc
                     )
                     if is_empty:
@@ -418,7 +476,9 @@ class SchemaContractDriftDetector:
             # 1. Track removed & added API routes (avoid flagging decorator modifications as deletions)
             m_route = self.API_ROUTE_REMOVED_PATTERN.search(line)
             if m_route:
-                deleted_routes.append((lineno, m_route.group(2).upper(), m_route.group(3), line.strip()))
+                deleted_routes.append(
+                    (lineno, m_route.group(2).upper(), m_route.group(3), line.strip())
+                )
             elif line.startswith("+") and not line.startswith("+++"):
                 m_add_route = re.search(
                     r"""@\s*(router|app)\.(get|post|put|delete|patch)\s*\(\s*["']([^"']+)["']""",
@@ -432,7 +492,9 @@ class SchemaContractDriftDetector:
                 content = line[1:].strip()
                 if content.startswith("#"):
                     continue
-                m_field = re.match(r"^([a-zA-Z_][a-zA-Z0-9_]*)\s*:\s*([^=;#\n]+)(?:=(.*))?$", content)
+                m_field = re.match(
+                    r"^([a-zA-Z_][a-zA-Z0-9_]*)\s*:\s*([^=;#\n]+)(?:=(.*))?$", content
+                )
                 if m_field:
                     f_name = m_field.group(1).strip()
                     f_type = m_field.group(2).strip()
@@ -444,7 +506,9 @@ class SchemaContractDriftDetector:
                 content = line[1:].strip()
                 if content.startswith("#"):
                     continue
-                m_field = re.match(r"^([a-zA-Z_][a-zA-Z0-9_]*)\s*:\s*([^=;#\n]+)(?:=(.*))?$", content)
+                m_field = re.match(
+                    r"^([a-zA-Z_][a-zA-Z0-9_]*)\s*:\s*([^=;#\n]+)(?:=(.*))?$", content
+                )
                 if m_field:
                     f_name = m_field.group(1).strip()
                     f_type = m_field.group(2).strip()
@@ -487,7 +551,9 @@ class SchemaContractDriftDetector:
                             suggested_fix=f"Avoid changing existing field types. Add a new field (e.g., '{f_name}_v2') and deprecate '{f_name}'.",
                         )
                     )
-                if old_def is not None and (new_def is None or re.match(r"^\s*Field\(\s*\.\.\.", new_def)):
+                if old_def is not None and (
+                    new_def is None or re.match(r"^\s*Field\(\s*\.\.\.", new_def)
+                ):
                     findings.append(
                         ContractDriftFinding(
                             rule_id="DRIFT-API-REQUIRED-FIELD-NO-DEFAULT-001",
@@ -546,9 +612,11 @@ class SchemaContractDriftDetector:
 
         return findings
 
-    def _scan_code_api_drift(self, code: str, filename: Optional[str] = None) -> List[ContractDriftFinding]:
+    def _scan_code_api_drift(
+        self, code: str, filename: Optional[str] = None
+    ) -> List[ContractDriftFinding]:
         """Scan standalone code for explicit breaking schema constructs."""
-        findings = []
+        findings: List[ContractDriftFinding] = []
         fname = (filename or "").lower()
         is_schema_file = any(p in fname for p in ("schema", "models", "dto", "types", "interface"))
 
@@ -563,8 +631,16 @@ class SchemaContractDriftDetector:
                                 if isinstance(stmt.target, ast.Name):
                                     field_name = stmt.target.id
                                     # Check if value is Field(...) with Ellipsis
-                                    if isinstance(stmt.value, ast.Call) and isinstance(stmt.value.func, ast.Name) and stmt.value.func.id == "Field":
-                                        if stmt.value.args and isinstance(stmt.value.args[0], ast.Constant) and stmt.value.args[0].value is Ellipsis:
+                                    if (
+                                        isinstance(stmt.value, ast.Call)
+                                        and isinstance(stmt.value.func, ast.Name)
+                                        and stmt.value.func.id == "Field"
+                                    ):
+                                        if (
+                                            stmt.value.args
+                                            and isinstance(stmt.value.args[0], ast.Constant)
+                                            and stmt.value.args[0].value is Ellipsis
+                                        ):
                                             # Required field
                                             findings.append(
                                                 ContractDriftFinding(
@@ -583,4 +659,3 @@ class SchemaContractDriftDetector:
                 pass
 
         return findings
-

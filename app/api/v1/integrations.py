@@ -88,11 +88,11 @@ async def github_webhook(
 
     try:
         payload = json.loads(raw_body.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid JSON webhook payload",
-        )
+        ) from exc
 
     action = str(payload.get("action") or "").lower()
     if action not in _SUPPORTED_GH_ACTIONS:
@@ -122,7 +122,9 @@ async def github_webhook(
         base_ref=str(base.get("ref") or "main"),
         head_ref=str(head.get("ref") or "feature"),
         title=str(pr.get("title") or "")[:500],
-        installation_id=int(inst_id) if isinstance(inst_id, int) and not isinstance(inst_id, bool) else None,
+        installation_id=(
+            int(inst_id) if isinstance(inst_id, int) and not isinstance(inst_id, bool) else None
+        ),
         is_fork=is_fork,
     )
     return await service.process_github_pr(pr_ref=pr_ref, delivery_id=delivery_id)
@@ -174,11 +176,11 @@ async def gitlab_webhook(
     raw_body = await request.body()
     try:
         payload = json.loads(raw_body.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid JSON webhook payload",
-        )
+        ) from exc
 
     attrs = payload.get("object_attributes") or {}
     action = str(attrs.get("action") or "").lower()

@@ -8,12 +8,14 @@ import re
 import time
 import weakref
 from typing import Any, Dict, Optional, Tuple, Union
+
 import httpx
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
 from fastapi import Header, HTTPException, Request, status
+
 from app.auth.models import AuthenticatedUser, Role
 from app.core.config import get_settings
 
@@ -154,20 +156,12 @@ async def get_iap_public_keys(
 ) -> Dict[str, Any]:
     global _cached_jwk_keys, _jwk_cached_at
     now = time.monotonic()
-    if (
-        not force_refresh
-        and _cached_jwk_keys
-        and (now - _jwk_cached_at < JWK_CACHE_TTL)
-    ):
+    if not force_refresh and _cached_jwk_keys and (now - _jwk_cached_at < JWK_CACHE_TTL):
         return _cached_jwk_keys
 
     async with _get_jwk_lock():
         now = time.monotonic()
-        if (
-            not force_refresh
-            and _cached_jwk_keys
-            and (now - _jwk_cached_at < JWK_CACHE_TTL)
-        ):
+        if not force_refresh and _cached_jwk_keys and (now - _jwk_cached_at < JWK_CACHE_TTL):
             return _cached_jwk_keys
         if (
             force_refresh
@@ -255,6 +249,11 @@ async def verify_iap_token(
     using_external_keys = public_keys is None
     if using_external_keys:
         public_keys = await get_iap_public_keys()
+    if public_keys is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="IAP verification keys unavailable",
+        )
 
     key = _find_key_by_kid(public_keys, kid)
     if not key and using_external_keys:
@@ -292,7 +291,12 @@ async def verify_iap_token(
         )
 
     exp = claims.get("exp")
-    if not _is_valid_ts(exp) or now > exp + CLOCK_SKEW_LEEWAY_SECONDS:
+    if (
+        not isinstance(exp, (int, float))
+        or isinstance(exp, bool)
+        or not math.isfinite(exp)
+        or now > exp + CLOCK_SKEW_LEEWAY_SECONDS
+    ):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid IAP token assertion",
@@ -314,9 +318,8 @@ async def verify_iap_token(
 
     if expected_audience is not None:
         aud = claims.get("aud")
-        aud_matches = (
-            (isinstance(aud, str) and aud == expected_audience)
-            or (isinstance(aud, list) and expected_audience in aud)
+        aud_matches = (isinstance(aud, str) and aud == expected_audience) or (
+            isinstance(aud, list) and expected_audience in aud
         )
         if not expected_audience.strip() or not aud_matches:
             logger.warning("IAP token audience mismatch")

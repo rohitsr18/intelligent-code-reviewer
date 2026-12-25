@@ -1,38 +1,45 @@
 import logging
 import uuid
 from datetime import datetime, timezone
-from typing import Dict, Any, List
+from typing import List
+
 from fastapi import APIRouter, Depends, HTTPException, status
+
+from app.analytics.service import HistoricalLearningService, get_historical_learning_service
 from app.api.v1.models import (
-    ReviewSubmissionRequest,
-    ReviewSubmissionResponse,
-    ReviewDetailResponse,
-    RedactionSummary,
-    LanguageDetectRequest,
-    LanguageDetectResponse,
+    SUPPORTED_LANGUAGES,
+    ArchLintRequest,
+    ArchLintResponse,
+    ContractDriftRequest,
+    ContractDriftResponse,
     DependencyAuditRequest,
     DependencyAuditResponse,
+    IntentSweepRequest,
+    IntentSweepResponse,
+    LanguageDetectRequest,
+    LanguageDetectResponse,
+    RedactionSummary,
+    ReviewDetailResponse,
+    ReviewSubmissionRequest,
+    ReviewSubmissionResponse,
     SASTScanRequest,
     SASTScanResponse,
     TestAuditRequest,
     TestAuditResponse,
-    IntentSweepRequest,
-    IntentSweepResponse,
-    ContractDriftRequest,
-    ContractDriftResponse,
-    ArchLintRequest,
-    ArchLintResponse,
-    SUPPORTED_LANGUAGES,
     validate_firestore_doc_id,
 )
-from app.auth.models import AuthenticatedUser
 from app.auth.iap import get_current_user
+from app.auth.models import AuthenticatedUser
 from app.core.config import get_settings
 from app.core.rate_limiter import check_api_rate_limit
-from app.security.sanitizer import CodeSanitizer
-from app.security.prompt_guard import PromptGuard
+from app.reviewer.arch_linter import RepoArchitecturalLinter
+from app.reviewer.batch_engine import BatchReviewEngine
+from app.reviewer.dependency_auditor import DependencyAuditor
+from app.reviewer.diff_pruner import DiffPruner
 from app.reviewer.diff_utils import is_unified_diff
 from app.reviewer.engine import BaseReviewEngine, canonicalize_review_result, get_review_engine
+from app.reviewer.intent_sweeper import IntentArtifactSweeper
+from app.reviewer.language_detector import LanguageDetector
 from app.reviewer.models import (
     FindingCategory,
     FindingSeverity,
@@ -40,18 +47,13 @@ from app.reviewer.models import (
     ReviewFinding,
 )
 from app.reviewer.noise_filter import NoiseFilter
-from app.analytics.service import HistoricalLearningService, get_historical_learning_service
-from app.storage.service import StorageService, get_storage_service
-from app.storage.models import ReviewDocument
-from app.reviewer.diff_pruner import DiffPruner
-from app.reviewer.batch_engine import BatchReviewEngine
-from app.reviewer.language_detector import LanguageDetector
-from app.reviewer.dependency_auditor import DependencyAuditor
 from app.reviewer.sast_scanner import SASTScanner
-from app.reviewer.test_auditor import TestHealthAuditor
-from app.reviewer.intent_sweeper import IntentArtifactSweeper
 from app.reviewer.schema_drift_detector import SchemaContractDriftDetector
-from app.reviewer.arch_linter import RepoArchitecturalLinter
+from app.reviewer.test_auditor import TestHealthAuditor
+from app.security.prompt_guard import PromptGuard
+from app.security.sanitizer import CodeSanitizer
+from app.storage.models import ReviewDocument
+from app.storage.service import StorageService, get_storage_service
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/review", tags=["Review"])
@@ -107,8 +109,6 @@ async def submit_code_for_review(
     learning_service: HistoricalLearningService = Depends(get_historical_learning_service),
     storage_service: StorageService = Depends(get_storage_service),
 ) -> ReviewSubmissionResponse:
-    settings = get_settings()
-
     # Payload size and line limit checks
     enforce_code_payload_limits(submission.code)
     original_line_count = _count_lines(submission.code)
@@ -117,7 +117,11 @@ async def submit_code_for_review(
     pruner = DiffPruner()
     prune_res = pruner.prune_diff(submission.code)
     all_files_pruned = prune_res.pruned_files_count > 0 and not prune_res.clean_diff.strip()
-    code_to_review = "" if all_files_pruned else (prune_res.clean_diff if prune_res.pruned_files_count > 0 else submission.code)
+    code_to_review = (
+        ""
+        if all_files_pruned
+        else (prune_res.clean_diff if prune_res.pruned_files_count > 0 else submission.code)
+    )
 
     sanitized_warnings = [
         sanitizer.sanitize_metadata(w) or "Suspicious registry URL detected"
@@ -126,18 +130,22 @@ async def submit_code_for_review(
     sanitized_pruned_files = []
     for p in prune_res.pruned_files:
         pd = p.model_dump()
-        if "filename" in pd and pd["filename"]:
+        if pd.get("filename"):
             pd["filename"] = sanitizer.sanitize_metadata(pd["filename"]) or pd["filename"]
         sanitized_pruned_files.append(pd)
 
-    pruning_summary = {
-        "pruned_files_count": prune_res.pruned_files_count,
-        "reviewed_files_count": prune_res.reviewed_files_count,
-        "tokens_saved_estimate": prune_res.estimated_tokens_saved,
-        "reduction_percentage": prune_res.reduction_percentage,
-        "supply_chain_warnings": sanitized_warnings,
-        "pruned_files": sanitized_pruned_files,
-    } if prune_res.pruned_files_count > 0 else None
+    pruning_summary = (
+        {
+            "pruned_files_count": prune_res.pruned_files_count,
+            "reviewed_files_count": prune_res.reviewed_files_count,
+            "tokens_saved_estimate": prune_res.estimated_tokens_saved,
+            "reduction_percentage": prune_res.reduction_percentage,
+            "supply_chain_warnings": sanitized_warnings,
+            "pruned_files": sanitized_pruned_files,
+        }
+        if prune_res.pruned_files_count > 0
+        else None
+    )
 
     # 1. Automatic Language Detection from extension or code syntax
     detector = LanguageDetector()
@@ -376,7 +384,9 @@ async def submit_code_for_review(
         analysis.findings = dep_findings + analysis.findings
         if dep_audit_res.vulnerable_packages_count > 0:
             analysis.category_scores["security"] = max(
-                20, analysis.category_scores.get("security", 90) - (dep_audit_res.vulnerable_packages_count * 25)
+                20,
+                analysis.category_scores.get("security", 90)
+                - (dep_audit_res.vulnerable_packages_count * 25),
             )
             analysis.overall_score = max(
                 25, analysis.overall_score - (dep_audit_res.vulnerable_packages_count * 15)
@@ -394,9 +404,7 @@ async def submit_code_for_review(
             analysis.category_scores["security"] = max(
                 10, analysis.category_scores.get("security", 95) - sec_penalty
             )
-            analysis.overall_score = max(
-                20, analysis.overall_score - int(sec_penalty * 0.6)
-            )
+            analysis.overall_score = max(20, analysis.overall_score - int(sec_penalty * 0.6))
 
     # Inject test health and flakiness findings
     if test_findings and analysis:
@@ -414,9 +422,7 @@ async def submit_code_for_review(
             analysis.category_scores["architecture"] = max(
                 15, analysis.category_scores.get("architecture", 90) - penalty
             )
-            analysis.overall_score = max(
-                20, analysis.overall_score - int(penalty * 0.5)
-            )
+            analysis.overall_score = max(20, analysis.overall_score - int(penalty * 0.5))
 
     # Inject architectural lint findings
     if arch_findings and analysis:
@@ -430,63 +436,83 @@ async def submit_code_for_review(
             analysis.category_scores["architecture"] = max(
                 10, analysis.category_scores.get("architecture", 90) - arch_penalty
             )
-            analysis.overall_score = max(
-                20, analysis.overall_score - int(arch_penalty * 0.5)
-            )
+            analysis.overall_score = max(20, analysis.overall_score - int(arch_penalty * 0.5))
 
     # Re-apply NoiseFilter & deterministic hard score caps / verdict calibration AFTER static findings merge
     if analysis:
         noise_filter = NoiseFilter()
-        analysis = noise_filter.filter_and_consolidate(analysis, min_severity=submission.min_severity)
+        analysis = noise_filter.filter_and_consolidate(
+            analysis, min_severity=submission.min_severity
+        )
         # Re-run verdict & cap calibration cleanly so Critical/High static findings always force REQUEST_CHANGES
         analysis = canonicalize_review_result(analysis)
 
     dep_summary = dep_audit_res.model_dump() if dep_audit_res.is_manifest else None
-    sast_summary = {
-        "language": sast_res.language,
-        "total_findings": sast_res.total_findings,
-        "critical_count": sast_res.critical_count,
-        "high_count": sast_res.high_count,
-        "medium_count": sast_res.medium_count,
-        "low_count": sast_res.low_count,
-        "findings": [f.model_dump() for f in sast_res.findings],
-    } if sast_res.total_findings > 0 else None
+    sast_summary = (
+        {
+            "language": sast_res.language,
+            "total_findings": sast_res.total_findings,
+            "critical_count": sast_res.critical_count,
+            "high_count": sast_res.high_count,
+            "medium_count": sast_res.medium_count,
+            "low_count": sast_res.low_count,
+            "findings": [f.model_dump() for f in sast_res.findings],
+        }
+        if sast_res.total_findings > 0
+        else None
+    )
 
-    test_audit_summary = {
-        "is_test_file": test_audit_res.is_test_file,
-        "total_test_cases": test_audit_res.total_test_cases,
-        "impacted_test_files": test_audit_res.impacted_test_files,
-        "has_missing_coverage": test_audit_res.has_missing_coverage,
-        "findings": [f.model_dump() for f in test_audit_res.findings],
-    } if (test_audit_res.is_test_file or test_audit_res.findings) else None
+    test_audit_summary = (
+        {
+            "is_test_file": test_audit_res.is_test_file,
+            "total_test_cases": test_audit_res.total_test_cases,
+            "impacted_test_files": test_audit_res.impacted_test_files,
+            "has_missing_coverage": test_audit_res.has_missing_coverage,
+            "findings": [f.model_dump() for f in test_audit_res.findings],
+        }
+        if (test_audit_res.is_test_file or test_audit_res.findings)
+        else None
+    )
 
-    intent_audit_summary = {
-        "intent_alignment_score": intent_report.intent_alignment_score,
-        "is_aligned": intent_report.is_aligned,
-        "scope_drift_detected": intent_report.scope_drift_detected,
-        "drift_reasons": intent_report.drift_reasons,
-        "unintended_files": intent_report.unintended_files,
-        "missing_stated_items": intent_report.missing_stated_items,
-        "total_artifacts_count": intent_report.total_artifacts_count,
-        "artifact_findings": [f.model_dump() for f in intent_report.artifact_findings],
-    } if (intent_report.scope_drift_detected or intent_report.total_artifacts_count > 0) else None
+    intent_audit_summary = (
+        {
+            "intent_alignment_score": intent_report.intent_alignment_score,
+            "is_aligned": intent_report.is_aligned,
+            "scope_drift_detected": intent_report.scope_drift_detected,
+            "drift_reasons": intent_report.drift_reasons,
+            "unintended_files": intent_report.unintended_files,
+            "missing_stated_items": intent_report.missing_stated_items,
+            "total_artifacts_count": intent_report.total_artifacts_count,
+            "artifact_findings": [f.model_dump() for f in intent_report.artifact_findings],
+        }
+        if (intent_report.scope_drift_detected or intent_report.total_artifacts_count > 0)
+        else None
+    )
 
-    contract_drift_summary = {
-        "has_breaking_changes": drift_res.has_breaking_changes,
-        "breaking_changes_count": drift_res.breaking_changes_count,
-        "warnings_count": drift_res.warnings_count,
-        "drift_score": drift_res.drift_score,
-        "findings": [f.model_dump() for f in drift_res.findings],
-    } if (drift_res.has_breaking_changes or drift_res.findings) else None
+    contract_drift_summary = (
+        {
+            "has_breaking_changes": drift_res.has_breaking_changes,
+            "breaking_changes_count": drift_res.breaking_changes_count,
+            "warnings_count": drift_res.warnings_count,
+            "drift_score": drift_res.drift_score,
+            "findings": [f.model_dump() for f in drift_res.findings],
+        }
+        if (drift_res.has_breaking_changes or drift_res.findings)
+        else None
+    )
 
-    architecture_lint_summary = {
-        "overall_arch_score": arch_res.overall_arch_score,
-        "is_compliant": arch_res.is_compliant,
-        "layer_violations_count": arch_res.layer_violations_count,
-        "circular_deps_count": arch_res.circular_deps_count,
-        "anti_patterns_count": arch_res.anti_patterns_count,
-        "findings": [f.model_dump() for f in arch_res.findings],
-    } if (not arch_res.is_compliant or arch_res.findings) else None
+    architecture_lint_summary = (
+        {
+            "overall_arch_score": arch_res.overall_arch_score,
+            "is_compliant": arch_res.is_compliant,
+            "layer_violations_count": arch_res.layer_violations_count,
+            "circular_deps_count": arch_res.circular_deps_count,
+            "anti_patterns_count": arch_res.anti_patterns_count,
+            "findings": [f.model_dump() for f in arch_res.findings],
+        }
+        if (not arch_res.is_compliant or arch_res.findings)
+        else None
+    )
 
     # 6. Persist Firestore BEFORE BigQuery to prevent orphan telemetry on failed writes
     review_doc = ReviewDocument(
@@ -760,7 +786,7 @@ async def detect_language_endpoint(
         detected_by=res.detected_by,
         is_ambiguous=res.is_ambiguous,
         candidate_scores=res.candidate_scores,
-        supported_languages=sorted(list(SUPPORTED_LANGUAGES - {"auto"})),
+        supported_languages=sorted(SUPPORTED_LANGUAGES - {"auto"}),
     )
 
 
@@ -820,5 +846,9 @@ async def get_review_submission(
         intent_audit_summary=doc.intent_audit_summary,
         contract_drift_summary=doc.contract_drift_summary,
         architecture_lint_summary=doc.architecture_lint_summary,
-        analysis=doc.analysis,
+        analysis=(
+            ReviewAnalysisResult.model_validate(doc.analysis)
+            if isinstance(doc.analysis, dict)
+            else doc.analysis
+        ),
     )

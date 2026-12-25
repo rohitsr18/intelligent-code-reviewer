@@ -2,14 +2,15 @@ import logging
 import uuid
 from datetime import datetime, timezone
 from typing import List
+
 from fastapi import APIRouter, Depends, HTTPException, status
-from app.api.v1.models import UserSessionResponse, RedactionSummary, validate_firestore_doc_id
+
+from app.analytics.service import HistoricalLearningService, get_historical_learning_service
+from app.api.v1.models import RedactionSummary, UserSessionResponse, validate_firestore_doc_id
 from app.api.v1.review import enforce_code_payload_limits, get_prompt_guard, get_sanitizer
-from app.auth.models import AuthenticatedUser
 from app.auth.iap import get_current_user
+from app.auth.models import AuthenticatedUser
 from app.core.rate_limiter import check_api_rate_limit
-from app.security.sanitizer import CodeSanitizer
-from app.security.prompt_guard import PromptGuard
 from app.reviewer.engine import BaseReviewEngine, canonicalize_review_result, get_review_engine
 from app.reviewer.models import (
     FindingCategory,
@@ -19,12 +20,13 @@ from app.reviewer.models import (
 )
 from app.reviewer.noise_filter import NoiseFilter
 from app.reviewer.sast_scanner import SASTScanner
-from app.analytics.service import HistoricalLearningService, get_historical_learning_service
+from app.security.prompt_guard import PromptGuard
+from app.security.sanitizer import CodeSanitizer
 from app.storage.models import (
     CreateSessionRequest,
-    ReviseSessionRequest,
-    ReviewSessionDocument,
     ReviewDocument,
+    ReviewSessionDocument,
+    ReviseSessionRequest,
 )
 from app.storage.service import StorageService, get_storage_service
 
@@ -162,9 +164,13 @@ async def submit_session_revision(
 
     all_redactions = list(sanitization_result.redactions)
     if context_san:
-        all_redactions.extend(r.model_copy(update={"line_number": None}) for r in context_san.redactions)
+        all_redactions.extend(
+            r.model_copy(update={"line_number": None}) for r in context_san.redactions
+        )
     if filename_san:
-        all_redactions.extend(r.model_copy(update={"line_number": None}) for r in filename_san.redactions)
+        all_redactions.extend(
+            r.model_copy(update={"line_number": None}) for r in filename_san.redactions
+        )
 
     guard_result = guard.inspect_and_wrap(
         code=sanitization_result.sanitized_code,
@@ -242,7 +248,11 @@ async def submit_session_revision(
 
     if analysis:
         if sast_findings:
-            sec_penalty = (sast_res.critical_count * 30) + (sast_res.high_count * 15) + (sast_res.medium_count * 5)
+            sec_penalty = (
+                (sast_res.critical_count * 30)
+                + (sast_res.high_count * 15)
+                + (sast_res.medium_count * 5)
+            )
             if sec_penalty > 0:
                 analysis.category_scores["security"] = max(
                     10, analysis.category_scores.get("security", 95) - sec_penalty
@@ -276,15 +286,19 @@ async def submit_session_revision(
         is_safe_prompt=guard_result.is_safe,
         flags=guard_result.flags,
         rules_applied_count=len(prompt_rules),
-        sast_summary={
-            "language": sast_res.language,
-            "total_findings": sast_res.total_findings,
-            "critical_count": sast_res.critical_count,
-            "high_count": sast_res.high_count,
-            "medium_count": sast_res.medium_count,
-            "low_count": sast_res.low_count,
-            "findings": [f.model_dump() for f in sast_res.findings],
-        } if sast_res.total_findings > 0 else None,
+        sast_summary=(
+            {
+                "language": sast_res.language,
+                "total_findings": sast_res.total_findings,
+                "critical_count": sast_res.critical_count,
+                "high_count": sast_res.high_count,
+                "medium_count": sast_res.medium_count,
+                "low_count": sast_res.low_count,
+                "findings": [f.model_dump() for f in sast_res.findings],
+            }
+            if sast_res.total_findings > 0
+            else None
+        ),
         analysis=analysis.model_dump() if analysis else None,
         session_id=session_id,
     )

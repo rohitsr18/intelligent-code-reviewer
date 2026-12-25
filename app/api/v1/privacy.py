@@ -1,6 +1,8 @@
 import logging
 from typing import Any, Dict
+
 from fastapi import APIRouter, Depends, status
+
 from app.analytics.service import HistoricalLearningService, get_historical_learning_service
 from app.auth.iap import get_current_user
 from app.auth.models import AuthenticatedUser

@@ -13,7 +13,11 @@ _SYNTH_AWS = "AKIA" + "IOSFODNN7EXAMPLE"
 async def test_e2e_full_developer_lifecycle_submit_to_gdpr_erasure(async_client: AsyncClient):
     alice = {"x-mock-user-email": "alice-e2e@company.com", "x-mock-user-id": "u-alice-e2e"}
     bob = {"x-mock-user-email": "bob-e2e@company.com", "x-mock-user-id": "u-bob-e2e"}
-    reviewer = {"x-mock-user-role": "reviewer", "x-mock-user-email": "rev-e2e@company.com", "x-mock-user-id": "u-rev-e2e"}
+    reviewer = {
+        "x-mock-user-role": "reviewer",
+        "x-mock-user-email": "rev-e2e@company.com",
+        "x-mock-user-id": "u-rev-e2e",
+    }
 
     # 1. Alice submits code containing a secret & unsafe eval
     sub = await async_client.post(
@@ -43,7 +47,9 @@ async def test_e2e_full_developer_lifecycle_submit_to_gdpr_erasure(async_client:
     )
     assert fb.status_code == 200
 
-    hist = await async_client.get("/api/v1/reviews?language=python&limit=20&offset=0", headers=alice)
+    hist = await async_client.get(
+        "/api/v1/reviews?language=python&limit=20&offset=0", headers=alice
+    )
     assert hist.status_code == 200
     assert any(item["review_id"] == rid for item in hist.json()["items"])
 
@@ -63,7 +69,10 @@ async def test_e2e_full_developer_lifecycle_submit_to_gdpr_erasure(async_client:
 
     rev1 = await async_client.post(
         f"/api/v1/sessions/{sid}/revise",
-        json={"code": "import ast\ndef run(x):\n    return ast.literal_eval(x)\n", "filename": "handler.py"},
+        json={
+            "code": "import ast\ndef run(x):\n    return ast.literal_eval(x)\n",
+            "filename": "handler.py",
+        },
         headers=reviewer,
     )
     assert rev1.status_code == 200
@@ -102,9 +111,9 @@ async def test_e2e_rules_csv_enrichment_and_masking_handoff(async_client: AsyncC
     engineer = {"x-mock-user-role": "engineer", "x-mock-user-email": "eng-e2e@company.com"}
 
     csv_bytes = (
-        "rule_id,title,language,category,severity,pattern_or_anti_pattern,guidance,tags\n"
-        "E2E-SEC-01,Ban Pickle,python,security,critical,pickle.loads,Use json.loads,security;e2e\n"
-    ).encode("utf-8")
+        b"rule_id,title,language,category,severity,pattern_or_anti_pattern,guidance,tags\n"
+        b"E2E-SEC-01,Ban Pickle,python,security,critical,pickle.loads,Use json.loads,security;e2e\n"
+    )
     up = await async_client.post(
         "/api/v1/rules/upload-csv",
         files={"file": ("e2e_rules.csv", csv_bytes, "text/csv")},

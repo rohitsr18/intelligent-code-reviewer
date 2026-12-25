@@ -1,9 +1,11 @@
 import logging
 from typing import Optional
+
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+
 from app.api.v1.models import validate_firestore_doc_id
-from app.auth.models import AuthenticatedUser
 from app.auth.iap import get_current_user
+from app.auth.models import AuthenticatedUser
 from app.core.config import get_settings
 from app.core.rate_limiter import check_api_rate_limit
 from app.security.sanitizer import CodeSanitizer
@@ -24,9 +26,13 @@ router = APIRouter(prefix="/reviews", tags=["Reviews Query & Feedback"])
     dependencies=[Depends(check_api_rate_limit)],
 )
 async def list_reviews(
-    user_id: Optional[str] = Query(None, max_length=128, description="Filter by user ID (reviewer/admin only)"),
+    user_id: Optional[str] = Query(
+        None, max_length=128, description="Filter by user ID (reviewer/admin only)"
+    ),
     language: Optional[str] = Query(None, max_length=32, description="Filter by language"),
-    status_filter: Optional[str] = Query(None, max_length=32, alias="status", description="Filter by review status"),
+    status_filter: Optional[str] = Query(
+        None, max_length=32, alias="status", description="Filter by review status"
+    ),
     limit: int = Query(20, ge=1, le=100, description="Page limit"),
     offset: int = Query(0, ge=0, le=10_000, description="Page offset"),
     user: AuthenticatedUser = Depends(get_current_user),
@@ -37,7 +43,7 @@ async def list_reviews(
     Engineers only have access to their own submissions.
     Reviewers and Admins can query all submissions or filter by user_id.
     """
-    target_user_id = user.user_id
+    target_user_id: Optional[str] = user.user_id
     if user.is_reviewer_or_above:
         target_user_id = user_id  # If None, queries across all users
         if target_user_id != user.user_id:

@@ -1,8 +1,9 @@
 import os
 from unittest.mock import MagicMock
+
 import pytest
+
 from app.analytics.views import (
-    VIEW_DEFINITIONS,
     get_rendered_view_sql,
     provision_looker_views,
 )
@@ -133,4 +134,3 @@ def test_terraform_and_cicd_security_hardening():
         prv = f.read()
     assert "633952982144" not in prv
     assert 'PR_BASE_REF: "origin/${{ github.base_ref }}"' in prv
-

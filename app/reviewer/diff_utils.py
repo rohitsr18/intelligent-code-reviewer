@@ -10,7 +10,6 @@ import re
 from dataclasses import dataclass, field
 from typing import List, Optional, Tuple
 
-
 _HUNK_HEADER_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 _PLAIN_MINUS_RE = re.compile(r"^--- (.+?)(?:\t.*)?$")
 _PLAIN_PLUS_RE = re.compile(r"^\+\+\+ (.+?)(?:\t.*)?$")
@@ -76,7 +75,11 @@ def unquote_git_path(raw: str) -> str:
             ch = inner[i]
             if ch == "\\" and i + 1 < n:
                 nxt = inner[i + 1]
-                if nxt in "01234567" and i + 3 < n and all(c in "01234567" for c in inner[i + 1 : i + 4]):
+                if (
+                    nxt in "01234567"
+                    and i + 3 < n
+                    and all(c in "01234567" for c in inner[i + 1 : i + 4])
+                ):
                     out.append(int(inner[i + 1 : i + 4], 8))
                     i += 4
                     continue
@@ -170,7 +173,9 @@ def is_unified_diff(text: str) -> bool:
         return True
     if re.search(r"(?:^|\n)@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@", text):
         return True
-    if re.search(r"(?:^|\n)--- (?:a/|/dev/null|\".*?\")[^\n]*\r?\n\+\+\+ (?:b/|/dev/null|\".*?\")", text):
+    if re.search(
+        r"(?:^|\n)--- (?:a/|/dev/null|\".*?\")[^\n]*\r?\n\+\+\+ (?:b/|/dev/null|\".*?\")", text
+    ):
         return True
     return False
 
@@ -207,7 +212,12 @@ def split_unified_diff(raw_diff: str) -> List[ParsedDiffFile]:
             continue
 
         # Handle plain repeated `---` / `+++` boundaries when `diff --git` is absent
-        if not has_git_headers and ln.startswith("--- ") and i + 1 < n and lines[i + 1].startswith("+++ "):
+        if (
+            not has_git_headers
+            and ln.startswith("--- ")
+            and i + 1 < n
+            and lines[i + 1].startswith("+++ ")
+        ):
             m_minus = _PLAIN_MINUS_RE.match(ln)
             m_plus = _PLAIN_PLUS_RE.match(lines[i + 1])
             if m_minus and m_plus:
@@ -250,7 +260,9 @@ def split_unified_diff(raw_diff: str) -> List[ParsedDiffFile]:
         elif ln.startswith("rename to "):
             current.rename_to = unquote_git_path(ln[len("rename to ") :])
             current.b_path = current.rename_to
-        elif ln.startswith("GIT binary patch") or (ln.startswith("Binary files ") and ln.endswith(" differ")):
+        elif ln.startswith("GIT binary patch") or (
+            ln.startswith("Binary files ") and ln.endswith(" differ")
+        ):
             current.is_binary = True
         elif ln.startswith("--- "):
             m_minus = _PLAIN_MINUS_RE.match(ln)
@@ -317,10 +329,7 @@ def extract_target_lines_with_numbers(lines: List[str]) -> List[Tuple[int, str]]
             continue
         if ln.startswith("-"):
             continue
-        if ln.startswith("+"):
-            result.append((line_no, ln[1:]))
-            line_no += 1
-        elif ln.startswith(" "):
+        if ln.startswith(("+", " ")):
             result.append((line_no, ln[1:]))
             line_no += 1
         elif ln == "":

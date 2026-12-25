@@ -1,15 +1,15 @@
 import json
 import os
-from unittest.mock import patch, MagicMock
-import pytest
+from unittest.mock import MagicMock, patch
+
 from scripts.pr_review_bot import (
-    detect_language_from_diff,
-    format_markdown_pr_comment,
     analyze_diff_locally,
     analyze_diff_remotely,
-    post_github_pr_comment,
+    detect_language_from_diff,
+    format_markdown_pr_comment,
     get_git_diff,
     main,
+    post_github_pr_comment,
 )
 
 
@@ -19,7 +19,7 @@ def test_detect_language_from_diff():
 
     ts_diff = "+++ b/web/src/App.tsx\n+const a = 1;"
     assert detect_language_from_diff(ts_diff) == "typescript"
-    
+
     go_diff = "+++ b/pkg/server/main.go\n+package main"
     assert detect_language_from_diff(go_diff) == "go"
 
@@ -36,7 +36,11 @@ def test_format_markdown_pr_comment_clean():
             "summary": "Code looks clean and conforms to style.",
             "findings": [],
             "growth_tips": [
-                {"topic": "Type Safety", "advice": "Use explicit return types.", "learning_resource": "https://example.com"}
+                {
+                    "topic": "Type Safety",
+                    "advice": "Use explicit return types.",
+                    "learning_resource": "https://example.com",
+                }
             ],
             "model_used": "gemini-3.8-flash",
         },
@@ -113,19 +117,26 @@ def test_analyze_diff_remotely_failure_fallback():
 
 def test_post_github_pr_comment_success(tmp_path):
     event_file = tmp_path / "event.json"
-    event_file.write_text(json.dumps({
-        "pull_request": {
-            "comments_url": "https://api.github.com/repos/owner/repo/issues/1/comments"
-        }
-    }))
+    event_file.write_text(
+        json.dumps(
+            {
+                "pull_request": {
+                    "comments_url": "https://api.github.com/repos/owner/repo/issues/1/comments"
+                }
+            }
+        )
+    )
 
     mock_resp = MagicMock()
     mock_resp.status_code = 201
 
-    with patch.dict(os.environ, {
-        "GITHUB_TOKEN": "mock-token",
-        "GITHUB_EVENT_PATH": str(event_file),
-    }):
+    with patch.dict(
+        os.environ,
+        {
+            "GITHUB_TOKEN": "mock-token",
+            "GITHUB_EVENT_PATH": str(event_file),
+        },
+    ):
         with patch("httpx.Client.post", return_value=mock_resp) as mock_post:
             assert post_github_pr_comment("LGTM") is True
             mock_post.assert_called_once()
@@ -145,7 +156,7 @@ def test_main_cli_execution_clean_diff():
 
 
 def test_main_cli_execution_fails_on_critical_diff():
-    bad_diff = "+++ b/main.py\n+api_key = \"ghp_1234567890abcdef1234567890abcdef1234\""
+    bad_diff = '+++ b/main.py\n+api_key = "ghp_1234567890abcdef1234567890abcdef1234"'
     with patch("scripts.pr_review_bot.get_git_diff", return_value=bad_diff):
         with patch("sys.argv", ["pr_review_bot.py", "--mode=local", "--service-url="]):
             code = main()
@@ -171,17 +182,20 @@ def test_pr_bot_sanitizes_remote_payload_and_neutralizes_injection():
     assert "X-Goog-Authenticated-User-Email" not in captured["headers"]
 
     # Block javascript: URI and escape HTML/script in PR markdown comment
-    evil_comment = format_markdown_pr_comment({
-        "analysis": {
-            "overall_score": 50,
-            "summary": "<script>alert(1)</script>",
-            "findings": [],
-            "growth_tips": [{"topic": "x", "advice": "y", "learning_resource": "javascript:alert(1)"}],
+    evil_comment = format_markdown_pr_comment(
+        {
+            "analysis": {
+                "overall_score": 50,
+                "summary": "<script>alert(1)</script>",
+                "findings": [],
+                "growth_tips": [
+                    {"topic": "x", "advice": "y", "learning_resource": "javascript:alert(1)"}
+                ],
+            }
         }
-    })
+    )
     assert "<script>" not in evil_comment
     assert "javascript:" not in evil_comment
 
     # Git option injection rejected
     assert get_git_diff(base_ref="--output=/tmp/pwn") == ""
-

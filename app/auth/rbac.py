@@ -1,8 +1,10 @@
 import logging
 from typing import Callable
+
 from fastapi import Depends, HTTPException, status
-from app.auth.models import AuthenticatedUser, Role
+
 from app.auth.iap import get_current_user
+from app.auth.models import AuthenticatedUser, Role
 
 logger = logging.getLogger(__name__)
 
@@ -14,7 +16,9 @@ ROLE_HIERARCHY = {
 
 
 def require_role(min_role: Role) -> Callable:
-    async def role_checker(user: AuthenticatedUser = Depends(get_current_user)) -> AuthenticatedUser:
+    async def role_checker(
+        user: AuthenticatedUser = Depends(get_current_user),
+    ) -> AuthenticatedUser:
         user_level = ROLE_HIERARCHY.get(user.role, 0)
         required_level = ROLE_HIERARCHY.get(min_role, 0)
 

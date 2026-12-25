@@ -1,7 +1,8 @@
 import pytest
 from fastapi.testclient import TestClient
-from app.reviewer.diff_pruner import DiffPruner, PrunedDiffResult
+
 from app.main import app
+from app.reviewer.diff_pruner import DiffPruner
 
 
 @pytest.fixture

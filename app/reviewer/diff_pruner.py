@@ -6,10 +6,10 @@ to prune SVGs (XSS vector), symlinks, or renames from source files, and scanning
 pruned lockfiles linearly for suspicious supply-chain URLs or integrity removals.
 """
 
-import json
 import re
 from pathlib import PurePosixPath
 from typing import List, Optional, Pattern, Set, Tuple
+
 from pydantic import BaseModel, Field
 
 from app.reviewer.diff_utils import (

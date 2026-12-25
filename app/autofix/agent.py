@@ -150,7 +150,10 @@ class AutoPRAgent:
 
         integrations = self._get_integrations()
         file_map = {p.file_path: p.patched_content for p in plan.patches}
-        pr_title = request.pr_title or f"fix(code-sarathi): apply verified fixes from review {review.review_id[:8]}"
+        pr_title = (
+            request.pr_title
+            or f"fix(code-sarathi): apply verified fixes from review {review.review_id[:8]}"
+        )
         pr_body = _build_pr_body(plan, review.review_id)
         commit_msg = f"fix: apply Code Sarathi verified patch plan {plan.plan_id}"
 

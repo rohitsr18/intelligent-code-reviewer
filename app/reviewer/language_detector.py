@@ -8,6 +8,7 @@ import json
 import os
 import re
 from typing import Dict, List, Optional, Tuple
+
 from pydantic import BaseModel, Field
 
 from app.reviewer.diff_utils import is_unified_diff, split_unified_diff
@@ -168,7 +169,10 @@ class LanguageDetector:
             (r"->\w+\s*\(", 2),
         ],
         "sql": [
-            (r"(?i)\b(?:SELECT|INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM|CREATE\s+TABLE|ALTER\s+TABLE)\b", 5),
+            (
+                r"(?i)\b(?:SELECT|INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM|CREATE\s+TABLE|ALTER\s+TABLE)\b",
+                5,
+            ),
             (r"(?i)\bFROM\s+[a-zA-Z_][\w.]*[^\n;]{0,200}\bWHERE\b", 4),
             (r"(?i)\b(?:GROUP\s+BY|ORDER\s+BY)\b", 3),
             (r"(?i)\bJOIN\s+[a-zA-Z_][\w.]*\s+ON\b", 3),
@@ -187,7 +191,10 @@ class LanguageDetector:
             (r"^---\s*$", 4),
         ],
         "css": [
-            (r"(?:^|\n)[ \t]*(?:[.#][a-zA-Z_-][\w-]*|body|html|div|span|h[1-6]|p|a|main|header|footer|button)[ \t]*\{[ \t\r\n]*[a-z-]+:[ \t]*[^;\n]+;", 5),
+            (
+                r"(?:^|\n)[ \t]*(?:[.#][a-zA-Z_-][\w-]*|body|html|div|span|h[1-6]|p|a|main|header|footer|button)[ \t]*\{[ \t\r\n]*[a-z-]+:[ \t]*[^;\n]+;",
+                5,
+            ),
             (r"@(?:media|keyframes|import|layer)\b", 4),
         ],
         "bash": [
