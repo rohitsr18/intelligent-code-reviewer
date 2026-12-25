@@ -2,6 +2,9 @@
 "use strict";
 
 const MAX_UPLOAD_BYTES = 500000;
+const MAX_CSV_UPLOAD_BYTES = 1048576;
+const AUTO_DETECT_DEBOUNCE_MS = 750;
+const AUTO_DETECT_MAX_CHARS = 16384;
 const REVIEW_TIMEOUT_MS = 90000;
 const HISTORY_PAGE_SIZE = 20;
 const VALID_TABS = ["studio", "history", "growth", "rules"];
@@ -102,12 +105,15 @@ const EXT_TO_LANG = {
   ".yml": "yaml",
   ".json": "json",
   ".toml": "toml",
+  ".ini": "ini",
+  ".cfg": "ini",
   ".sh": "bash",
   ".bash": "bash",
   ".zsh": "bash",
   ".kt": "kotlin",
   ".swift": "swift",
   ".md": "markdown",
+  ".txt": "text",
 };
 
 const state = {
@@ -118,16 +124,21 @@ const state = {
   userManuallySelectedLanguage: false,
   autoDetectTimer: null,
   filePillTimer: null,
+  announceTimer: null,
+  historyFilterTimer: null,
   activeAbortController: null,
   autoDetectController: null,
+  historyController: null,
   autoDetectSeq: 0,
   fileReadSeq: 0,
   feedbackSeq: 0,
   historySeq: 0,
+  historyOpenSeq: 0,
   historyOffset: 0,
   historyTotal: 0,
   growthSeq: 0,
   rulesSeq: 0,
+  canUploadRules: false,
   dragDepth: 0,
 };
 
@@ -151,8 +162,9 @@ function clearNode(node) {
 function announce(message) {
   const live = $("review-status-live");
   if (!live) return;
+  clearTimeout(state.announceTimer);
   live.textContent = "";
-  setTimeout(() => {
+  state.announceTimer = setTimeout(() => {
     live.textContent = String(message || "");
   }, 15);
 }
@@ -244,8 +256,19 @@ async function loadReviewModels() {
   }
 }
 
-/* Session Identity & Role Gating */
+/* Session Identity & Role Gating (fail-closed) */
+function setRulesUploadEnabled(canUpload) {
+  state.canUploadRules = Boolean(canUpload);
+  const csvInput = $("rules-csv-input");
+  const uploadBtn = $("upload-rules-btn");
+  const roleNote = $("rules-role-note");
+  if (csvInput) csvInput.disabled = !state.canUploadRules;
+  if (uploadBtn) uploadBtn.disabled = !state.canUploadRules;
+  if (roleNote) roleNote.classList.toggle("hidden", state.canUploadRules);
+}
+
 async function loadCurrentSession() {
+  setRulesUploadEnabled(false);
   try {
     const res = await fetch("/api/v1/sessions/me");
     if (!res.ok) return;
@@ -257,16 +280,9 @@ async function loadCurrentSession() {
       badge.classList.remove("hidden");
     }
     const role = String((user && user.role) || "engineer").toLowerCase();
-    const canUpload = role === "reviewer" || role === "admin";
-    const uploadControls = $("rules-upload-controls");
-    const roleNote = $("rules-role-note");
-    if (uploadControls && roleNote) {
-      $("rules-csv-input").disabled = !canUpload;
-      $("upload-rules-btn").disabled = !canUpload;
-      roleNote.classList.toggle("hidden", canUpload);
-    }
+    setRulesUploadEnabled(role === "reviewer" || role === "admin");
   } catch {
-    // Session badge remains hidden if auth endpoint is unavailable
+    setRulesUploadEnabled(false);
   }
 }
 
@@ -452,7 +468,7 @@ function onLanguageManualChange() {
 
 function scheduleAutoDetect() {
   clearTimeout(state.autoDetectTimer);
-  state.autoDetectTimer = setTimeout(triggerAutoDetect, 350);
+  state.autoDetectTimer = setTimeout(triggerAutoDetect, AUTO_DETECT_DEBOUNCE_MS);
 }
 
 async function triggerAutoDetect() {
@@ -468,12 +484,13 @@ async function triggerAutoDetect() {
   const controller = new AbortController();
   state.autoDetectController = controller;
   const seq = ++state.autoDetectSeq;
+  const sampleCode = code ? code.slice(0, AUTO_DETECT_MAX_CHARS) : " ";
   try {
     const res = await fetch("/api/v1/review/detect-language", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       signal: controller.signal,
-      body: JSON.stringify({ code: code || " ", filename: filename || null }),
+      body: JSON.stringify({ code: sampleCode, filename: filename || null }),
     });
     if (seq !== state.autoDetectSeq || !res.ok) return;
     const data = await res.json();
@@ -503,12 +520,14 @@ function cancelReview() {
 async function submitReview() {
   if (state.activeAbortController || $("submit-btn").disabled) return;
   hideBanner("studio-error-banner");
-  const code = $("code-input").value.trim();
-  if (!code) {
+  const rawCode = $("code-input").value;
+  if (!rawCode.trim()) {
     showBanner("studio-error-banner", "warn", "Enter or upload source code or a git diff to review.");
     $("code-input").focus();
     return;
   }
+  // Preserve leading indentation on line 1 (critical for Python snippets and unified diffs)
+  const code = rawCode;
 
   const language = $("code-language").value;
   const filename = $("code-filename").value.trim() || null;
@@ -554,6 +573,11 @@ async function submitReview() {
     state.currentReviewId = data.review_id;
     state.currentReviewData = data;
     renderReview(data);
+    const scoreHeading = $("score-value");
+    if (scoreHeading && typeof scoreHeading.focus === "function") {
+      scoreHeading.setAttribute("tabindex", "-1");
+      scoreHeading.focus();
+    }
     announce(`Review complete. Score ${(data.analysis && data.analysis.overall_score) ?? 0} out of 100.`);
   } catch (err) {
     if (err && err.name === "AbortError") {
@@ -574,11 +598,13 @@ async function submitReview() {
 
 /* Safe Clipboard Copy with screen reader announcement */
 function copyText(text, btn) {
+  if (!btn.dataset.origLabel) btn.dataset.origLabel = btn.textContent || "Copy";
+  const orig = btn.dataset.origLabel;
   const markDone = (ok) => {
-    const orig = btn.textContent;
     btn.textContent = ok ? "Copied" : "Copy failed";
     announce(ok ? "Suggested fix copied to clipboard." : "Failed to copy suggested fix.");
-    setTimeout(() => { btn.textContent = orig; }, 1600);
+    clearTimeout(btn._copyResetTimer);
+    btn._copyResetTimer = setTimeout(() => { btn.textContent = orig; }, 1600);
   };
   if (navigator.clipboard && navigator.clipboard.writeText) {
     navigator.clipboard.writeText(text).then(() => markDone(true)).catch(() => {
@@ -615,7 +641,18 @@ function downloadBlob(content, mimeType, filename) {
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  // Delay revokeObjectURL so Safari finishes reading the blob stream before invalidation
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function escapeMdLine(value) {
+  return String(value ?? "").replace(/[\r\n]+/g, " ").trim();
+}
+
+function dynamicCodeFence(text) {
+  const matches = String(text ?? "").match(/`+/g);
+  const maxRun = matches ? Math.max(...matches.map((m) => m.length)) : 0;
+  return "`".repeat(Math.max(3, maxRun + 1));
 }
 
 function exportReportJson() {
@@ -635,25 +672,26 @@ function exportReportMarkdown() {
   const lines = [
     "# Code Sarathi Review Report",
     "",
-    `- **Review ID:** ${data.review_id || "n/a"}`,
-    `- **Filename:** ${data.filename || "snippet"}`,
-    `- **Language:** ${data.language || "unknown"}`,
+    `- **Review ID:** ${escapeMdLine(data.review_id || "n/a")}`,
+    `- **Filename:** ${escapeMdLine(data.filename || "snippet")}`,
+    `- **Language:** ${escapeMdLine(data.language || "unknown")}`,
     `- **Score:** ${Number.isFinite(a.overall_score) ? a.overall_score : 0}/100`,
-    `- **Verdict:** ${a.verdict || "UNKNOWN"}`,
-    `- **Engine:** ${a.model_used || "unknown"}`,
+    `- **Verdict:** ${escapeMdLine(a.verdict || "UNKNOWN")}`,
+    `- **Engine:** ${escapeMdLine(a.model_used || "unknown")}`,
     "",
     "## Summary",
-    a.summary || "No summary available.",
+    escapeMdLine(a.summary || "No summary available."),
     "",
     `## Findings (${(a.findings || []).length})`,
     "",
   ];
   (a.findings || []).forEach((f) => {
-    lines.push(`### [${String(f.severity || "info").toUpperCase()}] ${f.title || "Finding"}${f.line_start ? ` (Line ${f.line_start})` : ""}`);
-    lines.push(f.description || "");
+    const loc = f.line_start ? ` (Line ${f.line_start})` : "";
+    lines.push(`### [${escapeMdLine(String(f.severity || "info").toUpperCase())}] ${escapeMdLine(f.title || "Finding")}${loc}`);
+    lines.push(String(f.description || "").replace(/```/g, "'''"));
     if (f.suggested_fix) {
-      const fence = String(f.suggested_fix).includes("```") ? "````" : "```";
-      lines.push("", fence, String(f.suggested_fix), fence);
+      const fence = dynamicCodeFence(f.suggested_fix);
+      lines.push("", `${fence}text`, String(f.suggested_fix), fence);
     }
     lines.push("");
   });
@@ -765,11 +803,22 @@ function renderReview(data, { fromHistory = false } = {}) {
     );
   }
 
-  // Analyzer Summary Chips (honest when summary is null)
+  if (typeof data.sanitized_code === "string" && data.sanitized_code.length > 0 && (fromHistory || (data.redactions_count || 0) > 0)) {
+    const details = el("details", "triage-card");
+    const summaryEl = el("summary", "", "Inspect Redacted Payload Sent to Review Engine");
+    summaryEl.style.cursor = "pointer";
+    summaryEl.style.fontWeight = "600";
+    details.appendChild(summaryEl);
+    details.appendChild(el("pre", "code-block", data.sanitized_code));
+    statusAlerts.appendChild(details);
+  }
+
+  // Analyzer Summary Chips (honest when summary is null or all files pruned)
   const chips = $("analyzer-chips");
   clearNode(chips);
+  const allPruned = Boolean(pruning && pruning.pruned_files_count > 0 && pruning.reviewed_files_count === 0);
   const chipSpecs = [
-    ["SAST", data.sast_summary ? `${data.sast_summary.total_findings} finding(s)` : "No findings"],
+    ["SAST", data.sast_summary ? `${data.sast_summary.total_findings} finding(s)` : allPruned ? "N/A" : "No findings"],
     ["Deps", data.dependency_audit ? `${data.dependency_audit.vulnerable_packages_count} vuln / ${data.dependency_audit.license_violations_count} lic` : "N/A"],
     ["Tests", data.test_audit_summary ? `${(data.test_audit_summary.findings || []).length} note(s)` : "N/A"],
     ["Intent", data.intent_audit_summary ? `Score ${data.intent_audit_summary.intent_alignment_score}` : "N/A"],
@@ -902,6 +951,9 @@ function renderReview(data, { fromHistory = false } = {}) {
       const titleLine = n.line_start ? `${n.title} (Line ${n.line_start})` : n.title;
       item.appendChild(el("strong", "", titleLine));
       item.appendChild(el("p", "hint-text", n.description || ""));
+      if (n.suggested_fix) {
+        item.appendChild(el("pre", "code-block", n.suggested_fix));
+      }
       nitsBody.appendChild(item);
     });
   } else {
@@ -1029,27 +1081,34 @@ async function submitFeedback() {
 
 /* Secondary Tab 2: History & GDPR Privacy Controls */
 async function openHistoryReview(reviewId) {
+  const seq = ++state.historyOpenSeq;
   hideBanner("history-banner");
   try {
     const res = await fetch(`/api/v1/review/${encodeURIComponent(reviewId)}`);
+    if (seq !== state.historyOpenSeq) return;
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const detail = await res.json();
+    if (seq !== state.historyOpenSeq) return;
     state.currentReviewId = detail.review_id;
     state.currentReviewData = detail;
     renderReview(detail, { fromHistory: true });
     switchTab("studio");
     announce(`Loaded historical review ${detail.filename || detail.review_id}.`);
   } catch (err) {
+    if (seq !== state.historyOpenSeq) return;
     showBanner("history-banner", "danger", `Could not load review details: ${err.message || err}`);
   }
 }
 
-async function loadHistory({ resetOffset = false } = {}) {
+async function loadHistory({ resetOffset = false, clearBanner = true } = {}) {
   if (resetOffset) state.historyOffset = 0;
+  if (state.historyController) state.historyController.abort();
+  const controller = new AbortController();
+  state.historyController = controller;
   const seq = ++state.historySeq;
   const tbody = $("history-table-body");
   clearNode(tbody);
-  hideBanner("history-banner");
+  if (clearBanner) hideBanner("history-banner");
 
   const params = new URLSearchParams({
     limit: String(HISTORY_PAGE_SIZE),
@@ -1061,7 +1120,7 @@ async function loadHistory({ resetOffset = false } = {}) {
   if (statusFilter) params.set("status", statusFilter);
 
   try {
-    const res = await fetch(`/api/v1/reviews?${params.toString()}`);
+    const res = await fetch(`/api/v1/reviews?${params.toString()}`, { signal: controller.signal });
     if (seq !== state.historySeq) return;
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
@@ -1099,6 +1158,7 @@ async function loadHistory({ resetOffset = false } = {}) {
       tbody.appendChild(tr);
     });
   } catch (err) {
+    if (err && err.name === "AbortError") return;
     if (seq !== state.historySeq) return;
     showBanner("history-banner", "danger", `Failed to load history: ${err.message || err}`);
   }
@@ -1129,7 +1189,13 @@ async function exportPrivacyData() {
 function deletePrivacyData() {
   hideBanner("history-banner");
   $("delete-confirm-row").classList.remove("hidden");
-  $("confirm-delete-btn").focus();
+  // Focus the non-destructive Cancel button by default to prevent accidental confirmation
+  $("cancel-delete-btn").focus();
+}
+
+function closeDeleteConfirmDialog() {
+  $("delete-confirm-row").classList.add("hidden");
+  $("delete-data-btn").focus();
 }
 
 async function confirmDeletePrivacyData() {
@@ -1139,21 +1205,42 @@ async function confirmDeletePrivacyData() {
   hideBanner("history-banner");
   try {
     const res = await fetch("/api/v1/privacy/me", { method: "DELETE" });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const msg = data.detail || `HTTP ${res.status}`;
+      throw new Error(typeof msg === "string" ? msg : JSON.stringify(msg));
+    }
     $("delete-confirm-row").classList.add("hidden");
-    // Reset in-memory Studio & Growth UI state so deleted data is no longer displayed
+    // Reset all in-memory Studio, editor, and Growth UI state so deleted data is no longer visible
     state.currentReviewId = null;
     state.currentReviewData = null;
+    clearEditor();
     $("review-output").classList.add("hidden");
     $("empty-state").classList.remove("hidden");
+    clearNode($("findings-list"));
+    clearNode($("alerts-container"));
     clearNode($("growth-kpis"));
-    showBanner(
-      "history-banner",
-      "ok",
-      `Deleted ${data.reviews_deleted || 0} review(s), ${data.sessions_deleted || 0} session(s), and ${data.profiles_deleted || 0} profile(s). BigQuery erasure scheduled/completed.`
-    );
-    loadHistory({ resetOffset: true });
+    clearNode($("growth-weaknesses"));
+    clearNode($("growth-score-history"));
+    clearNode($("history-table-body"));
+    $("growth-langs").textContent = "—";
+    $("growth-skills").textContent = "—";
+
+    const bq = data.bigquery || {};
+    const bqStatuses = Object.values(bq).map((entry) => String((entry && entry.status) || "").toLowerCase());
+    const hasError = bqStatuses.includes("error");
+    const hasDeferred = res.status === 202 || data.status === "pending_erasure" || bqStatuses.includes("pending_streaming_buffer");
+    const counts = `Deleted ${data.reviews_deleted || 0} review(s), ${data.sessions_deleted || 0} session(s), and ${data.profiles_deleted || 0} profile(s).`;
+
+    if (hasError) {
+      showBanner("history-banner", "danger", `${counts} BigQuery erasure encountered an error — contact your administrator or retry shortly.`);
+    } else if (hasDeferred) {
+      showBanner("history-banner", "warn", `${counts} BigQuery telemetry erasure is pending streaming-buffer flush; retry after ~90 minutes.`);
+    } else {
+      showBanner("history-banner", "ok", `${counts} BigQuery telemetry erasure completed.`);
+    }
+    $("delete-data-btn").focus();
+    loadHistory({ resetOffset: true, clearBanner: false });
   } catch (err) {
     showBanner("history-banner", "danger", `Deletion failed: ${err.message || err}`);
   } finally {
@@ -1219,11 +1306,11 @@ async function loadGrowth() {
 }
 
 /* Secondary Tab 4: Team Rules */
-async function loadRules() {
+async function loadRules({ clearBanner = true } = {}) {
   const seq = ++state.rulesSeq;
   const tbody = $("rules-table-body");
   clearNode(tbody);
-  hideBanner("rules-banner");
+  if (clearBanner) hideBanner("rules-banner");
   try {
     const res = await fetch("/api/v1/rules");
     if (seq !== state.rulesSeq) return;
@@ -1265,7 +1352,7 @@ function renderCsvErrors(errors) {
 
 async function uploadRulesCsv() {
   const btn = $("upload-rules-btn");
-  if (btn.disabled) return;
+  if (btn.disabled || !state.canUploadRules) return;
   hideBanner("rules-banner");
   renderCsvErrors([]);
   const input = $("rules-csv-input");
@@ -1273,10 +1360,19 @@ async function uploadRulesCsv() {
     showBanner("rules-banner", "warn", "Select a UTF-8 CSV file first.");
     return;
   }
+  const file = input.files[0];
+  if (!String(file.name || "").toLowerCase().endsWith(".csv")) {
+    showBanner("rules-banner", "warn", "Only .csv files are accepted for team rule uploads.");
+    return;
+  }
+  if (file.size > MAX_CSV_UPLOAD_BYTES) {
+    showBanner("rules-banner", "danger", `CSV file '${file.name}' exceeds the ${MAX_CSV_UPLOAD_BYTES.toLocaleString()}-byte limit.`);
+    return;
+  }
   btn.disabled = true;
   btn.textContent = "Uploading...";
   const fd = new FormData();
-  fd.append("file", input.files[0]);
+  fd.append("file", file);
   try {
     const res = await fetch("/api/v1/rules/upload-csv", { method: "POST", body: fd });
     const data = await res.json().catch(() => ({}));
@@ -1291,11 +1387,11 @@ async function uploadRulesCsv() {
     showBanner("rules-banner", "ok", `Imported ${data.imported_count} rule(s); rejected ${data.rejected_count}.`);
     renderCsvErrors(data.errors || []);
     input.value = "";
-    loadRules();
+    loadRules({ clearBanner: false });
   } catch (err) {
     showBanner("rules-banner", "danger", `Upload failed: ${err.message || err}`);
   } finally {
-    btn.disabled = false;
+    btn.disabled = !state.canUploadRules;
     btn.textContent = "Upload CSV";
   }
 }
@@ -1391,8 +1487,24 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
 
+  if (typeof window.addEventListener === "function") {
+    window.addEventListener("hashchange", () => {
+      const hashTab = window.location.hash.replace(/^#/, "");
+      switchTab(VALID_TABS.includes(hashTab) ? hashTab : "studio", { updateHash: false });
+    });
+    window.addEventListener("dragover", (e) => e.preventDefault());
+    window.addEventListener("drop", (e) => e.preventDefault());
+  }
+
   $("refresh-history-btn").addEventListener("click", () => loadHistory({ resetOffset: true }));
-  $("history-lang-filter").addEventListener("change", () => loadHistory({ resetOffset: true }));
+  $("history-lang-filter").addEventListener("input", () => {
+    clearTimeout(state.historyFilterTimer);
+    state.historyFilterTimer = setTimeout(() => loadHistory({ resetOffset: true }), 300);
+  });
+  $("history-lang-filter").addEventListener("change", () => {
+    clearTimeout(state.historyFilterTimer);
+    loadHistory({ resetOffset: true });
+  });
   $("history-status-filter").addEventListener("change", () => loadHistory({ resetOffset: true }));
   $("history-prev-btn").addEventListener("click", () => {
     state.historyOffset = Math.max(0, state.historyOffset - HISTORY_PAGE_SIZE);
@@ -1405,7 +1517,13 @@ document.addEventListener("DOMContentLoaded", () => {
   $("export-data-btn").addEventListener("click", exportPrivacyData);
   $("delete-data-btn").addEventListener("click", deletePrivacyData);
   $("confirm-delete-btn").addEventListener("click", confirmDeletePrivacyData);
-  $("cancel-delete-btn").addEventListener("click", () => $("delete-confirm-row").classList.add("hidden"));
+  $("cancel-delete-btn").addEventListener("click", closeDeleteConfirmDialog);
+  $("delete-confirm-row").addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      closeDeleteConfirmDialog();
+    }
+  });
   $("refresh-growth-btn").addEventListener("click", loadGrowth);
   $("upload-rules-btn").addEventListener("click", uploadRulesCsv);
 });
