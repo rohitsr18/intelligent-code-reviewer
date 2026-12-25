@@ -225,3 +225,17 @@ def deserialize(data):
     assert any("CWE-502" in f["title"] for f in data["analysis"]["findings"])
     # Security score calibrated down
     assert data["analysis"]["category_scores"]["security"] <= 70
+
+
+def test_sast_catches_import_aliasing_and_ignores_js_relative_imports(scanner):
+    py_alias = "from os import system as run_cmd\nrun_cmd(user_input)\n"
+    res_alias = scanner.scan(py_alias, language="python")
+    assert any(f.rule_id == "SEC-PY-CMD-002" for f in res_alias.findings)
+
+    py_const_eval = "eval(\"__import__('os').system('id')\")\n"
+    res_eval = scanner.scan(py_const_eval, language="python")
+    assert any(f.rule_id == "SEC-PY-CODEINJ-001" for f in res_eval.findings)
+
+    js_import = "import { helper } from '../utils/helper';\n"
+    res_js = scanner.scan(js_import, language="typescript", filename="app.ts")
+    assert not any(f.rule_id == "SEC-GEN-PATH-001" for f in res_js.findings)

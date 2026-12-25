@@ -101,12 +101,14 @@ async def submit_code_for_review(
     # 0. Intelligent Diff Pruning & Token Optimization
     pruner = DiffPruner()
     prune_res = pruner.prune_diff(submission.code)
-    code_to_review = prune_res.clean_diff if prune_res.clean_diff else submission.code
+    all_files_pruned = prune_res.pruned_files_count > 0 and not prune_res.clean_diff.strip()
+    code_to_review = "" if all_files_pruned else (prune_res.clean_diff if prune_res.pruned_files_count > 0 else submission.code)
     pruning_summary = {
         "pruned_files_count": prune_res.pruned_files_count,
         "reviewed_files_count": prune_res.reviewed_files_count,
         "tokens_saved_estimate": prune_res.estimated_tokens_saved,
         "reduction_percentage": prune_res.reduction_percentage,
+        "supply_chain_warnings": prune_res.supply_chain_warnings,
         "pruned_files": [p.model_dump() for p in prune_res.pruned_files],
     } if prune_res.pruned_files_count > 0 else None
 
@@ -213,13 +215,39 @@ async def submit_code_for_review(
     arch_findings = arch_res.to_review_findings()
 
     # 5. Analyze code with AI review engine enriched with team rules
-    # Multi-file git diffs automatically use parallel batching & sub-2s fast-path triage
-    if "diff --git a/" in guard_result.secured_prompt or "\n+++ b/" in guard_result.secured_prompt:
+    # Split sanitized diff directly so BatchReviewEngine wraps EACH file unit with PromptGuard!
+    if all_files_pruned:
+        from app.reviewer.models import ReviewAnalysisResult, ReviewFinding, FindingCategory, FindingSeverity
+        sc_findings = [
+            ReviewFinding(
+                category=FindingCategory.SECURITY,
+                severity=FindingSeverity.HIGH,
+                title="Suspicious Lockfile Registry URL",
+                description=warn,
+                rule_id="SUPPLY-CHAIN-001",
+            )
+            for warn in prune_res.supply_chain_warnings
+        ]
+        analysis = ReviewAnalysisResult(
+            overall_score=65 if sc_findings else 100,
+            summary=(
+                "All submitted files were excluded as generated/lockfile/asset files; "
+                f"{len(sc_findings)} supply-chain warning(s) flagged."
+            ),
+            verdict="REQUEST_CHANGES" if sc_findings else "APPROVE",
+            category_scores={"security": 65 if sc_findings else 100},
+            findings=sc_findings,
+            model_used="diff-pruner-fast-path",
+            total_files_reviewed=0,
+            fast_path_files_count=prune_res.pruned_files_count,
+        )
+    elif "diff --git a/" in sanitization_result.sanitized_code or "\n+++ b/" in sanitization_result.sanitized_code:
         batch_engine = BatchReviewEngine(engine=engine)
         analysis = await batch_engine.analyze_diff_parallel(
-            raw_diff=guard_result.secured_prompt,
+            raw_diff=sanitization_result.sanitized_code,
             rules=prompt_rules,
             min_severity=submission.min_severity,
+            skip_pruning=True,
         )
     else:
         analysis = await engine.analyze(

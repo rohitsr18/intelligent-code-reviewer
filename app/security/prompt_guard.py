@@ -1,10 +1,17 @@
 import re
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 from app.security.models import PromptGuardResult
+
+# Bidirectional / zero-width control characters (Trojan Source CVE-2021-42574)
+_BIDI_AND_ZW_RE = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]")
+_BOUNDARY_TAG_RE = re.compile(
+    r"</?\s*(?:untrusted_source_code|pr_metadata|team_policy_rules)[^>]*>",
+    re.IGNORECASE,
+)
 
 
 class PromptGuard:
-    """Guards against prompt injection and delimiters escape in uploaded code."""
+    """Guards against prompt injection, Trojan Source bidi chars, and delimiter escape."""
 
     INJECTION_PATTERNS: List[Tuple[str, re.Pattern, float]] = [
         (
@@ -48,6 +55,7 @@ class PromptGuard:
         code: str,
         language: str = "text",
         context: str = "",
+        nonce: Optional[str] = None,
     ) -> PromptGuardResult:
         if not code:
             return PromptGuardResult(
@@ -60,23 +68,37 @@ class PromptGuard:
         flags: List[str] = []
         max_risk: float = 0.0
 
+        # Detect invisible bidirectional/zero-width characters used for smuggling
+        if _BIDI_AND_ZW_RE.search(code) or (context and _BIDI_AND_ZW_RE.search(context)):
+            flags.append("TROJAN_SOURCE_BIDI")
+            max_risk = max(max_risk, 0.9)
+
+        normalized_code = _BIDI_AND_ZW_RE.sub("", code)
+        normalized_context = _BIDI_AND_ZW_RE.sub("", context or "")
+
         for flag_name, pattern, weight in self.INJECTION_PATTERNS:
-            if pattern.search(code) or (context and pattern.search(context)):
+            if pattern.search(normalized_code) or (
+                normalized_context and pattern.search(normalized_context)
+            ):
                 flags.append(flag_name)
                 max_risk = max(max_risk, weight)
 
-        # Defuse closing tags in user code to prevent premature boundary closing
-        escaped_code = code.replace(
-            self.BOUNDARY_TAG_CLOSE,
-            "&lt;/untrusted_source_code&gt;",
-        )
+        # Defuse ALL opening/closing boundary tag variants (case/whitespace/attribute-insensitive)
+        def _escape_tag(match: re.Match) -> str:
+            return match.group(0).replace("<", "&lt;").replace(">", "&gt;")
 
-        # Wrap in unambiguous tags so the model treats content strictly as data
-        secured_prompt = (
-            f'{self.BOUNDARY_TAG_OPEN} language="{language}">\n'
-            f"{escaped_code}\n"
-            f"{self.BOUNDARY_TAG_CLOSE}"
-        )
+        escaped_code = _BOUNDARY_TAG_RE.sub(_escape_tag, normalized_code)
+        safe_lang = re.sub(r"[^a-zA-Z0-9_+#-]", "", (language or "text"))[:32] or "text"
+
+        if nonce:
+            safe_nonce = re.sub(r"[^a-zA-Z0-9_-]", "", nonce)[:32]
+            open_tag = f'<untrusted_source_code_{safe_nonce} language="{safe_lang}">'
+            close_tag = f"</untrusted_source_code_{safe_nonce}>"
+        else:
+            open_tag = f'{self.BOUNDARY_TAG_OPEN} language="{safe_lang}">'
+            close_tag = self.BOUNDARY_TAG_CLOSE
+
+        secured_prompt = f"{open_tag}\n{escaped_code}\n{close_tag}"
 
         return PromptGuardResult(
             is_safe=(max_risk < self.risk_threshold),
