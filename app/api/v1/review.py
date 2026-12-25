@@ -10,6 +10,8 @@ from app.api.v1.models import (
     SUPPORTED_LANGUAGES,
     ArchLintRequest,
     ArchLintResponse,
+    AutoResolveRequest,
+    AutoResolveResponse,
     ContractDriftRequest,
     ContractDriftResponse,
     DependencyAuditRequest,
@@ -40,6 +42,11 @@ from app.reviewer.dependency_auditor import DependencyAuditor
 from app.reviewer.diff_pruner import DiffPruner
 from app.reviewer.diff_utils import is_unified_diff
 from app.reviewer.engine import BaseReviewEngine, canonicalize_review_result, get_review_engine
+from app.reviewer.evidence_gate import (
+    EvidenceGate,
+    build_quiet_digest,
+    compute_resolved_findings,
+)
 from app.reviewer.intent_sweeper import IntentArtifactSweeper
 from app.reviewer.language_detector import LanguageDetector
 from app.reviewer.model_registry import (
@@ -554,11 +561,29 @@ async def submit_code_for_review(
             analysis.overall_score = max(20, analysis.overall_score - int(arch_penalty * 0.5))
 
     # Re-apply NoiseFilter & deterministic hard score caps / verdict calibration AFTER static findings merge
+    evidence_gate_summary = None
+    quiet_mode_digest = None
+    resolved_findings: List[Dict[str, Any]] = []
     if analysis:
+        if submission.evidence_gate:
+            verified_findings, evidence_gate_summary = EvidenceGate().apply(
+                list(analysis.findings),
+                code=full_sanitized_code,
+                filename=safe_filename,
+            )
+            analysis = analysis.model_copy(update={"findings": verified_findings})
         noise_filter = NoiseFilter()
         analysis = noise_filter.filter_and_consolidate(
             analysis, min_severity=submission.min_severity
         )
+        if submission.quiet_mode:
+            quiet_mode_digest = build_quiet_digest(list(analysis.style_nits or []))
+        if submission.previous_findings is not None:
+            resolved_res = compute_resolved_findings(
+                submission.previous_findings,
+                [f.model_dump() for f in analysis.findings],
+            )
+            resolved_findings = resolved_res["resolved_findings"]
         # Re-run verdict & cap calibration cleanly so Critical/High static findings always force REQUEST_CHANGES
         analysis = canonicalize_review_result(analysis)
 
@@ -703,7 +728,26 @@ async def submit_code_for_review(
         architecture_lint_summary=architecture_lint_summary,
         model_inversion_info=model_inversion_info,
         packet_summary=packet_summary,
+        evidence_gate_summary=evidence_gate_summary,
+        quiet_mode_digest=quiet_mode_digest,
+        resolved_findings=resolved_findings,
         analysis=analysis,
+    )
+
+
+@router.post(
+    "/auto-resolve",
+    response_model=AutoResolveResponse,
+    summary="Compute auto-resolved findings between a previous and current review snapshot",
+    dependencies=[Depends(check_api_rate_limit)],
+)
+async def auto_resolve_endpoint(
+    req: AutoResolveRequest,
+    user: AuthenticatedUser = Depends(get_current_user),
+) -> AutoResolveResponse:
+    del user
+    return AutoResolveResponse(
+        **compute_resolved_findings(req.previous_findings, req.current_findings)
     )
 
 

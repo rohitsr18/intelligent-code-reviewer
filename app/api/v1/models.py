@@ -226,6 +226,19 @@ class PacketCompressResponse(BaseModel):
     skip_reason: Optional[str] = None
 
 
+class AutoResolveRequest(BaseModel):
+    previous_findings: List[Dict[str, Any]] = Field(default_factory=list, max_length=500)
+    current_findings: List[Dict[str, Any]] = Field(default_factory=list, max_length=500)
+
+
+class AutoResolveResponse(BaseModel):
+    resolved_count: int
+    persisting_count: int
+    new_findings_count: int
+    resolved_findings: List[Dict[str, Any]] = Field(default_factory=list)
+    auto_resolve_summary: str
+
+
 class ReviewSubmissionRequest(BaseModel):
     code: str = Field(..., min_length=1, max_length=2_000_000)
     language: str = Field(default="auto", max_length=32)
@@ -255,6 +268,18 @@ class ReviewSubmissionRequest(BaseModel):
     compress_context: bool = Field(
         default=False,
         description="Build a token-compressed Review Packet before calling the LLM.",
+    )
+    quiet_mode: bool = Field(
+        default=True,
+        description="Bundle minor nitpicks into one collapsed quiet digest.",
+    )
+    evidence_gate: bool = Field(
+        default=True,
+        description="Suppress speculative AI findings lacking line/file/symbol/rule evidence.",
+    )
+    previous_findings: Optional[List[Dict[str, Any]]] = Field(
+        default=None,
+        description="Optional findings from the previous commit/revision for auto-resolve tracking.",
     )
 
     @field_validator("model")
@@ -316,6 +341,9 @@ class ReviewSubmissionResponse(BaseModel):
     architecture_lint_summary: Optional[Dict[str, Any]] = None
     model_inversion_info: Optional[Dict[str, Any]] = None
     packet_summary: Optional[Dict[str, Any]] = None
+    evidence_gate_summary: Optional[Dict[str, Any]] = None
+    quiet_mode_digest: Optional[Dict[str, Any]] = None
+    resolved_findings: List[Dict[str, Any]] = Field(default_factory=list)
     analysis: Optional[ReviewAnalysisResult] = None
 
 
@@ -344,6 +372,9 @@ class ReviewDetailResponse(BaseModel):
     architecture_lint_summary: Optional[Dict[str, Any]] = None
     model_inversion_info: Optional[Dict[str, Any]] = None
     packet_summary: Optional[Dict[str, Any]] = None
+    evidence_gate_summary: Optional[Dict[str, Any]] = None
+    quiet_mode_digest: Optional[Dict[str, Any]] = None
+    resolved_findings: List[Dict[str, Any]] = Field(default_factory=list)
     analysis: Optional[ReviewAnalysisResult] = None
 
 
