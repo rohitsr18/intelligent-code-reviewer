@@ -17,6 +17,7 @@ from typing import Dict, List, Optional, Set, Tuple
 from pydantic import BaseModel, Field
 
 from app.reviewer.models import FindingCategory, FindingSeverity, ReviewFinding
+from app.security.sanitizer import redact_snippet
 
 logger = logging.getLogger(__name__)
 
@@ -653,6 +654,11 @@ class DependencyAuditor:
                             )
                         )
                         break
+
+        # Never leak credentials/tokens embedded in manifest raw lines (e.g. private git URLs)
+        for dep in discovered:
+            if dep.raw_line:
+                dep.raw_line = redact_snippet(dep.raw_line)
 
         vulnerable_count = sum(1 for f in findings if f.issue_type == "cve")
         license_count = sum(1 for f in findings if f.issue_type == "license")

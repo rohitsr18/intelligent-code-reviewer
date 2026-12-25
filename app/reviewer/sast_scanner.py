@@ -20,6 +20,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from pydantic import BaseModel, Field
 
 from app.reviewer.models import FindingCategory, FindingSeverity, ReviewFinding
+from app.security.sanitizer import redact_snippet
 
 logger = logging.getLogger(__name__)
 
@@ -539,13 +540,15 @@ class SASTScanner:
                             )
                         )
 
-        # Deduplicate findings by rule_id and line_number
+        # Deduplicate findings by rule_id and line_number, redacting any raw secrets in snippets
         unique_findings = []
         seen_keys = set()
         for f in findings:
             key = (f.rule_id, f.line_number)
             if key not in seen_keys:
                 seen_keys.add(key)
+                if f.code_snippet:
+                    f.code_snippet = redact_snippet(f.code_snippet)
                 unique_findings.append(f)
 
         # Count severities

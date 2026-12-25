@@ -21,6 +21,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from pydantic import BaseModel, Field
 
 from app.reviewer.models import FindingCategory, FindingSeverity, ReviewFinding
+from app.security.sanitizer import redact_snippet
 
 logger = logging.getLogger(__name__)
 
@@ -286,13 +287,15 @@ class IntentArtifactSweeper:
                         )
                     )
 
-        # Deduplicate
+        # Deduplicate and scrub sensitive data from emitted snippets
         unique = []
         seen = set()
         for f in findings:
             key = (f.rule_id, f.line_number)
             if key not in seen:
                 seen.add(key)
+                if f.code_snippet:
+                    f.code_snippet = redact_snippet(f.code_snippet)
                 unique.append(f)
 
         return unique
@@ -317,7 +320,8 @@ class IntentArtifactSweeper:
                 total_artifacts_count=len(artifacts),
             )
 
-        context_lower = context.lower()
+        context_sanitized = redact_snippet(context) or ""
+        context_lower = context_sanitized.lower()
         drift_reasons: List[str] = []
         unintended_files: List[str] = []
         missing_items: List[str] = []
@@ -346,7 +350,7 @@ class IntentArtifactSweeper:
                     if domain not in context_domains:
                         unintended_files.append(f_path)
                         drift_reasons.append(
-                            f"File '{f_path}' touches '{domain}' domain, which was not mentioned in context '{context}'."
+                            f"File '{f_path}' touches '{domain}' domain, which was not mentioned in context '{context_sanitized[:200]}'."
                         )
 
         # Check if prominent context terms are completely missing from the changes

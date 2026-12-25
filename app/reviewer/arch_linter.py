@@ -22,6 +22,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from pydantic import BaseModel, Field
 
 from app.reviewer.models import FindingCategory, FindingSeverity, ReviewFinding
+from app.security.sanitizer import redact_snippet
 
 logger = logging.getLogger(__name__)
 
@@ -116,13 +117,15 @@ class RepoArchitecturalLinter:
         else:
             findings.extend(self._lint_single_file(code_or_diff, filename=filename))
 
-        # Deduplicate
+        # Deduplicate and redact sensitive snippets
         unique_findings = []
         seen = set()
         for f in findings:
             key = (f.rule_id, f.file_path, f.line_number, f.title)
             if key not in seen:
                 seen.add(key)
+                if f.code_snippet:
+                    f.code_snippet = redact_snippet(f.code_snippet)
                 unique_findings.append(f)
 
         # Metrics
