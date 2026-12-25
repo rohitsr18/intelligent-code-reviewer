@@ -177,10 +177,15 @@ GitHub Actions CI (`.github/workflows/ci.yml`) is configured to run `ruff`, `bla
 
 Production deployments must use **Vertex AI IAM/ADC**, **Google Cloud IAP behind an HTTPS Load Balancer**, `--no-allow-unauthenticated`, `--ingress=internal-and-cloud-load-balancing`, and an explicit service account. See [docs/DEPLOYMENT_RUNBOOK.md](docs/DEPLOYMENT_RUNBOOK.md) and [docs/LOOKER_STUDIO_SETUP.md](docs/LOOKER_STUDIO_SETUP.md).
 
+## Microservices Architecture Mode
+
+In addition to the default single-service entrypoint (`app.main:app`), Code Sarathi can run as **9 fault-isolated microservices** (`gateway`, `security-dlp`, `static-analysis`, `review-orchestrator`, `storage-privacy`, `analytics-rules`, `integrations`, `autofix`, `tuning-adapters`) with least-privilege IAM, OIDC/shared-token internal auth, circuit breakers, bulkheads, and hard deadlines so one degraded service does not hamper peers. Run locally with `docker compose up --build`, or deploy to Cloud Run via `terraform -var="deploy_microservices=true"` and `.github/workflows/cd-microservices.yml`. See [docs/MICROSERVICES_ARCHITECTURE.md](docs/MICROSERVICES_ARCHITECTURE.md).
+
 ---
 
 ## Documentation, Security & Legal
 
+- [Microservices Architecture Guide](docs/MICROSERVICES_ARCHITECTURE.md)
 - [Privacy Notice & Data Handling](docs/PRIVACY.md)
 - [Terms of Use & Advisory Disclaimer](docs/TERMS.md)
 - [Security Policy](SECURITY.md)
