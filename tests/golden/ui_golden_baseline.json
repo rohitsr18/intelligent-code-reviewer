@@ -41,6 +41,7 @@
       "code-language",
       "code-filename",
       "code-context",
+      "review-model",
       "min-severity",
       "code-input",
       "submit-btn",

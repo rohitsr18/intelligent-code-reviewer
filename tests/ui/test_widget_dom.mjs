@@ -198,6 +198,20 @@ test("widget boot enforces health status check and role-gated CSV upload", async
     if (String(url).includes("/api/v1/sessions/me")) {
       return new Response(JSON.stringify({ email: "dev@co.example", role: "engineer" }), { status: 200 });
     }
+    if (String(url).includes("/api/v1/review/models")) {
+      return new Response(
+        JSON.stringify({
+          default_model: "gemini-4-neon",
+          providers: { gemini: true, openai: false, anthropic: false },
+          models: [
+            { id: "gemini-4-neon", provider: "gemini", display_name: "Gemini 4 Neon", is_default: true, is_provider_best: true, available: true },
+            { id: "gpt-6.3-astra", provider: "openai", display_name: "GPT-6.3 Astra", is_default: false, is_provider_best: true, available: false, unavailable_reason: "Requires OPENAI_API_KEY configuration" },
+            { id: "claude-opus-5-6", provider: "anthropic", display_name: "Claude Opus 5.6", is_default: false, is_provider_best: true, available: false, unavailable_reason: "Requires ANTHROPIC_API_KEY configuration" },
+          ],
+        }),
+        { status: 200 }
+      );
+    }
     return new Response("{}", { status: 200 });
   });
   await new Promise((r) => setTimeout(r, 30));
@@ -207,6 +221,9 @@ test("widget boot enforces health status check and role-gated CSV upload", async
   assert.equal(h.byId.get("rules-csv-input").disabled, true);
   assert.equal(h.byId.get("upload-rules-btn").disabled, true);
   assert.equal(h.byId.get("rules-role-note").classList.contains("hidden"), false);
+  assert.equal(h.byId.get("model-provider-note").textContent, "1/3 providers live");
+  assert.equal(h.byId.get("review-model").children.length, 3);
+  assert.equal(h.byId.get("review-model").children[1].children[0].disabled, true);
 });
 
 test("widget keyboard nav, star radiogroup glyphs, clearEditor disposal, and XSS-safe rendering", async () => {

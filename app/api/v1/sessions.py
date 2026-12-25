@@ -12,6 +12,7 @@ from app.auth.iap import get_current_user
 from app.auth.models import AuthenticatedUser
 from app.core.rate_limiter import check_api_rate_limit
 from app.reviewer.engine import BaseReviewEngine, canonicalize_review_result, get_review_engine
+from app.reviewer.model_registry import check_model_availability, get_model_spec
 from app.reviewer.models import (
     FindingCategory,
     FindingSeverity,
@@ -155,6 +156,23 @@ async def submit_session_revision(
     # Enforce payload size and line limits before processing
     enforce_code_payload_limits(req.code)
 
+    # Fail closed if the caller explicitly selected an unavailable external provider
+    if req.model:
+        from app.core.config import get_settings
+
+        req_spec = get_model_spec(req.model)
+        if req_spec is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Unsupported model '{req.model}'",
+            )
+        available, reason = check_model_availability(req_spec, get_settings())
+        if not available:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=reason or f"Model '{req_spec.id}' is currently unavailable",
+            )
+
     # 1. Sanitize & guard code and metadata
     sanitization_result = sanitizer.sanitize(req.code)
     context_san = sanitizer.sanitize(req.context) if req.context else None
@@ -242,6 +260,7 @@ async def submit_session_revision(
             filename=safe_filename,
             context=guard_result.sanitized_context or safe_context,
             rules=prompt_rules,
+            model=req.model,
         )
         if analysis and (guard_warnings or sast_findings):
             analysis.findings = guard_warnings + sast_findings + analysis.findings

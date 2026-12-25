@@ -209,6 +209,23 @@ class ReviewSubmissionRequest(BaseModel):
     branch: Optional[str] = Field(default=None, max_length=200)
     context: Optional[str] = Field(default=None, max_length=4000)
     min_severity: Optional[str] = Field(default="low", max_length=16)
+    model: Optional[str] = Field(
+        default=None,
+        max_length=64,
+        description="Optional LLM model ID from Gemini, GPT, or Claude (defaults to server flagship).",
+    )
+
+    @field_validator("model")
+    @classmethod
+    def validate_model(cls, v: Optional[str]) -> Optional[str]:
+        if v is None or not v.strip():
+            return None
+        from app.reviewer.model_registry import SUPPORTED_MODEL_IDS, get_model_spec
+
+        spec = get_model_spec(v)
+        if spec is None:
+            raise ValueError(f"Unsupported model. Supported: {', '.join(SUPPORTED_MODEL_IDS)}")
+        return spec.id
 
     @field_validator("language")
     @classmethod

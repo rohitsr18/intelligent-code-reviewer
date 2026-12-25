@@ -99,7 +99,7 @@ class ReviewAnalysisResult(BaseModel):
     quick_wins: List[str] = Field(default_factory=list)
     key_risks: List[str] = Field(default_factory=list)
     effort_estimate: Optional[str] = None
-    model_used: str = "gemini-3.8-flash"
+    model_used: str = "gemini-4-neon"
     evaluation_latency_ms: float = Field(default=0.0, ge=0.0)
     total_files_reviewed: Optional[int] = Field(default=1, ge=0)
     fast_path_files_count: Optional[int] = Field(default=0, ge=0)

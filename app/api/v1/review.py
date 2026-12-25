@@ -1,7 +1,7 @@
 import logging
 import uuid
 from datetime import datetime, timezone
-from typing import List
+from typing import Any, Dict, List
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
@@ -40,6 +40,11 @@ from app.reviewer.diff_utils import is_unified_diff
 from app.reviewer.engine import BaseReviewEngine, canonicalize_review_result, get_review_engine
 from app.reviewer.intent_sweeper import IntentArtifactSweeper
 from app.reviewer.language_detector import LanguageDetector
+from app.reviewer.model_registry import (
+    build_public_model_catalog,
+    check_model_availability,
+    get_model_spec,
+)
 from app.reviewer.models import (
     FindingCategory,
     FindingSeverity,
@@ -94,6 +99,19 @@ def get_prompt_guard() -> PromptGuard:
     return PromptGuard()
 
 
+@router.get(
+    "/models",
+    summary="List supported flagship and fallback LLM models across Gemini, GPT, and Claude",
+    dependencies=[Depends(check_api_rate_limit)],
+)
+async def list_review_models(
+    user: AuthenticatedUser = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Returns safe public model catalog and provider availability without exposing secrets."""
+    del user
+    return build_public_model_catalog(get_settings())
+
+
 @router.post(
     "/submit",
     response_model=ReviewSubmissionResponse,
@@ -111,6 +129,21 @@ async def submit_code_for_review(
 ) -> ReviewSubmissionResponse:
     # Payload size and line limit checks
     enforce_code_payload_limits(submission.code)
+
+    # Fail closed if the user explicitly requested an unavailable external provider
+    if submission.model:
+        req_spec = get_model_spec(submission.model)
+        if req_spec is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Unsupported model '{submission.model}'",
+            )
+        available, reason = check_model_availability(req_spec, get_settings())
+        if not available:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=reason or f"Model '{req_spec.id}' is currently unavailable",
+            )
     original_line_count = _count_lines(submission.code)
 
     # 0. Intelligent Diff Pruning & Token Optimization
@@ -350,6 +383,7 @@ async def submit_code_for_review(
             min_severity=submission.min_severity,
             skip_pruning=True,
             context=guard_result.sanitized_context or safe_context,
+            model=submission.model,
         )
     else:
         if not guard_result.is_safe:
@@ -372,6 +406,7 @@ async def submit_code_for_review(
             context=guard_result.sanitized_context or safe_context,
             rules=prompt_rules,
             min_severity=submission.min_severity,
+            model=submission.model,
         )
 
     if guard_warning_findings and analysis and guard_result.risk_score < 0.9:
