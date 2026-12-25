@@ -97,10 +97,7 @@ class IntegrationService:
     def get_github_client(self) -> GitHubAppClient:
         if self._github_client is not None:
             return self._github_client
-        if not (
-            self.settings.github_app_id
-            and self.settings.github_app_private_key_pem
-        ):
+        if not (self.settings.github_app_id and self.settings.github_app_private_key_pem):
             raise RuntimeError("GitHub App credentials are not configured")
         return GitHubAppClient(
             app_id=self.settings.github_app_id,
@@ -126,10 +123,7 @@ class IntegrationService:
             and self.settings.github_app_private_key_pem
             and self.settings.github_webhook_secret
         )
-        gl_cfg = bool(
-            self.settings.gitlab_access_token
-            and self.settings.gitlab_webhook_secret
-        )
+        gl_cfg = bool(self.settings.gitlab_access_token and self.settings.gitlab_webhook_secret)
         return ProviderStatus(
             github_app_enabled=self.settings.github_app_enabled,
             github_configured=gh_cfg,
@@ -194,7 +188,8 @@ class IntegrationService:
                         description=f"Detected high-risk prompt injection flags: {', '.join(guard_res.flags)}",
                         rule_id="PROMPT-GUARD-001",
                     )
-                ] + sc_findings,
+                ]
+                + sc_findings,
                 model_used="prompt-guard-blocked",
             )
         elif all_pruned:
@@ -277,9 +272,7 @@ class IntegrationService:
             raw_diff, context=pr_ref.title
         )
         added_map = build_diff_added_line_map(raw_diff)
-        inline_comments, skipped = _map_findings_to_inline_comments(
-            analysis.findings, added_map
-        )
+        inline_comments, skipped = _map_findings_to_inline_comments(analysis.findings, added_map)
         summary_body = format_summary_body(
             analysis,
             redactions_count=redactions_count,
@@ -352,9 +345,7 @@ class IntegrationService:
             raw_diff, context=pr_ref.title
         )
         added_map = build_diff_added_line_map(raw_diff)
-        inline_comments, skipped = _map_findings_to_inline_comments(
-            analysis.findings, added_map
-        )
+        inline_comments, skipped = _map_findings_to_inline_comments(analysis.findings, added_map)
         summary_body = format_summary_body(
             analysis,
             redactions_count=redactions_count,

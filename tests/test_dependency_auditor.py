@@ -1,5 +1,6 @@
 import pytest
 from fastapi.testclient import TestClient
+
 from app.main import app
 from app.reviewer.dependency_auditor import (
     DependencyAuditor,
@@ -239,9 +240,13 @@ def test_dependency_auditor_ecosystem_version_and_lgpl_accuracy():
     assert _is_version_vulnerable("*", "2.0.0") is False
 
     # npm 'requests' must NOT collide with PyPI requests CVE
-    npm_res = auditor.audit_dependencies('{"dependencies":{"requests":"1.0.0"}}', filename="package.json")
+    npm_res = auditor.audit_dependencies(
+        '{"dependencies":{"requests":"1.0.0"}}', filename="package.json"
+    )
     assert npm_res.vulnerable_packages_count == 0
 
     # LGPL-3.0 must NOT be falsely flagged as GPL-3.0
-    lgpl_res = auditor.audit_dependencies('{"name":"x","license":"LGPL-3.0"}', filename="package.json")
+    lgpl_res = auditor.audit_dependencies(
+        '{"name":"x","license":"LGPL-3.0"}', filename="package.json"
+    )
     assert lgpl_res.license_violations_count == 0

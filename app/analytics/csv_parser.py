@@ -2,11 +2,12 @@ import csv
 import io
 import re
 from typing import List, Set
+
 from app.analytics.models import (
     HistoricalRule,
     RuleCategory,
-    RuleSeverity,
     RuleIngestResult,
+    RuleSeverity,
 )
 from app.security.prompt_guard import PromptGuard, strip_invisible_chars
 from app.security.sanitizer import CodeSanitizer
@@ -115,7 +116,9 @@ def parse_rules_csv(
             total_rows=0,
             imported_count=0,
             rejected_count=0,
-            errors=[f"Duplicate columns in CSV header: {', '.join(sorted(set(duplicate_headers)))}"],
+            errors=[
+                f"Duplicate columns in CSV header: {', '.join(sorted(set(duplicate_headers)))}"
+            ],
             imported_rules=[],
         )
 
@@ -169,9 +172,16 @@ def parse_rules_csv(
         title = clean_row.get("title", "")
         pattern = clean_row.get("pattern_or_anti_pattern", "")
         guidance = clean_row.get("guidance", "")
-        raw_language = _clean_text(clean_row.get("language", "all") or "all", allow_spaces_for_newlines=False)
-        raw_cat = _clean_text(clean_row.get("category", "architecture") or "architecture", allow_spaces_for_newlines=False).lower()
-        raw_sev = _clean_text(clean_row.get("severity", "medium") or "medium", allow_spaces_for_newlines=False).lower()
+        raw_language = _clean_text(
+            clean_row.get("language", "all") or "all", allow_spaces_for_newlines=False
+        )
+        raw_cat = _clean_text(
+            clean_row.get("category", "architecture") or "architecture",
+            allow_spaces_for_newlines=False,
+        ).lower()
+        raw_sev = _clean_text(
+            clean_row.get("severity", "medium") or "medium", allow_spaces_for_newlines=False
+        ).lower()
         raw_tags = clean_row.get("tags", "")
 
         if not rule_id or not title or not pattern or not guidance:

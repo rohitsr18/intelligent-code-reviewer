@@ -59,7 +59,9 @@ def test_canary_gate_passes_healthy_and_blocks_degraded_or_missing_headers():
 
     # Plaintext HTTP remote URL refused
     with pytest.raises(ValueError, match="https://"):
-        run_canary_checks("http://canary.code-sarathi.example", transport=httpx.MockTransport(healthy_handler))
+        run_canary_checks(
+            "http://canary.code-sarathi.example", transport=httpx.MockTransport(healthy_handler)
+        )
 
 
 @pytest.mark.uat

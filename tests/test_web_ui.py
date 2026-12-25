@@ -1,7 +1,9 @@
-from unittest.mock import patch
 import re
+from unittest.mock import patch
+
 import pytest
 from fastapi.testclient import TestClient
+
 from app.main import app
 
 
@@ -197,5 +199,4 @@ def test_wcag_aa_contrast_keyboard_and_workflows_branch20(client: TestClient):
     assert "dragDepth" in js
     assert "onTabKeydown" in js
     assert "onStarKeydown" in js
-    assert "state.activeAbortController || $(\"submit-btn\").disabled" in js
-
+    assert 'state.activeAbortController || $("submit-btn").disabled' in js

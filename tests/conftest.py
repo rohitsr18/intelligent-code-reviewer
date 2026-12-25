@@ -7,13 +7,14 @@ os.environ.setdefault("RATE_LIMIT_PER_MINUTE", "1000")
 os.environ.setdefault("ADMIN_EMAILS", '["admin@company.com"]')
 
 import pytest
-from httpx import AsyncClient, ASGITransport
-from app.core.rate_limiter import rate_limiter
+from httpx import ASGITransport, AsyncClient
+
 from app.auth.iap import reset_jwk_cache
-from app.reviewer.engine import _global_review_cache
+from app.core.rate_limiter import rate_limiter
 from app.main import app
-from app.security.sanitizer import CodeSanitizer
+from app.reviewer.engine import _global_review_cache
 from app.security.prompt_guard import PromptGuard
+from app.security.sanitizer import CodeSanitizer
 
 
 @pytest.fixture(autouse=True)

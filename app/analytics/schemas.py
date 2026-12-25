@@ -1,5 +1,3 @@
-from typing import List, Dict, Any
-
 try:
     from google.cloud import bigquery
 
@@ -47,4 +45,3 @@ except ImportError:
 
 REVIEW_EVENTS_PARTITION_FIELD = "timestamp"
 REVIEW_EVENTS_CLUSTERING_FIELDS = ["user_id", "language"]
-

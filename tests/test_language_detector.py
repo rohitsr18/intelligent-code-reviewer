@@ -1,5 +1,5 @@
 import pytest
-from httpx import AsyncClient, ASGITransport
+from httpx import ASGITransport, AsyncClient
 
 from app.main import app
 from app.reviewer.language_detector import LanguageDetector
@@ -14,8 +14,15 @@ def test_detect_from_extension():
     assert ld.detect("class App {}", filename="Main.java").detected_language == "java"
     assert ld.detect("int main() {}", filename="main.cpp").detected_language == "cpp"
     assert ld.detect("FROM python:3.9", filename="Dockerfile").detected_language == "dockerfile"
-    assert ld.detect("FROM python:3.11", filename="Dockerfile.prod").detected_language == "dockerfile"
-    assert ld.detect("body { color: red; }\n@media (min-width: 600px) { .a { display: flex; } }").detected_language == "css"
+    assert (
+        ld.detect("FROM python:3.11", filename="Dockerfile.prod").detected_language == "dockerfile"
+    )
+    assert (
+        ld.detect(
+            "body { color: red; }\n@media (min-width: 600px) { .a { display: flex; } }"
+        ).detected_language
+        == "css"
+    )
     assert ld.detect("---\nname: ci\non: push\njobs:\n  - build\n").detected_language == "yaml"
 
 
@@ -64,11 +71,7 @@ def test_detect_from_code_syntax():
 
     # Go
     go_code = (
-        "package main\n"
-        "import \"fmt\"\n"
-        "func main() {\n"
-        "    fmt.Println(\"Hello World\")\n"
-        "}\n"
+        "package main\n" 'import "fmt"\n' "func main() {\n" '    fmt.Println("Hello World")\n' "}\n"
     )
     res_go = ld.detect(go_code)
     assert res_go.detected_language == "go"
@@ -78,7 +81,7 @@ def test_detect_from_code_syntax():
     rs_code = (
         "fn calculate_hash(data: &str) -> String {\n"
         "    let mut hasher = DefaultHasher::new();\n"
-        "    println!(\"Hashing\");\n"
+        '    println!("Hashing");\n'
         "}\n"
     )
     res_rs = ld.detect(rs_code)
@@ -145,9 +148,9 @@ async def test_review_submit_with_auto_language():
         # Code in Go with language="auto"
         go_code = (
             "package main\n"
-            "import \"fmt\"\n"
+            'import "fmt"\n'
             "func main() {\n"
-            "    fmt.Println(\"Testing auto detect\")\n"
+            '    fmt.Println("Testing auto detect")\n'
             "}\n"
         )
         resp = await client.post(
@@ -163,4 +166,3 @@ async def test_review_submit_with_auto_language():
         data = resp.json()
         assert data["language"] == "go"
         assert data["detected_by"] in ("extension", "syntax_heuristic")
-

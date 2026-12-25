@@ -1,5 +1,6 @@
-import pytest
 import io
+
+import pytest
 from httpx import AsyncClient
 
 
@@ -80,4 +81,3 @@ async def test_review_submission_enriched_with_historical_rules(async_client: As
     assert len(matching) == 1
     assert matching[0]["language"] == "python"
     assert matching[0]["rules_applied_count"] == data["rules_applied_count"]
-

@@ -1,13 +1,14 @@
 import logging
-from typing import List, Optional, Dict, Any
+from typing import Any, Dict, List, Optional
+
+from app.analytics.client import BaseBigQueryBackend, get_bigquery_backend
+from app.analytics.csv_parser import parse_rules_csv
 from app.analytics.models import (
     HistoricalRule,
     ReviewAnalyticsEvent,
     RuleIngestResult,
 )
-from app.analytics.csv_parser import parse_rules_csv
-from app.analytics.client import BaseBigQueryBackend, get_bigquery_backend
-from app.reviewer.models import ReviewAnalysisResult, FindingSeverity
+from app.reviewer.models import FindingSeverity, ReviewAnalysisResult
 
 logger = logging.getLogger(__name__)
 
@@ -88,7 +89,9 @@ class HistoricalLearningService:
             if not ok:
                 logger.error("Analytics backend returned False for review %s", review_id)
         except Exception as e:
-            logger.error("Failed to record analytics event for review %s (%s)", review_id, type(e).__name__)
+            logger.error(
+                "Failed to record analytics event for review %s (%s)", review_id, type(e).__name__
+            )
 
         return event
 
@@ -114,4 +117,3 @@ def get_historical_learning_service() -> HistoricalLearningService:
     if _service_instance is None:
         _service_instance = HistoricalLearningService()
     return _service_instance
-

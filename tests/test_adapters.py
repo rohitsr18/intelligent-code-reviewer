@@ -12,7 +12,6 @@ from app.tuning.dataset_builder import (
     validate_gcs_dataset_uri,
 )
 from app.tuning.models import (
-    AdapterEvalMetrics,
     AdapterStatus,
     DatasetBuildRequest,
     TuningExample,
@@ -25,16 +24,21 @@ _GH_SECRET = "ghp_" + "111122223333444455556666777788889999"
 
 
 def _valid_target_json(note: str = "Clean helper") -> str:
-    return json.dumps({
-        "overall_score": 88,
-        "summary": note,
-        "verdict": "APPROVE",
-        "findings": [],
-    })
+    return json.dumps(
+        {
+            "overall_score": 88,
+            "summary": note,
+            "verdict": "APPROVE",
+            "findings": [],
+        }
+    )
 
 
 def test_gcs_uri_and_dataset_sha256_validation():
-    assert validate_gcs_dataset_uri("gs://my-bucket/tuning/v1.jsonl", allowed_bucket="my-bucket") == "gs://my-bucket/tuning/v1.jsonl"
+    assert (
+        validate_gcs_dataset_uri("gs://my-bucket/tuning/v1.jsonl", allowed_bucket="my-bucket")
+        == "gs://my-bucket/tuning/v1.jsonl"
+    )
     for bad in (
         "https://storage.googleapis.com/my-bucket/v1.jsonl",
         "gs://my-bucket/../evil.jsonl",
@@ -130,8 +134,16 @@ def test_dataset_builder_enforces_ip_dlp_prompt_guard_schema_and_dedup():
 
 @pytest.mark.asyncio
 async def test_adapters_api_rbac_eval_gate_promote_and_rollback(async_client: AsyncClient):
-    admin_hdrs = {"x-mock-user-role": "admin", "x-mock-user-email": "admin@company.com", "x-mock-user-id": "u-adm"}
-    eng_hdrs = {"x-mock-user-role": "engineer", "x-mock-user-email": "dev@company.com", "x-mock-user-id": "u-dev"}
+    admin_hdrs = {
+        "x-mock-user-role": "admin",
+        "x-mock-user-email": "admin@company.com",
+        "x-mock-user-id": "u-adm",
+    }
+    eng_hdrs = {
+        "x-mock-user-role": "engineer",
+        "x-mock-user-email": "dev@company.com",
+        "x-mock-user-id": "u-dev",
+    }
 
     # Non-admin blocked from admin endpoints
     assert (
@@ -222,7 +234,12 @@ async def test_adapters_api_rbac_eval_gate_promote_and_rollback(async_client: As
         # Passing eval gate + promotion activates routing
         ok_eval = await async_client.post(
             f"/api/v1/adapters/{id1}/evaluate",
-            json={"precision": 0.9, "recall": 0.85, "schema_validity": 0.99, "p95_latency_ms": 1200},
+            json={
+                "precision": 0.9,
+                "recall": 0.85,
+                "schema_validity": 0.99,
+                "p95_latency_ms": 1200,
+            },
             headers=admin_hdrs,
         )
         assert ok_eval.status_code == 200
@@ -231,7 +248,9 @@ async def test_adapters_api_rbac_eval_gate_promote_and_rollback(async_client: As
         promo1 = await async_client.post(f"/api/v1/adapters/{id1}/promote", headers=admin_hdrs)
         assert promo1.status_code == 200
         assert promo1.json()["status"] == AdapterStatus.ACTIVE.value
-        assert "endpoints/" in svc.resolve_model_for_domain(sdk_domain="payments-sdk", language="python")
+        assert "endpoints/" in svc.resolve_model_for_domain(
+            sdk_domain="payments-sdk", language="python"
+        )
 
         # Non-admin listing masks GCS URI & creator email/id
         eng_list = await async_client.get("/api/v1/adapters", headers=eng_hdrs)
@@ -256,7 +275,12 @@ async def test_adapters_api_rbac_eval_gate_promote_and_rollback(async_client: As
         id2 = j2.json()["adapter"]["adapter_id"]
         await async_client.post(
             f"/api/v1/adapters/{id2}/evaluate",
-            json={"precision": 0.92, "recall": 0.88, "schema_validity": 1.0, "p95_latency_ms": 1100},
+            json={
+                "precision": 0.92,
+                "recall": 0.88,
+                "schema_validity": 1.0,
+                "p95_latency_ms": 1100,
+            },
             headers=admin_hdrs,
         )
         await async_client.post(f"/api/v1/adapters/{id2}/promote", headers=admin_hdrs)

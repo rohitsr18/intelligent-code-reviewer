@@ -1,4 +1,3 @@
-import pytest
 from app.analytics.csv_parser import parse_rules_csv
 from app.analytics.models import RuleCategory, RuleSeverity
 
@@ -57,4 +56,3 @@ SEC-002,No Shell Exec,python,security,high,shell=True in subprocess,Set shell=Fa
     assert result.imported_count == 2
     assert result.rejected_count == 1
     assert "Row 3" in result.errors[0]
-

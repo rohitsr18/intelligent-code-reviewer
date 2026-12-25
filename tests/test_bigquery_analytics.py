@@ -1,25 +1,24 @@
 import pytest
-from datetime import datetime, timezone
+
+from app.analytics.client import InMemoryBigQueryBackend, ProductionBigQueryBackend
 from app.analytics.models import (
     HistoricalRule,
-    ReviewAnalyticsEvent,
     RuleCategory,
     RuleSeverity,
 )
-from app.analytics.client import InMemoryBigQueryBackend, ProductionBigQueryBackend
 from app.analytics.schemas import (
     HISTORICAL_RULES_SCHEMA,
-    REVIEW_EVENTS_SCHEMA,
-    REVIEW_EVENTS_PARTITION_FIELD,
     REVIEW_EVENTS_CLUSTERING_FIELDS,
-)
-from app.reviewer.models import (
-    ReviewAnalysisResult,
-    ReviewFinding,
-    FindingCategory,
-    FindingSeverity,
+    REVIEW_EVENTS_PARTITION_FIELD,
+    REVIEW_EVENTS_SCHEMA,
 )
 from app.analytics.service import HistoricalLearningService
+from app.reviewer.models import (
+    FindingCategory,
+    FindingSeverity,
+    ReviewAnalysisResult,
+    ReviewFinding,
+)
 
 
 @pytest.mark.asyncio
@@ -141,6 +140,7 @@ async def test_production_backend_fallback_without_credentials():
 @pytest.mark.asyncio
 async def test_bigquery_identifier_validation_and_parameterized_limit():
     from unittest.mock import MagicMock
+
     from app.analytics.client import _validate_bq_identifier
 
     with pytest.raises(ValueError):
@@ -165,4 +165,3 @@ async def test_bigquery_identifier_validation_and_parameterized_limit():
     await backend.get_active_rules(language="python")
     rules_sql = fake_client.query.call_args.args[0]
     assert "QUALIFY ROW_NUMBER()" in rules_sql
-

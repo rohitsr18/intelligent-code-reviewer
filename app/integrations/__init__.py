@@ -9,12 +9,12 @@ from app.integrations.models import (
 from app.integrations.service import IntegrationService, get_integration_service
 
 __all__ = [
-    "SCMProvider",
-    "PullRequestRef",
     "InlineReviewComment",
-    "ReviewPublishResult",
-    "WebhookProcessResult",
-    "ProviderStatus",
     "IntegrationService",
+    "ProviderStatus",
+    "PullRequestRef",
+    "ReviewPublishResult",
+    "SCMProvider",
+    "WebhookProcessResult",
     "get_integration_service",
 ]

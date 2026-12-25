@@ -4,7 +4,9 @@ import sys
 import types
 from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
+
 import pytest
+
 from app.analytics.client import (
     InMemoryBigQueryBackend,
     ProductionBigQueryBackend,
@@ -176,6 +178,7 @@ async def test_production_firestore_full_crud_with_mocked_client():
 async def test_production_firestore_fails_closed_when_unavailable_in_prod(monkeypatch):
     monkeypatch.setenv("ENVIRONMENT", "production")
     from app.core.config import get_settings
+
     get_settings.cache_clear()
     try:
         backend = ProductionFirestoreBackend()
@@ -320,6 +323,7 @@ async def test_production_bigquery_crud_and_schema_creation_with_mocked_client()
 async def test_production_bigquery_fails_closed_in_prod(monkeypatch):
     monkeypatch.setenv("ENVIRONMENT", "production")
     from app.core.config import get_settings
+
     get_settings.cache_clear()
     try:
         backend = ProductionBigQueryBackend()
@@ -331,7 +335,14 @@ async def test_production_bigquery_fails_closed_in_prod(monkeypatch):
             await backend.get_active_rules()
         with pytest.raises(RuntimeError, match="unavailable in production"):
             await backend.insert_analytics_event(
-                ReviewAnalyticsEvent(review_id="r", user_id="u", user_email="u@x", language="python", overall_score=80, verdict="COMMENT")
+                ReviewAnalyticsEvent(
+                    review_id="r",
+                    user_id="u",
+                    user_email="u@x",
+                    language="python",
+                    overall_score=80,
+                    verdict="COMMENT",
+                )
             )
         with pytest.raises(RuntimeError, match="unavailable in production"):
             await backend.get_analytics_events()

@@ -12,6 +12,7 @@ import os
 import time
 from pathlib import PurePosixPath
 from typing import Dict, List, Optional, Tuple
+
 from pydantic import BaseModel
 
 from app.core.config import get_settings
@@ -265,7 +266,9 @@ class BatchReviewEngine:
             )
         return units, supply_chain_warnings
 
-    def split_diff_into_units(self, raw_diff: str, skip_pruning: bool = False) -> List[FileDiffUnit]:
+    def split_diff_into_units(
+        self, raw_diff: str, skip_pruning: bool = False
+    ) -> List[FileDiffUnit]:
         """Parses a multi-file unified git diff into individual FileDiffUnits."""
         units, _ = self._split_with_warnings(raw_diff, skip_pruning=skip_pruning)
         return units
@@ -452,9 +455,7 @@ class BatchReviewEngine:
             for cat, val in res.category_scores.items():
                 category_totals.setdefault(cat, []).append(val)
 
-        merged_scores = {
-            cat: int(sum(vals) / len(vals)) for cat, vals in category_totals.items()
-        }
+        merged_scores = {cat: int(sum(vals) / len(vals)) for cat, vals in category_totals.items()}
         base_scores = [res.overall_score for _, res in score_basis]
         overall_score = int(sum(base_scores) / len(base_scores)) if base_scores else 90
 
@@ -473,10 +474,10 @@ class BatchReviewEngine:
         merged_quick_wins: List[str] = []
         merged_key_risks: List[str] = []
         for _, res in results:
-            for qw in (res.quick_wins or []):
+            for qw in res.quick_wins or []:
                 if qw not in merged_quick_wins:
                     merged_quick_wins.append(qw)
-            for kr in (res.key_risks or []):
+            for kr in res.key_risks or []:
                 if kr not in merged_key_risks:
                     merged_key_risks.append(kr)
 
@@ -572,7 +573,7 @@ class BatchReviewEngine:
 
         results: List[Tuple[FileDiffUnit, ReviewAnalysisResult]] = []
         for unit, outcome in zip(units, raw_results):
-            if isinstance(outcome, Exception):
+            if isinstance(outcome, BaseException):
                 safe_name = self._sanitizer.sanitize_metadata(unit.filename) or "file"
                 logger.exception(
                     "Batch review failed for file=%s (%s)", safe_name, type(outcome).__name__

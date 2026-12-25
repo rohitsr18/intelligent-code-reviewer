@@ -14,12 +14,11 @@ from app.api.v1.integrations import get_integration_service
 from app.core.config import Settings
 from app.integrations.github_client import GitHubAppClient
 from app.integrations.gitlab_client import GitLabClient
-from app.integrations.models import InlineReviewComment, PullRequestRef, SCMProvider
+from app.integrations.models import InlineReviewComment
 from app.integrations.security import (
     DeliveryReplayGuard,
     build_diff_added_line_map,
     changes_list_to_unified_diff,
-    format_inline_comment_body,
     format_summary_body,
     generate_github_app_jwt,
     is_repo_allowlisted,
@@ -30,7 +29,12 @@ from app.integrations.security import (
 )
 from app.integrations.service import IntegrationService, _map_findings_to_inline_comments
 from app.main import app
-from app.reviewer.models import FindingCategory, FindingSeverity, ReviewAnalysisResult, ReviewFinding
+from app.reviewer.models import (
+    FindingCategory,
+    FindingSeverity,
+    ReviewAnalysisResult,
+    ReviewFinding,
+)
 
 
 def _make_ephemeral_rsa_pem():
@@ -68,8 +72,14 @@ def test_webhook_signatures_and_replay_guard():
 
 
 def test_ssrf_url_and_repo_slug_validation():
-    assert validate_scm_base_url("https://api.github.com/", ["api.github.com"]) == "https://api.github.com"
-    assert validate_scm_base_url("https://gitlab.example.org/api/v4", ["gitlab.example.org"]) == "https://gitlab.example.org/api/v4"
+    assert (
+        validate_scm_base_url("https://api.github.com/", ["api.github.com"])
+        == "https://api.github.com"
+    )
+    assert (
+        validate_scm_base_url("https://gitlab.example.org/api/v4", ["gitlab.example.org"])
+        == "https://gitlab.example.org/api/v4"
+    )
 
     for bad_url in (
         "http://api.github.com",
@@ -81,7 +91,9 @@ def test_ssrf_url_and_repo_slug_validation():
         "https://10.0.0.1",
     ):
         with pytest.raises(ValueError):
-            validate_scm_base_url(bad_url, ["api.github.com", "127.0.0.1", "169.254.169.254", "10.0.0.1"])
+            validate_scm_base_url(
+                bad_url, ["api.github.com", "127.0.0.1", "169.254.169.254", "10.0.0.1"]
+            )
 
     assert validate_repo_slug("org/repo") == "org/repo"
     assert validate_repo_slug("org/subgroup/repo") == "org/subgroup/repo"
@@ -98,7 +110,9 @@ def test_github_app_jwt_rs256_signature_verifies():
     token = generate_github_app_jwt("12345", pem, ttl_seconds=900, now_ts=1_700_000_000)
     h_b64, p_b64, s_b64 = token.split(".")
 
-    pad = lambda s: s + "=" * (-len(s) % 4)
+    def pad(s: str) -> str:
+        return s + "=" * (-len(s) % 4)
+
     header = json.loads(base64.urlsafe_b64decode(pad(h_b64)))
     payload = json.loads(base64.urlsafe_b64decode(pad(p_b64)))
     assert header == {"alg": "RS256", "typ": "JWT"}
@@ -173,7 +187,9 @@ async def test_github_and_gitlab_clients_with_mock_transport():
     seen_gh = []
 
     def gh_handler(request: httpx.Request) -> httpx.Response:
-        seen_gh.append((request.method, request.url.path, request.content.decode("utf-8", errors="ignore")))
+        seen_gh.append(
+            (request.method, request.url.path, request.content.decode("utf-8", errors="ignore"))
+        )
         if request.url.path.endswith("/access_tokens"):
             return httpx.Response(201, json={"token": "inst-tok-123"})
         if request.method == "GET" and request.url.path.endswith("/pulls/7"):
@@ -185,7 +201,9 @@ async def test_github_and_gitlab_clients_with_mock_transport():
                 ),
             )
         if request.url.path.endswith("/pulls/7/reviews"):
-            return httpx.Response(201, json={"html_url": "https://github.com/org/repo/pull/7#review"})
+            return httpx.Response(
+                201, json={"html_url": "https://github.com/org/repo/pull/7#review"}
+            )
         return httpx.Response(404)
 
     gh_client = GitHubAppClient(
@@ -251,7 +269,9 @@ async def test_github_and_gitlab_clients_with_mock_transport():
     )
     assert gl_pub.summary_posted is True
     assert gl_pub.inline_comments_posted == 1
-    assert changes_list_to_unified_diff([{"new_path": "a.py", "new_file": True, "diff": "@@ -0,0 +1 @@\n+x=1"}]).startswith("diff --git")
+    assert changes_list_to_unified_diff(
+        [{"new_path": "a.py", "new_file": True, "diff": "@@ -0,0 +1 @@\n+x=1"}]
+    ).startswith("diff --git")
 
 
 @pytest.mark.asyncio
@@ -295,7 +315,13 @@ async def test_webhook_endpoints_security_and_end_to_end(async_client: AsyncClie
             return httpx.Response(
                 200,
                 json={
-                    "changes": [{"old_path": "app.py", "new_path": "app.py", "diff": "@@ -1,1 +1,2 @@\n+return eval(x)\n"}],
+                    "changes": [
+                        {
+                            "old_path": "app.py",
+                            "new_path": "app.py",
+                            "diff": "@@ -1,1 +1,2 @@\n+return eval(x)\n",
+                        }
+                    ],
                     "diff_refs": {"base_sha": "a", "start_sha": "b", "head_sha": "c"},
                 },
             )
@@ -303,29 +329,43 @@ async def test_webhook_endpoints_security_and_end_to_end(async_client: AsyncClie
 
     svc = IntegrationService(
         settings=cfg,
-        github_client=GitHubAppClient(app_id="101", private_key_pem=pem, transport=httpx.MockTransport(gh_handler)),
-        gitlab_client=GitLabClient(access_token="gl-tok", transport=httpx.MockTransport(gl_handler)),
+        github_client=GitHubAppClient(
+            app_id="101", private_key_pem=pem, transport=httpx.MockTransport(gh_handler)
+        ),
+        gitlab_client=GitLabClient(
+            access_token="gl-tok", transport=httpx.MockTransport(gl_handler)
+        ),
     )
     app.dependency_overrides[get_integration_service] = lambda: svc
     try:
         with patch("app.api.v1.integrations.get_settings", return_value=cfg):
-            payload = json.dumps({
-                "action": "opened",
-                "installation": {"id": 77},
-                "repository": {"full_name": "org/repo"},
-                "pull_request": {
-                    "number": 5,
-                    "title": "Add helper",
-                    "head": {"sha": "abcdef123456", "ref": "feat", "repo": {"full_name": "org/repo", "fork": False}},
-                    "base": {"sha": "111111111111", "ref": "main"},
-                },
-            }).encode("utf-8")
+            payload = json.dumps(
+                {
+                    "action": "opened",
+                    "installation": {"id": 77},
+                    "repository": {"full_name": "org/repo"},
+                    "pull_request": {
+                        "number": 5,
+                        "title": "Add helper",
+                        "head": {
+                            "sha": "abcdef123456",
+                            "ref": "feat",
+                            "repo": {"full_name": "org/repo", "fork": False},
+                        },
+                        "base": {"sha": "111111111111", "ref": "main"},
+                    },
+                }
+            ).encode("utf-8")
 
             # Invalid signature -> 401
             bad_sig = await async_client.post(
                 "/api/v1/integrations/webhooks/github",
                 content=payload,
-                headers={"X-GitHub-Event": "pull_request", "X-GitHub-Delivery": "del-1", "X-Hub-Signature-256": "sha256=" + "0" * 64},
+                headers={
+                    "X-GitHub-Event": "pull_request",
+                    "X-GitHub-Delivery": "del-1",
+                    "X-Hub-Signature-256": "sha256=" + "0" * 64,
+                },
             )
             assert bad_sig.status_code == 401
 
@@ -333,7 +373,11 @@ async def test_webhook_endpoints_security_and_end_to_end(async_client: AsyncClie
             ok_res = await async_client.post(
                 "/api/v1/integrations/webhooks/github",
                 content=payload,
-                headers={"X-GitHub-Event": "pull_request", "X-GitHub-Delivery": "del-1", "X-Hub-Signature-256": good_sig},
+                headers={
+                    "X-GitHub-Event": "pull_request",
+                    "X-GitHub-Delivery": "del-1",
+                    "X-Hub-Signature-256": good_sig,
+                },
             )
             assert ok_res.status_code == 200
             assert ok_res.json()["status"] == "processed"
@@ -343,36 +387,50 @@ async def test_webhook_endpoints_security_and_end_to_end(async_client: AsyncClie
             dup_res = await async_client.post(
                 "/api/v1/integrations/webhooks/github",
                 content=payload,
-                headers={"X-GitHub-Event": "pull_request", "X-GitHub-Delivery": "del-1", "X-Hub-Signature-256": good_sig},
+                headers={
+                    "X-GitHub-Event": "pull_request",
+                    "X-GitHub-Delivery": "del-1",
+                    "X-Hub-Signature-256": good_sig,
+                },
             )
             assert dup_res.status_code == 200
             assert dup_res.json()["status"] == "duplicate"
 
             # GitLab webhook end-to-end
-            gl_payload = json.dumps({
-                "object_attributes": {
-                    "action": "open",
-                    "iid": 9,
-                    "title": "MR title",
-                    "source_project_id": 1,
-                    "target_project_id": 1,
-                    "source_branch": "feat",
-                    "target_branch": "main",
-                    "last_commit": {"id": "deadbeef1234"},
-                },
-                "project": {"path_with_namespace": "org/repo"},
-            }).encode("utf-8")
+            gl_payload = json.dumps(
+                {
+                    "object_attributes": {
+                        "action": "open",
+                        "iid": 9,
+                        "title": "MR title",
+                        "source_project_id": 1,
+                        "target_project_id": 1,
+                        "source_branch": "feat",
+                        "target_branch": "main",
+                        "last_commit": {"id": "deadbeef1234"},
+                    },
+                    "project": {"path_with_namespace": "org/repo"},
+                }
+            ).encode("utf-8")
             gl_bad = await async_client.post(
                 "/api/v1/integrations/webhooks/gitlab",
                 content=gl_payload,
-                headers={"X-Gitlab-Event": "Merge Request Hook", "X-Gitlab-Token": "wrong", "X-Gitlab-Event-UUID": "gl-1"},
+                headers={
+                    "X-Gitlab-Event": "Merge Request Hook",
+                    "X-Gitlab-Token": "wrong",
+                    "X-Gitlab-Event-UUID": "gl-1",
+                },
             )
             assert gl_bad.status_code == 401
 
             gl_ok = await async_client.post(
                 "/api/v1/integrations/webhooks/gitlab",
                 content=gl_payload,
-                headers={"X-Gitlab-Event": "Merge Request Hook", "X-Gitlab-Token": "gl-wh-secret", "X-Gitlab-Event-UUID": "gl-1"},
+                headers={
+                    "X-Gitlab-Event": "Merge Request Hook",
+                    "X-Gitlab-Token": "gl-wh-secret",
+                    "X-Gitlab-Event-UUID": "gl-1",
+                },
             )
             assert gl_ok.status_code == 200
             assert gl_ok.json()["status"] == "processed"

@@ -15,7 +15,8 @@ import ast
 import logging
 import os
 import re
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, List, Optional
+
 from pydantic import BaseModel, Field
 
 from app.reviewer.models import FindingCategory, FindingSeverity, ReviewFinding
@@ -231,7 +232,10 @@ class TestHealthAuditor:
     MULTI_LANG_FLAKY_PATTERNS = [
         # JavaScript/TypeScript tautology
         (
-            re.compile(r"""expect\s*\(\s*(?:true|1)\s*\)\s*\.to(?:Be|Equal)\s*\(\s*(?:true|1)\s*\)""", re.IGNORECASE),
+            re.compile(
+                r"""expect\s*\(\s*(?:true|1)\s*\)\s*\.to(?:Be|Equal)\s*\(\s*(?:true|1)\s*\)""",
+                re.IGNORECASE,
+            ),
             "TEST-JS-TAUTOLOGY-001",
             "Tautological Assertion in JavaScript/TypeScript Test",
             FindingSeverity.HIGH,
@@ -239,7 +243,9 @@ class TestHealthAuditor:
         ),
         # JavaScript setTimeout(fn, ms) / setTimeout(ms) / sleep(ms) in test
         (
-            re.compile(r"""(?:\bsetTimeout\s*\((?:[^,\n]+,\s*)?\d{3,}|\bsleep\s*\(\s*\d{3,}\s*\))"""),
+            re.compile(
+                r"""(?:\bsetTimeout\s*\((?:[^,\n]+,\s*)?\d{3,}|\bsleep\s*\(\s*\d{3,}\s*\))"""
+            ),
             "TEST-JS-SLEEP-001",
             "Fixed Sleep/Delay in JavaScript Test",
             FindingSeverity.MEDIUM,
@@ -267,7 +273,9 @@ class TestHealthAuditor:
             dirs = set(parts[:-1])
             if dirs & {"tests", "test", "__tests__"}:
                 return True
-            if base.startswith("test_") or any(tok in base for tok in ("_test.", ".test.", ".spec.")):
+            if base.startswith("test_") or any(
+                tok in base for tok in ("_test.", ".test.", ".spec.")
+            ):
                 return True
             # Explicit non-test source filename should not be tricked by code substring matches
             _, ext = os.path.splitext(base)
@@ -275,7 +283,9 @@ class TestHealthAuditor:
                 return False
 
         # Anchor test framework markers with word boundaries
-        if re.search(r"(?:^|\n)\s*(?:def\s+test_|func\s+Test\w+|(?:describe|it|test)\s*\(\s*['\"])", code):
+        if re.search(
+            r"(?:^|\n)\s*(?:def\s+test_|func\s+Test\w+|(?:describe|it|test)\s*\(\s*['\"])", code
+        ):
             return True
         return False
 
@@ -364,7 +374,8 @@ class TestHealthAuditor:
             # If it's business logic, calculate impacted tests and check for missing coverage
             impacted_tests = self.predict_impacted_tests(filename)
             has_substantial_logic = any(
-                kw in code for kw in ("def ", "class ", "function ", "async def ", "if ", "for ", "while ")
+                kw in code
+                for kw in ("def ", "class ", "function ", "async def ", "if ", "for ", "while ")
             )
             has_missing_coverage = has_substantial_logic and len(code.splitlines()) > 10
 
@@ -399,13 +410,30 @@ class TestHealthAuditor:
     def audit_diff(self, diff_content: str) -> TestAuditResult:
         """Audits a multi-file git diff using diff_utils (handles context lines, deletions, docs-only PRs)."""
         from app.reviewer.diff_utils import extract_target_lines_with_numbers, split_unified_diff
+
         parsed_files = split_unified_diff(diff_content)
         modified_sources = []
         modified_tests = []
         all_findings = []
         total_cases = 0
 
-        code_exts = {".py", ".js", ".jsx", ".ts", ".tsx", ".go", ".java", ".rs", ".rb", ".php", ".cs", ".cpp", ".c", ".kt", ".swift"}
+        code_exts = {
+            ".py",
+            ".js",
+            ".jsx",
+            ".ts",
+            ".tsx",
+            ".go",
+            ".java",
+            ".rs",
+            ".rb",
+            ".php",
+            ".cs",
+            ".cpp",
+            ".c",
+            ".kt",
+            ".swift",
+        }
 
         for pf in parsed_files:
             if pf.is_deleted or not pf.display_path:
@@ -446,7 +474,9 @@ class TestHealthAuditor:
         return TestAuditResult(
             is_test_file=len(modified_tests) > 0,
             total_test_cases=total_cases,
-            impacted_test_files=[t for s in modified_sources for t in self.predict_impacted_tests(s)],
+            impacted_test_files=[
+                t for s in modified_sources for t in self.predict_impacted_tests(s)
+            ],
             has_missing_coverage=bool(modified_sources and not modified_tests),
             findings=all_findings,
         )

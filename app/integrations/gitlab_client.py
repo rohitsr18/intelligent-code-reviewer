@@ -29,9 +29,7 @@ class GitLabClient:
         transport: Optional[httpx.AsyncBaseTransport] = None,
     ) -> None:
         self._access_token = access_token
-        self.api_base_url = validate_scm_base_url(
-            api_base_url, allowed_hosts or ["gitlab.com"]
-        )
+        self.api_base_url = validate_scm_base_url(api_base_url, allowed_hosts or ["gitlab.com"])
         self.timeout_seconds = timeout_seconds
         self._transport = transport
 
@@ -49,9 +47,7 @@ class GitLabClient:
         safe_slug = validate_repo_slug(project_path)
         return quote(safe_slug, safe="")
 
-    async def get_mr_diff(
-        self, project_path: str, mr_iid: int
-    ) -> Tuple[str, Dict[str, str]]:
+    async def get_mr_diff(self, project_path: str, mr_iid: int) -> Tuple[str, Dict[str, str]]:
         """Fetches MR changes as unified diff text along with GitLab `diff_refs`."""
         encoded = self._encode_project(project_path)
         url = f"{self.api_base_url}/projects/{encoded}/merge_requests/{int(mr_iid)}/changes"
@@ -115,9 +111,7 @@ class GitLabClient:
                             "new_line": c.line,
                         },
                     }
-                    d_resp = await client.post(
-                        disc_url, json=pos_payload, headers=self._headers()
-                    )
+                    d_resp = await client.post(disc_url, json=pos_payload, headers=self._headers())
                     if d_resp.status_code in (200, 201):
                         inline_posted += 1
                     else:
@@ -171,9 +165,13 @@ class GitLabClient:
                 headers=self._headers(),
             )
             if c_resp.status_code not in (200, 201):
-                raise RuntimeError(f"Failed to commit GitLab Auto-MR branch (HTTP {c_resp.status_code})")
+                raise RuntimeError(
+                    f"Failed to commit GitLab Auto-MR branch (HTTP {c_resp.status_code})"
+                )
 
-            title = f"Draft: {mr_title}" if draft and not mr_title.startswith("Draft:") else mr_title
+            title = (
+                f"Draft: {mr_title}" if draft and not mr_title.startswith("Draft:") else mr_title
+            )
             mr_url = f"{self.api_base_url}/projects/{encoded}/merge_requests"
             mr_resp = await client.post(
                 mr_url,

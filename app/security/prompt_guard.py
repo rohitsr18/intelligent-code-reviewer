@@ -1,6 +1,7 @@
 import re
 import unicodedata
 from typing import List, Optional, Tuple
+
 from app.security.models import PromptGuardResult
 
 # Bidirectional / zero-width / invisible / Unicode tag chars (Trojan Source & prompt smuggling)
@@ -90,9 +91,7 @@ class PromptGuard:
         scan_context = unicodedata.normalize("NFKC", normalized_context)
 
         for flag_name, pattern, weight in self.INJECTION_PATTERNS:
-            if pattern.search(scan_code) or (
-                scan_context and pattern.search(scan_context)
-            ):
+            if pattern.search(scan_code) or (scan_context and pattern.search(scan_context)):
                 flags.append(flag_name)
                 max_risk = max(max_risk, weight)
 

@@ -1,6 +1,7 @@
 """Targeted tests for Branch 15: analyzer secret side-channel redaction, Tarjan O(V+E), linear Maven, crash safety."""
 
 import time
+
 from app.reviewer.arch_linter import RepoArchitecturalLinter
 from app.reviewer.dependency_auditor import DependencyAuditor
 from app.reviewer.intent_sweeper import IntentArtifactSweeper
@@ -80,7 +81,9 @@ def test_dependency_auditor_maven_linear_on_unclosed_tags():
 def test_all_ast_analyzers_survive_null_bytes_and_malformed_diff():
     SASTScanner().scan("x = 1\x00", language="python")
     IntentArtifactSweeper().sweep_artifacts("x = 1\x00", language="python")
-    SchemaContractDriftDetector().detect_drift("class BaseModel:\n    x: int\x00", filename="schemas.py")
+    SchemaContractDriftDetector().detect_drift(
+        "class BaseModel:\n    x: int\x00", filename="schemas.py"
+    )
     RepoArchitecturalLinter().lint("x = 1\x00", filename="app/core/x.py")
     TestHealthAuditor().audit_code("def test_a(): assert 1\x00", filename="tests/test_a.py")
     # Empty diff block must not raise IndexError

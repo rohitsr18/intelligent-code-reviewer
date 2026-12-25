@@ -4,24 +4,26 @@ import re
 import uuid
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator
-from fastapi import FastAPI, Request, status, HTTPException
+
+from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from app.api.v1.adapters import router as adapters_router
+from app.api.v1.autofix import router as autofix_router
+from app.api.v1.growth import router as growth_router
+from app.api.v1.health import router as health_router
+from app.api.v1.integrations import router as integrations_router
+from app.api.v1.privacy import router as privacy_router
+from app.api.v1.review import router as review_router
+from app.api.v1.reviews_query import router as reviews_query_router
+from app.api.v1.rules import router as rules_router
+from app.api.v1.sessions import router as sessions_router
 from app.core.config import get_settings
 from app.core.logging import setup_logging
-from app.api.v1.health import router as health_router
-from app.api.v1.review import router as review_router
-from app.api.v1.sessions import router as sessions_router
-from app.api.v1.rules import router as rules_router
-from app.api.v1.reviews_query import router as reviews_query_router
-from app.api.v1.growth import router as growth_router
-from app.api.v1.privacy import router as privacy_router
-from app.api.v1.integrations import router as integrations_router
-from app.api.v1.autofix import router as autofix_router
-from app.api.v1.adapters import router as adapters_router
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -112,7 +114,9 @@ class MaxRequestBodyMiddleware:
                 if content_length > limit:
                     resp = JSONResponse(
                         status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-                        content={"detail": f"Request body exceeds maximum allowed size of {limit} bytes."},
+                        content={
+                            "detail": f"Request body exceeds maximum allowed size of {limit} bytes."
+                        },
                         headers=_build_security_headers(str(uuid.uuid4())),
                     )
                     await resp(scope, receive, send)
@@ -135,7 +139,9 @@ class MaxRequestBodyMiddleware:
         except _PayloadTooLargeError as exc:
             resp = JSONResponse(
                 status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-                content={"detail": f"Request body exceeds maximum allowed size of {exc.limit} bytes."},
+                content={
+                    "detail": f"Request body exceeds maximum allowed size of {exc.limit} bytes."
+                },
                 headers=_build_security_headers(str(uuid.uuid4())),
             )
             await resp(scope, receive, send)

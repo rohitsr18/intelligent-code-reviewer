@@ -10,13 +10,13 @@ from app.autofix.models import (
 )
 
 __all__ = [
-    "AutoPRStatus",
-    "AutoPRPlanStep",
-    "FilePatch",
+    "AutoPRAgent",
+    "AutoPRCreateRequest",
     "AutoPRPlan",
     "AutoPRPlanRequest",
-    "AutoPRCreateRequest",
+    "AutoPRPlanStep",
     "AutoPRResult",
-    "AutoPRAgent",
+    "AutoPRStatus",
+    "FilePatch",
     "get_auto_pr_agent",
 ]

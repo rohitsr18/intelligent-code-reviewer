@@ -9,6 +9,7 @@ from abc import ABC, abstractmethod
 from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
+
 from app.core.config import get_settings
 from app.storage.models import (
     DeveloperGrowthProfile,
@@ -30,6 +31,7 @@ def _is_real_firestore_client(client: Any) -> bool:
     """True only for genuine google.cloud.firestore.Client instances (avoids MagicMock retry hangs)."""
     try:
         from google.cloud import firestore
+
         return isinstance(client, firestore.Client)
     except Exception:
         return False
@@ -181,9 +183,7 @@ def _apply_feedback_to_profile(
             avg = float(new_rating)
         else:
             total = profile.total_feedback_given
-            avg = round(
-                ((profile.average_feedback_rating * (total - 1)) + new_rating) / total, 2
-            )
+            avg = round(((profile.average_feedback_rating * (total - 1)) + new_rating) / total, 2)
     profile.average_feedback_rating = max(1.0, min(5.0, avg))
     profile.updated_at = datetime.now(timezone.utc)
     return profile
@@ -268,10 +268,8 @@ class InMemoryFirestoreBackend(BaseFirestoreBackend):
 
         prev_rating = (
             review.feedback.rating
-            if review.feedback and (
-                author_user_id is None
-                or review.feedback.author_user_id in (None, review.user_id)
-            )
+            if review.feedback
+            and (author_user_id is None or review.feedback.author_user_id in (None, review.user_id))
             else None
         )
         review.feedback = ReviewFeedback(
@@ -370,7 +368,7 @@ class ProductionFirestoreBackend(BaseFirestoreBackend):
     def __init__(self) -> None:
         self.settings = get_settings()
         self._fallback = InMemoryFirestoreBackend()
-        self._client = None
+        self._client: Any = None
         self._initialized = False
         self._last_init_fail_at: float = 0.0
         self._init_lock = threading.Lock()
@@ -393,6 +391,7 @@ class ProductionFirestoreBackend(BaseFirestoreBackend):
                 return None
             try:
                 from google.cloud import firestore
+
                 self._client = firestore.Client(project=self.settings.gcp_project_id)
                 self._initialized = True
                 self._last_init_fail_at = 0.0
@@ -400,9 +399,14 @@ class ProductionFirestoreBackend(BaseFirestoreBackend):
                 self._initialized = True
                 self._last_init_fail_at = time.monotonic()
                 if self.settings.is_production:
-                    logger.error("Firestore initialization failed in production (%s)", type(e).__name__)
+                    logger.error(
+                        "Firestore initialization failed in production (%s)", type(e).__name__
+                    )
                 else:
-                    logger.warning("Firestore unavailable (%s); using bounded in-memory store.", type(e).__name__)
+                    logger.warning(
+                        "Firestore unavailable (%s); using bounded in-memory store.",
+                        type(e).__name__,
+                    )
                 self._client = None
         return self._client
 
@@ -421,11 +425,17 @@ class ProductionFirestoreBackend(BaseFirestoreBackend):
             raise RuntimeError("Persistent Firestore backend unavailable in production")
 
         if review.expires_at is None:
-            review.expires_at = _ensure_expiry(review.submitted_at, self.settings.review_retention_days)
+            review.expires_at = _ensure_expiry(
+                review.submitted_at, self.settings.review_retention_days
+            )
 
         def _write():
-            rev_ref = client.collection(self.settings.firestore_collection_reviews).document(review.review_id)
-            user_ref = client.collection(self.settings.firestore_collection_users).document(review.user_id)
+            rev_ref = client.collection(self.settings.firestore_collection_reviews).document(
+                review.review_id
+            )
+            user_ref = client.collection(self.settings.firestore_collection_users).document(
+                review.user_id
+            )
 
             if _is_real_firestore_client(client):
                 from google.cloud import firestore
@@ -436,8 +446,14 @@ class ProductionFirestoreBackend(BaseFirestoreBackend):
                     txn.set(rev_ref, self._doc_to_firestore(review))
                     if not existing.exists:
                         prof_snap = user_ref.get(transaction=txn)
-                        prof = DeveloperGrowthProfile.model_validate(prof_snap.to_dict()) if prof_snap.exists else None
-                        updated = _apply_review_to_profile(prof, review.user_id, review.submitted_by, review)
+                        prof = (
+                            DeveloperGrowthProfile.model_validate(prof_snap.to_dict())
+                            if prof_snap.exists
+                            else None
+                        )
+                        updated = _apply_review_to_profile(
+                            prof, review.user_id, review.submitted_by, review
+                        )
                         txn.set(user_ref, self._doc_to_firestore(updated))
 
                 _txn_fn(client.transaction())
@@ -447,8 +463,14 @@ class ProductionFirestoreBackend(BaseFirestoreBackend):
             rev_ref.set(self._doc_to_firestore(review))
             if not already_exists:
                 prof_snap = user_ref.get()
-                prof = DeveloperGrowthProfile.model_validate(prof_snap.to_dict()) if prof_snap.exists else None
-                updated = _apply_review_to_profile(prof, review.user_id, review.submitted_by, review)
+                prof = (
+                    DeveloperGrowthProfile.model_validate(prof_snap.to_dict())
+                    if prof_snap.exists
+                    else None
+                )
+                updated = _apply_review_to_profile(
+                    prof, review.user_id, review.submitted_by, review
+                )
                 user_ref.set(self._doc_to_firestore(updated))
 
         try:
@@ -468,7 +490,11 @@ class ProductionFirestoreBackend(BaseFirestoreBackend):
             raise RuntimeError("Persistent Firestore backend unavailable in production")
 
         def _read():
-            doc = client.collection(self.settings.firestore_collection_reviews).document(review_id).get()
+            doc = (
+                client.collection(self.settings.firestore_collection_reviews)
+                .document(review_id)
+                .get()
+            )
             if doc.exists and doc.to_dict() is not None:
                 return ReviewDocument.model_validate(doc.to_dict())
             return None
@@ -496,7 +522,9 @@ class ProductionFirestoreBackend(BaseFirestoreBackend):
         client = await asyncio.to_thread(self._get_client_sync)
         if client is None:
             if self._allow_fallback():
-                return await self._fallback.list_reviews(user_id, language, status, safe_limit, safe_offset)
+                return await self._fallback.list_reviews(
+                    user_id, language, status, safe_limit, safe_offset
+                )
             raise RuntimeError("Persistent Firestore backend unavailable in production")
 
         def _query():
@@ -524,7 +552,11 @@ class ProductionFirestoreBackend(BaseFirestoreBackend):
             )
             has_more = len(docs) > safe_limit
             page_docs = docs[:safe_limit]
-            results = [ReviewDocument.model_validate(d.to_dict()) for d in page_docs if d.to_dict() is not None]
+            results = [
+                ReviewDocument.model_validate(d.to_dict())
+                for d in page_docs
+                if d.to_dict() is not None
+            ]
             if total_count is None:
                 total_count = safe_offset + len(results) + (1 if has_more else 0)
             return results, total_count
@@ -534,7 +566,9 @@ class ProductionFirestoreBackend(BaseFirestoreBackend):
         except Exception as e:
             logger.error("Firestore list_reviews error (%s)", type(e).__name__)
             if self._allow_fallback():
-                return await self._fallback.list_reviews(user_id, language, status, safe_limit, safe_offset)
+                return await self._fallback.list_reviews(
+                    user_id, language, status, safe_limit, safe_offset
+                )
             raise
 
     async def save_review_feedback(
@@ -554,7 +588,9 @@ class ProductionFirestoreBackend(BaseFirestoreBackend):
             raise RuntimeError("Persistent Firestore backend unavailable in production")
 
         def _update():
-            rev_ref = client.collection(self.settings.firestore_collection_reviews).document(review_id)
+            rev_ref = client.collection(self.settings.firestore_collection_reviews).document(
+                review_id
+            )
 
             def _apply(txn=None):
                 snap = rev_ref.get(transaction=txn) if txn is not None else rev_ref.get()
@@ -564,7 +600,8 @@ class ProductionFirestoreBackend(BaseFirestoreBackend):
                 effective_author = author_user_id or existing.user_id
                 prev_rating = (
                     existing.feedback.rating
-                    if existing.feedback and existing.feedback.author_user_id in (None, existing.user_id)
+                    if existing.feedback
+                    and existing.feedback.author_user_id in (None, existing.user_id)
                     else None
                 )
                 new_fb = ReviewFeedback(
@@ -581,11 +618,15 @@ class ProductionFirestoreBackend(BaseFirestoreBackend):
                 existing.feedback = new_fb
 
                 if effective_author == existing.user_id:
-                    user_ref = client.collection(self.settings.firestore_collection_users).document(existing.user_id)
+                    user_ref = client.collection(self.settings.firestore_collection_users).document(
+                        existing.user_id
+                    )
                     user_snap = user_ref.get(transaction=txn) if txn is not None else user_ref.get()
                     if user_snap.exists and user_snap.to_dict() is not None:
                         profile = DeveloperGrowthProfile.model_validate(user_snap.to_dict())
-                        _apply_feedback_to_profile(profile, new_rating=rating, previous_rating=prev_rating)
+                        _apply_feedback_to_profile(
+                            profile, new_rating=rating, previous_rating=prev_rating
+                        )
                         if txn is not None:
                             txn.set(user_ref, self._doc_to_firestore(profile))
                         else:
@@ -620,7 +661,9 @@ class ProductionFirestoreBackend(BaseFirestoreBackend):
             raise RuntimeError("Persistent Firestore backend unavailable in production")
 
         def _read():
-            doc = client.collection(self.settings.firestore_collection_users).document(user_id).get()
+            doc = (
+                client.collection(self.settings.firestore_collection_users).document(user_id).get()
+            )
             if doc.exists and doc.to_dict() is not None:
                 return DeveloperGrowthProfile.model_validate(doc.to_dict())
             return None
@@ -645,7 +688,11 @@ class ProductionFirestoreBackend(BaseFirestoreBackend):
         def _rmw():
             doc_ref = client.collection(self.settings.firestore_collection_users).document(user_id)
             snap = doc_ref.get()
-            existing = DeveloperGrowthProfile.model_validate(snap.to_dict()) if (snap.exists and snap.to_dict()) else None
+            existing = (
+                DeveloperGrowthProfile.model_validate(snap.to_dict())
+                if (snap.exists and snap.to_dict())
+                else None
+            )
             updated = _apply_review_to_profile(existing, user_id, email, review)
             doc_ref.set(self._doc_to_firestore(updated))
             return updated
@@ -666,7 +713,9 @@ class ProductionFirestoreBackend(BaseFirestoreBackend):
             raise RuntimeError("Persistent Firestore backend unavailable in production")
 
         if session.expires_at is None:
-            session.expires_at = _ensure_expiry(session.created_at, self.settings.review_retention_days)
+            session.expires_at = _ensure_expiry(
+                session.created_at, self.settings.review_retention_days
+            )
 
         def _write():
             client.collection(self.settings.firestore_collection_sessions).document(
@@ -690,7 +739,11 @@ class ProductionFirestoreBackend(BaseFirestoreBackend):
             raise RuntimeError("Persistent Firestore backend unavailable in production")
 
         def _read():
-            doc = client.collection(self.settings.firestore_collection_sessions).document(session_id).get()
+            doc = (
+                client.collection(self.settings.firestore_collection_sessions)
+                .document(session_id)
+                .get()
+            )
             if doc.exists and doc.to_dict() is not None:
                 return ReviewSessionDocument.model_validate(doc.to_dict())
             return None
@@ -713,7 +766,9 @@ class ProductionFirestoreBackend(BaseFirestoreBackend):
             raise RuntimeError("Persistent Firestore backend unavailable in production")
 
         def _rmw():
-            doc_ref = client.collection(self.settings.firestore_collection_sessions).document(session_id)
+            doc_ref = client.collection(self.settings.firestore_collection_sessions).document(
+                session_id
+            )
 
             def _apply(txn=None):
                 snap = doc_ref.get(transaction=txn) if txn is not None else doc_ref.get()
@@ -721,7 +776,9 @@ class ProductionFirestoreBackend(BaseFirestoreBackend):
                     return None
                 session = ReviewSessionDocument.model_validate(snap.to_dict())
                 if len(session.revisions) >= _MAX_SESSION_REVISIONS:
-                    raise ValueError(f"Session reached maximum revision limit ({_MAX_SESSION_REVISIONS})")
+                    raise ValueError(
+                        f"Session reached maximum revision limit ({_MAX_SESSION_REVISIONS})"
+                    )
                 revision.revision_index = len(session.revisions) + 1
                 session.revisions.append(revision)
                 session.updated_at = datetime.now(timezone.utc)
@@ -774,8 +831,12 @@ class ProductionFirestoreBackend(BaseFirestoreBackend):
             ):
                 raw = d.to_dict()
                 if raw is not None:
-                    sessions.append(ReviewSessionDocument.model_validate(raw).model_dump(mode="json"))
-            prof_doc = client.collection(self.settings.firestore_collection_users).document(user_id).get()
+                    sessions.append(
+                        ReviewSessionDocument.model_validate(raw).model_dump(mode="json")
+                    )
+            prof_doc = (
+                client.collection(self.settings.firestore_collection_users).document(user_id).get()
+            )
             prof_dict = prof_doc.to_dict() if prof_doc.exists else None
             profile = (
                 DeveloperGrowthProfile.model_validate(prof_dict).model_dump(mode="json")

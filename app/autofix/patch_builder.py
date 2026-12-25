@@ -36,7 +36,7 @@ def validate_safe_patch_path(raw_path: str) -> str:
     if "\\" in raw_path or raw_path.startswith("/") or "\x00" in raw_path:
         raise ValueError(f"Unsafe patch path: {raw_path!r}")
     norm = posixpath.normpath(raw_path.strip())
-    if norm in (".", "..") or norm.startswith("../") or "/../" in norm or norm.startswith("/"):
+    if norm in (".", "..") or norm.startswith(("../", "/")) or "/../" in norm:
         raise ValueError(f"Path traversal blocked: {raw_path!r}")
 
     parts = norm.split("/")
@@ -49,7 +49,12 @@ def validate_safe_patch_path(raw_path: str) -> str:
 
 
 def validate_branch_name(branch: str) -> str:
-    if not branch or ".." in branch or not _SAFE_BRANCH_RE.fullmatch(branch) or branch.endswith(("/", ".lock")):
+    if (
+        not branch
+        or ".." in branch
+        or not _SAFE_BRANCH_RE.fullmatch(branch)
+        or branch.endswith(("/", ".lock"))
+    ):
         raise ValueError("Invalid Git branch name")
     return branch
 
@@ -72,8 +77,10 @@ def _verify_syntax(content: str, lang: str) -> Tuple[bool, str]:
             return False, f"Python SyntaxError at line {exc.lineno}: {exc.msg}"
     if lang == "json":
         try:
+
             def _bad_const(val: str) -> None:
                 raise ValueError(f"Invalid JSON constant: {val}")
+
             json.loads(content, parse_constant=_bad_const)
             return True, "json"
         except ValueError as exc:
@@ -100,9 +107,7 @@ def _apply_line_replacement(
     fix_body = textwrap.dedent(suggested_fix).strip("\r\n")
     fix_lines = fix_body.splitlines()
     if leading_ws and fix_lines and not fix_lines[0].startswith((" ", "\t")):
-        reindented = [
-            (leading_ws + ln if ln.strip() else ln) for ln in fix_lines
-        ]
+        reindented = [(leading_ws + ln if ln.strip() else ln) for ln in fix_lines]
     else:
         reindented = fix_lines
 
@@ -111,7 +116,9 @@ def _apply_line_replacement(
     return "".join(lines[: line_start - 1] + replacement_block + lines[end_idx:])
 
 
-def _high_or_crit_sast_signatures(code: str, lang: str, filename: str) -> Set[Tuple[str, Optional[int]]]:
+def _high_or_crit_sast_signatures(
+    code: str, lang: str, filename: str
+) -> Set[Tuple[str, Optional[int]]]:
     res = SASTScanner().scan(code=code, language=lang, filename=filename)
     return {
         (f.rule_id, f.line_number)
@@ -154,11 +161,16 @@ def build_verified_patches(
         if not finding.suggested_fix:
             skipped.append({"title": finding.title, "reason": "No suggested_fix provided"})
             continue
-        if not finding.is_fix_valid or (finding.validation_method or "") not in _ALLOWED_VERIFICATION_METHODS:
-            skipped.append({
-                "title": finding.title,
-                "reason": "Fix is not AST/JSON syntax-verified; manual review required",
-            })
+        if (
+            not finding.is_fix_valid
+            or (finding.validation_method or "") not in _ALLOWED_VERIFICATION_METHODS
+        ):
+            skipped.append(
+                {
+                    "title": finding.title,
+                    "reason": "Fix is not AST/JSON syntax-verified; manual review required",
+                }
+            )
             continue
         if not finding.line_start:
             skipped.append({"title": finding.title, "reason": "Missing line_start anchor"})
@@ -166,7 +178,9 @@ def build_verified_patches(
 
         raw_path = _extract_target_file(finding, default_filename)
         if not raw_path:
-            skipped.append({"title": finding.title, "reason": "Could not determine target file path"})
+            skipped.append(
+                {"title": finding.title, "reason": "Could not determine target file path"}
+            )
             continue
         try:
             safe_path = validate_safe_patch_path(raw_path)
@@ -175,7 +189,9 @@ def build_verified_patches(
             continue
 
         if safe_path not in file_contents:
-            skipped.append({"title": finding.title, "reason": f"Source content unavailable for '{safe_path}'"})
+            skipped.append(
+                {"title": finding.title, "reason": f"Source content unavailable for '{safe_path}'"}
+            )
             continue
 
         grouped.setdefault(safe_path, []).append(finding)
@@ -193,7 +209,9 @@ def build_verified_patches(
         overflow = sorted(grouped.keys())[max_files:]
         for path in overflow:
             for f in grouped.pop(path):
-                skipped.append({"title": f.title, "reason": f"Exceeded AUTO_PR_MAX_FILES ({max_files})"})
+                skipped.append(
+                    {"title": f.title, "reason": f"Exceeded AUTO_PR_MAX_FILES ({max_files})"}
+                )
 
     sanitizer = CodeSanitizer(entropy_threshold=entropy_threshold)
     guard = PromptGuard()
@@ -219,7 +237,9 @@ def build_verified_patches(
             start = f.line_start or 1
             end = f.line_end or start
             if last_end is not None and end >= last_end:
-                skipped.append({"title": f.title, "reason": "Overlapping hunk range with another fix"})
+                skipped.append(
+                    {"title": f.title, "reason": "Overlapping hunk range with another fix"}
+                )
                 continue
             try:
                 candidate = _apply_line_replacement(candidate, start, end, f.suggested_fix or "")
@@ -235,8 +255,14 @@ def build_verified_patches(
         # Gate 1: Strict syntax verification on patched file
         syntax_ok, syntax_info = _verify_syntax(candidate, lang)
         if not syntax_ok:
-            steps.append(AutoPRPlanStep(step=f"syntax_check:{file_path}", status="blocked", detail=syntax_info))
-            skipped.append({"title": file_path, "reason": f"Post-patch syntax check failed: {syntax_info}"})
+            steps.append(
+                AutoPRPlanStep(
+                    step=f"syntax_check:{file_path}", status="blocked", detail=syntax_info
+                )
+            )
+            skipped.append(
+                {"title": file_path, "reason": f"Post-patch syntax check failed: {syntax_info}"}
+            )
             continue
 
         # Gate 2: DLP + PromptGuard check (must not introduce secrets or injection)
@@ -276,7 +302,9 @@ def build_verified_patches(
                     detail=f"Patch introduced new HIGH/CRITICAL SAST issue(s): {rule_names}.",
                 )
             )
-            skipped.append({"title": file_path, "reason": f"Patch introduced SAST regression: {rule_names}"})
+            skipped.append(
+                {"title": file_path, "reason": f"Patch introduced SAST regression: {rule_names}"}
+            )
             continue
 
         diff_lines = list(
@@ -290,14 +318,18 @@ def build_verified_patches(
         unified_diff = "".join(diff_lines)
         diff_bytes = len(unified_diff.encode("utf-8"))
         if total_bytes + diff_bytes > max_patch_bytes:
-            skipped.append({
-                "title": file_path,
-                "reason": f"Exceeded AUTO_PR_MAX_PATCH_BYTES ({max_patch_bytes})",
-            })
+            skipped.append(
+                {
+                    "title": file_path,
+                    "reason": f"Exceeded AUTO_PR_MAX_PATCH_BYTES ({max_patch_bytes})",
+                }
+            )
             continue
 
         lines_changed = sum(
-            1 for ln in diff_lines if ln.startswith(("+", "-")) and not ln.startswith(("+++", "---"))
+            1
+            for ln in diff_lines
+            if ln.startswith(("+", "-")) and not ln.startswith(("+++", "---"))
         )
         total_bytes += diff_bytes
         patches.append(

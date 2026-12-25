@@ -1,12 +1,13 @@
 import pytest
+
+from app.reviewer.engine import MockReviewEngine
 from app.reviewer.models import (
-    ReviewFinding,
     FindingCategory,
     FindingSeverity,
     ReviewAnalysisResult,
+    ReviewFinding,
 )
 from app.reviewer.noise_filter import NoiseFilter
-from app.reviewer.engine import MockReviewEngine
 from scripts.pr_review_bot import format_markdown_pr_comment
 
 
@@ -260,4 +261,3 @@ def test_architecture_finding_mentioning_naming_not_demoted_to_nit():
         line_start=5,
     )
     assert nf.is_style_nit(arch_f) is False
-

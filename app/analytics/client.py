@@ -20,6 +20,7 @@ from abc import ABC, abstractmethod
 from collections import deque
 from datetime import datetime, timedelta, timezone
 from typing import Any, Deque, Dict, List, Optional
+
 from app.analytics.models import (
     HistoricalRule,
     ReviewAnalyticsEvent,
@@ -212,7 +213,7 @@ class ProductionBigQueryBackend(BaseBigQueryBackend):
     def __init__(self) -> None:
         self.settings = get_settings()
         self._fallback = InMemoryBigQueryBackend(seed=True)
-        self._client = None
+        self._client: Any = None
         self._initialized = False
         self._last_init_fail_at: float = 0.0
         self._init_lock = threading.Lock()
@@ -244,6 +245,7 @@ class ProductionBigQueryBackend(BaseBigQueryBackend):
                 return None
             try:
                 from google.cloud import bigquery
+
                 temp_client = bigquery.Client(
                     project=self.settings.gcp_project_id,
                     location=self.settings.gcp_location,
@@ -256,9 +258,14 @@ class ProductionBigQueryBackend(BaseBigQueryBackend):
                 self._initialized = True
                 self._last_init_fail_at = time.monotonic()
                 if self.settings.is_production:
-                    logger.error("BigQuery initialization failed in production (%s)", type(e).__name__)
+                    logger.error(
+                        "BigQuery initialization failed in production (%s)", type(e).__name__
+                    )
                 else:
-                    logger.warning("BigQuery unavailable (%s); using bounded in-memory store.", type(e).__name__)
+                    logger.warning(
+                        "BigQuery unavailable (%s); using bounded in-memory store.",
+                        type(e).__name__,
+                    )
                 self._client = None
         return self._client
 
@@ -267,6 +274,7 @@ class ProductionBigQueryBackend(BaseBigQueryBackend):
         if target_client is None:
             return
         from google.cloud import bigquery
+
         from app.analytics.schemas import (
             HISTORICAL_RULES_SCHEMA,
             REVIEW_EVENTS_CLUSTERING_FIELDS,
@@ -283,7 +291,9 @@ class ProductionBigQueryBackend(BaseBigQueryBackend):
             if "NotFound" in type(e).__name__ or "not found" in str(e).lower() or "404" in str(e):
                 dataset = bigquery.Dataset(dataset_ref)
                 dataset.location = self.settings.gcp_location
-                dataset.default_partition_expiration_ms = self.settings.telemetry_retention_days * 86_400_000
+                dataset.default_partition_expiration_ms = (
+                    self.settings.telemetry_retention_days * 86_400_000
+                )
                 target_client.create_dataset(dataset, exists_ok=True)
             else:
                 logger.error("BigQuery get_dataset error (%s)", type(e).__name__)
@@ -339,11 +349,17 @@ class ProductionBigQueryBackend(BaseBigQueryBackend):
                     "tags": r.tags,
                     "is_active": r.is_active,
                     "created_at": created_iso,
-                    "created_by": pseudonymize_email(r.created_by) if "@" in (r.created_by or "") else (r.created_by or "system"),
+                    "created_by": (
+                        pseudonymize_email(r.created_by)
+                        if "@" in (r.created_by or "")
+                        else (r.created_by or "system")
+                    ),
                 }
             )
             row_ids.append(
-                hashlib.sha256(f"{r.rule_id}:{created_iso}:{int(r.is_active)}".encode("utf-8")).hexdigest()[:32]
+                hashlib.sha256(
+                    f"{r.rule_id}:{created_iso}:{int(r.is_active)}".encode()
+                ).hexdigest()[:32]
             )
 
         try:
@@ -368,6 +384,7 @@ class ProductionBigQueryBackend(BaseBigQueryBackend):
             raise RuntimeError("BigQuery backend unavailable in production")
 
         from google.cloud import bigquery
+
         table_id = f"`{self._table_fqn(self.settings.bq_rules_table)}`"
 
         # Rank ALL versions FIRST so newer `is_active = FALSE` rows keep deactivated rules inactive!
@@ -403,8 +420,14 @@ class ProductionBigQueryBackend(BaseBigQueryBackend):
                 cat_raw = str(row.category or "").strip().lower()
                 cat_val = "bug" if cat_raw == "bugs" else cat_raw
                 sev_val = str(row.severity or "").strip().lower()
-                if cat_val not in RuleCategory._value2member_map_ or sev_val not in RuleSeverity._value2member_map_:
-                    logger.warning("Skipping rule row %s with unrecognized enum values", getattr(row, "rule_id", "?"))
+                if (
+                    cat_val not in RuleCategory._value2member_map_
+                    or sev_val not in RuleSeverity._value2member_map_
+                ):
+                    logger.warning(
+                        "Skipping rule row %s with unrecognized enum values",
+                        getattr(row, "rule_id", "?"),
+                    )
                     continue
                 rules.append(
                     HistoricalRule(
@@ -417,7 +440,11 @@ class ProductionBigQueryBackend(BaseBigQueryBackend):
                         guidance=row.guidance,
                         tags=list(row.tags or []),
                         is_active=bool(row.is_active),
-                        created_at=row.created_at if isinstance(row.created_at, datetime) else datetime.now(timezone.utc),
+                        created_at=(
+                            row.created_at
+                            if isinstance(row.created_at, datetime)
+                            else datetime.now(timezone.utc)
+                        ),
                         created_by=row.created_by or "system",
                     )
                 )
@@ -464,6 +491,7 @@ class ProductionBigQueryBackend(BaseBigQueryBackend):
             raise RuntimeError("BigQuery backend unavailable in production")
 
         from google.cloud import bigquery
+
         table_id = f"`{self._table_fqn(self.settings.bq_reviews_table)}`"
         since = datetime.now(timezone.utc) - timedelta(days=self.settings.telemetry_retention_days)
         params = [
@@ -507,6 +535,7 @@ class ProductionBigQueryBackend(BaseBigQueryBackend):
             raise RuntimeError("BigQuery backend unavailable in production")
 
         from google.cloud import bigquery
+
         table_id = f"`{self._table_fqn(self.settings.bq_reviews_table)}`"
         query = f"DELETE FROM {table_id} WHERE user_id = @user_id"
         job_config = bigquery.QueryJobConfig(
@@ -524,7 +553,9 @@ class ProductionBigQueryBackend(BaseBigQueryBackend):
         except Exception as e:
             msg = str(e).lower()
             if "streaming buffer" in msg:
-                logger.warning("BigQuery rows still in streaming buffer for user deletion; retry scheduled.")
+                logger.warning(
+                    "BigQuery rows still in streaming buffer for user deletion; retry scheduled."
+                )
                 return {"status": "pending_streaming_buffer", "events_deleted": 0}
             logger.error("BigQuery delete_user_events error (%s)", type(e).__name__)
             return {"status": "error", "events_deleted": 0}
@@ -539,6 +570,7 @@ class ProductionBigQueryBackend(BaseBigQueryBackend):
             raise RuntimeError("BigQuery backend unavailable in production")
 
         from google.cloud import bigquery
+
         table_id = f"`{self._table_fqn(self.settings.bq_rules_table)}`"
         target = user_email.strip().lower()
         pseudo = pseudonymize_email(target)

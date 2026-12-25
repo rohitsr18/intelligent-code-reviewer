@@ -17,7 +17,8 @@ while aggressively sweeping for leftover development and debugging artifacts:
 import ast
 import logging
 import re
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import List, Optional
+
 from pydantic import BaseModel, Field
 
 from app.reviewer.models import FindingCategory, FindingSeverity, ReviewFinding
@@ -134,7 +135,17 @@ class _PythonASTArtifactVisitor(ast.NodeVisitor):
         elif func_name == "print":
             is_script_or_test = any(
                 p in self.filename
-                for p in ("test_", "_test.", "cli.py", "cli/", "/cli", "scripts/", "manage.py", "setup.py", "test/")
+                for p in (
+                    "test_",
+                    "_test.",
+                    "cli.py",
+                    "cli/",
+                    "/cli",
+                    "scripts/",
+                    "manage.py",
+                    "setup.py",
+                    "test/",
+                )
             )
             if not is_script_or_test:
                 self.findings.append(
@@ -260,14 +271,25 @@ class IntentArtifactSweeper:
         if not code or not code.strip():
             return []
 
-        from app.reviewer.diff_utils import extract_target_lines_with_numbers, is_unified_diff, split_unified_diff
+        from app.reviewer.diff_utils import (
+            extract_target_lines_with_numbers,
+            is_unified_diff,
+            split_unified_diff,
+        )
+
         is_diff = is_unified_diff(code)
         if is_diff:
             parsed_files = split_unified_diff(code)
             if parsed_files:
-                cleaned_lines = [ln for pf in parsed_files for _, ln in extract_target_lines_with_numbers(pf.lines)]
+                cleaned_lines = [
+                    ln
+                    for pf in parsed_files
+                    for _, ln in extract_target_lines_with_numbers(pf.lines)
+                ]
             else:
-                cleaned_lines = [ln for _, ln in extract_target_lines_with_numbers(code.splitlines())]
+                cleaned_lines = [
+                    ln for _, ln in extract_target_lines_with_numbers(code.splitlines())
+                ]
             scan_code = "\n".join(cleaned_lines)
         else:
             scan_code = code
@@ -276,7 +298,7 @@ class IntentArtifactSweeper:
         findings: List[ArtifactFinding] = []
         lang = language.lower()
         fname_lower = (filename or "").lower()
-        has_conflict_delims = ("<<<<<<<" in scan_code and ">>>>>>>" in scan_code)
+        has_conflict_delims = "<<<<<<<" in scan_code and ">>>>>>>" in scan_code
 
         # 1. Python AST Deep Scan
         if lang in ("python", "py", "auto"):
@@ -384,8 +406,10 @@ class IntentArtifactSweeper:
 
         # Check if prominent context terms are completely missing from the changes
         significant_terms = [
-            w for w in re.findall(r"\b[a-zA-Z]{4,}\b", context_lower)
-            if w not in ("with", "from", "that", "this", "have", "make", "need", "into", "some", "only")
+            w
+            for w in re.findall(r"\b[a-zA-Z]{4,}\b", context_lower)
+            if w
+            not in ("with", "from", "that", "this", "have", "make", "need", "into", "some", "only")
         ]
         code_lower = code_or_diff.lower()
         for term in significant_terms[:10]:
@@ -397,7 +421,11 @@ class IntentArtifactSweeper:
         if unintended_files:
             score -= min(50.0, len(unintended_files) * 30.0)
         checked_terms = len(significant_terms[:10])
-        if checked_terms >= 3 and (len(missing_items) / checked_terms) >= 0.75 and len(missing_items) >= 3:
+        if (
+            checked_terms >= 3
+            and (len(missing_items) / checked_terms) >= 0.75
+            and len(missing_items) >= 3
+        ):
             score -= 25.0
             drift_reasons.append(
                 f"Key keywords from PR context ({', '.join(missing_items[:3])}) were not found in the code changes."

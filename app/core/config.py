@@ -2,6 +2,7 @@ import logging
 import re
 from functools import lru_cache
 from typing import List, Optional
+
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -58,7 +59,9 @@ class Settings(BaseSettings):
 
     gemini_temperature: float = Field(default=0.0, ge=0.0, le=2.0, alias="GEMINI_TEMPERATURE")
     gemini_seed: Optional[int] = Field(default=42, alias="GEMINI_SEED")
-    gemini_max_output_tokens: int = Field(default=16384, ge=256, le=65536, alias="GEMINI_MAX_OUTPUT_TOKENS")
+    gemini_max_output_tokens: int = Field(
+        default=16384, ge=256, le=65536, alias="GEMINI_MAX_OUTPUT_TOKENS"
+    )
     gemini_thinking_budget: Optional[int] = Field(
         default=0,
         ge=0,
@@ -86,12 +89,8 @@ class Settings(BaseSettings):
     iap_enabled: bool = Field(default=False, alias="IAP_ENABLED")
     iap_audience: Optional[str] = Field(default=None, alias="IAP_AUDIENCE")
     enable_mock_auth: bool = Field(default=False, alias="ENABLE_MOCK_AUTH")
-    allowed_hosted_domains: List[str] = Field(
-        default_factory=list, alias="ALLOWED_HOSTED_DOMAINS"
-    )
-    admin_emails: List[str] = Field(
-        default_factory=list, alias="ADMIN_EMAILS"
-    )
+    allowed_hosted_domains: List[str] = Field(default_factory=list, alias="ALLOWED_HOSTED_DOMAINS")
+    admin_emails: List[str] = Field(default_factory=list, alias="ADMIN_EMAILS")
     reviewer_emails: List[str] = Field(default_factory=list, alias="REVIEWER_EMAILS")
 
     # Sanitization & Guardrails
@@ -114,9 +113,7 @@ class Settings(BaseSettings):
     telemetry_retention_days: int = Field(default=365, ge=1, alias="TELEMETRY_RETENTION_DAYS")
 
     # Strict same-origin default; explicitly list trusted origins in production
-    allowed_cors_origins: List[str] = Field(
-        default_factory=list, alias="ALLOWED_CORS_ORIGINS"
-    )
+    allowed_cors_origins: List[str] = Field(default_factory=list, alias="ALLOWED_CORS_ORIGINS")
 
     # Native GitHub App Integration (fail-closed disabled by default)
     github_app_enabled: bool = Field(default=False, alias="GITHUB_APP_ENABLED")
@@ -124,29 +121,17 @@ class Settings(BaseSettings):
     github_app_private_key_pem: Optional[SecretStr] = Field(
         default=None, alias="GITHUB_APP_PRIVATE_KEY_PEM"
     )
-    github_webhook_secret: Optional[SecretStr] = Field(
-        default=None, alias="GITHUB_WEBHOOK_SECRET"
-    )
-    github_api_base_url: str = Field(
-        default="https://api.github.com", alias="GITHUB_API_BASE_URL"
-    )
+    github_webhook_secret: Optional[SecretStr] = Field(default=None, alias="GITHUB_WEBHOOK_SECRET")
+    github_api_base_url: str = Field(default="https://api.github.com", alias="GITHUB_API_BASE_URL")
     github_allowed_hosts: List[str] = Field(
         default_factory=lambda: ["api.github.com"], alias="GITHUB_ALLOWED_HOSTS"
     )
-    github_allowed_repos: List[str] = Field(
-        default_factory=list, alias="GITHUB_ALLOWED_REPOS"
-    )
+    github_allowed_repos: List[str] = Field(default_factory=list, alias="GITHUB_ALLOWED_REPOS")
 
     # Native GitLab Integration (fail-closed disabled by default)
-    gitlab_integration_enabled: bool = Field(
-        default=False, alias="GITLAB_INTEGRATION_ENABLED"
-    )
-    gitlab_access_token: Optional[SecretStr] = Field(
-        default=None, alias="GITLAB_ACCESS_TOKEN"
-    )
-    gitlab_webhook_secret: Optional[SecretStr] = Field(
-        default=None, alias="GITLAB_WEBHOOK_SECRET"
-    )
+    gitlab_integration_enabled: bool = Field(default=False, alias="GITLAB_INTEGRATION_ENABLED")
+    gitlab_access_token: Optional[SecretStr] = Field(default=None, alias="GITLAB_ACCESS_TOKEN")
+    gitlab_webhook_secret: Optional[SecretStr] = Field(default=None, alias="GITLAB_WEBHOOK_SECRET")
     gitlab_api_base_url: str = Field(
         default="https://gitlab.com/api/v4", alias="GITLAB_API_BASE_URL"
     )
@@ -163,15 +148,11 @@ class Settings(BaseSettings):
     auto_pr_max_patch_bytes: int = Field(
         default=200_000, ge=1024, le=1_000_000, alias="AUTO_PR_MAX_PATCH_BYTES"
     )
-    auto_pr_branch_prefix: str = Field(
-        default="code-sarathi/fix", alias="AUTO_PR_BRANCH_PREFIX"
-    )
+    auto_pr_branch_prefix: str = Field(default="code-sarathi/fix", alias="AUTO_PR_BRANCH_PREFIX")
 
     # Vertex AI Model Garden Enterprise Adapter Tuning (opt-in, admin-gated)
     vertex_tuning_enabled: bool = Field(default=False, alias="VERTEX_TUNING_ENABLED")
-    vertex_tuning_gcs_bucket: Optional[str] = Field(
-        default=None, alias="VERTEX_TUNING_GCS_BUCKET"
-    )
+    vertex_tuning_gcs_bucket: Optional[str] = Field(default=None, alias="VERTEX_TUNING_GCS_BUCKET")
     vertex_tuning_max_examples: int = Field(
         default=5000, ge=10, le=50_000, alias="VERTEX_TUNING_MAX_EXAMPLES"
     )
@@ -247,6 +228,6 @@ class Settings(BaseSettings):
             )
 
 
-@lru_cache()
+@lru_cache
 def get_settings() -> Settings:
     return Settings()

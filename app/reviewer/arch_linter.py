@@ -18,7 +18,8 @@ Analyzes code and multi-file diffs to enforce enterprise clean architecture:
 import ast
 import logging
 import re
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Dict, List, Optional, Set, Tuple
+
 from pydantic import BaseModel, Field
 
 from app.reviewer.models import FindingCategory, FindingSeverity, ReviewFinding
@@ -131,7 +132,13 @@ class RepoArchitecturalLinter:
         # Metrics
         layer_count = sum(1 for f in unique_findings if f.rule_id.startswith("ARCH-LAYER"))
         circular_count = sum(1 for f in unique_findings if f.rule_id.startswith("ARCH-CIRCULAR"))
-        anti_pattern_count = sum(1 for f in unique_findings if f.rule_id.startswith("ARCH-ANTI") or f.rule_id.startswith("ARCH-SHARED") or f.rule_id.startswith("ARCH-LEAKY"))
+        anti_pattern_count = sum(
+            1
+            for f in unique_findings
+            if f.rule_id.startswith("ARCH-ANTI")
+            or f.rule_id.startswith("ARCH-SHARED")
+            or f.rule_id.startswith("ARCH-LEAKY")
+        )
 
         # Scoring
         penalty = 0.0
@@ -159,6 +166,7 @@ class RepoArchitecturalLinter:
     def _extract_diff_files(self, diff_text: str) -> Dict[str, str]:
         """Split a unified diff cleanly using diff_utils (handles quoted paths, metadata headers, deletions)."""
         from app.reviewer.diff_utils import extract_target_lines_with_numbers, split_unified_diff
+
         files: Dict[str, str] = {}
         for pf in split_unified_diff(diff_text):
             if pf.is_deleted or not pf.display_path:
@@ -168,7 +176,13 @@ class RepoArchitecturalLinter:
                 files[pf.display_path] = "\n".join(target_lines)
         return files
 
-    _CORE_INFRA_ALLOWLIST = {"config.py", "logging.py", "rate_limiter.py", "settings.py", "telemetry.py"}
+    _CORE_INFRA_ALLOWLIST = {
+        "config.py",
+        "logging.py",
+        "rate_limiter.py",
+        "settings.py",
+        "telemetry.py",
+    }
 
     def _lint_single_file(self, code: str, filename: Optional[str] = None) -> List[ArchFinding]:
         """Lint an individual Python file for boundary violations, leaks, and anti-patterns."""
@@ -188,8 +202,12 @@ class RepoArchitecturalLinter:
             and bool(dir_parts & {"core", "domain", "entities"})
             and basename not in self._CORE_INFRA_ALLOWLIST
         )
-        is_service_layer = not is_test_path and bool(dir_parts & {"services", "service", "use_cases"})
-        is_controller_layer = not is_test_path and bool(dir_parts & {"api", "routers", "controllers", "routes"})
+        is_service_layer = not is_test_path and bool(
+            dir_parts & {"services", "service", "use_cases"}
+        )
+        is_controller_layer = not is_test_path and bool(
+            dir_parts & {"api", "routers", "controllers", "routes"}
+        )
 
         try:
             tree = ast.parse(code)
@@ -217,7 +235,10 @@ class RepoArchitecturalLinter:
 
                         # Core Layer Boundary Rule
                         if is_core_layer:
-                            if any(mod_lower == f or mod_lower.startswith(f + ".") for f in self.FORBIDDEN_CORE_IMPORTS):
+                            if any(
+                                mod_lower == f or mod_lower.startswith(f + ".")
+                                for f in self.FORBIDDEN_CORE_IMPORTS
+                            ):
                                 findings.append(
                                     ArchFinding(
                                         rule_id="ARCH-LAYER-CORE-IMPORT-001",
@@ -233,7 +254,10 @@ class RepoArchitecturalLinter:
 
                         # Service Layer Boundary Rule
                         elif is_service_layer:
-                            if any(mod_lower == f or mod_lower.startswith(f + ".") for f in self.FORBIDDEN_SERVICE_IMPORTS):
+                            if any(
+                                mod_lower == f or mod_lower.startswith(f + ".")
+                                for f in self.FORBIDDEN_SERVICE_IMPORTS
+                            ):
                                 findings.append(
                                     ArchFinding(
                                         rule_id="ARCH-LAYER-SERVICE-WEB-IMPORT-001",
@@ -250,7 +274,11 @@ class RepoArchitecturalLinter:
             # 2. Check for God Object / Bloated Class Anti-Pattern
             for node in ast.walk(tree):
                 if isinstance(node, ast.ClassDef):
-                    method_count = sum(1 for item in node.body if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)))
+                    method_count = sum(
+                        1
+                        for item in node.body
+                        if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
+                    )
                     if method_count >= 20:
                         findings.append(
                             ArchFinding(
@@ -268,7 +296,9 @@ class RepoArchitecturalLinter:
             # 3. Check for Unsynchronized Module-Level Mutable State (Assign AND AnnAssign)
             module_mutables: Set[str] = set()
             for stmt in tree.body:
-                if isinstance(stmt, ast.Assign) and isinstance(stmt.value, (ast.Dict, ast.List, ast.Set)):
+                if isinstance(stmt, ast.Assign) and isinstance(
+                    stmt.value, (ast.Dict, ast.List, ast.Set)
+                ):
                     for target in stmt.targets:
                         if isinstance(target, ast.Name):
                             module_mutables.add(target.id)
@@ -284,12 +314,29 @@ class RepoArchitecturalLinter:
                 for node in ast.walk(tree):
                     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                         for inner in ast.walk(node):
-                            if isinstance(inner, ast.Call) and isinstance(inner.func, ast.Attribute):
-                                if isinstance(inner.func.value, ast.Name) and inner.func.value.id in module_mutables:
-                                    if inner.func.attr in ("append", "extend", "insert", "update", "add", "pop", "clear"):
+                            if isinstance(inner, ast.Call) and isinstance(
+                                inner.func, ast.Attribute
+                            ):
+                                if (
+                                    isinstance(inner.func.value, ast.Name)
+                                    and inner.func.value.id in module_mutables
+                                ):
+                                    if inner.func.attr in (
+                                        "append",
+                                        "extend",
+                                        "insert",
+                                        "update",
+                                        "add",
+                                        "pop",
+                                        "clear",
+                                    ):
                                         var_name = inner.func.value.id
                                         lineno = getattr(inner, "lineno", node.lineno)
-                                        snippet = lines[lineno - 1].strip() if 1 <= lineno <= len(lines) else ""
+                                        snippet = (
+                                            lines[lineno - 1].strip()
+                                            if 1 <= lineno <= len(lines)
+                                            else ""
+                                        )
                                         findings.append(
                                             ArchFinding(
                                                 rule_id="ARCH-SHARED-MUTABLE-STATE-001",
@@ -310,7 +357,10 @@ class RepoArchitecturalLinter:
                 if m:
                     mod = m.group(1)
                     mod_lower = mod.lower()
-                    if is_core_layer and any(mod_lower == f or mod_lower.startswith(f + ".") for f in self.FORBIDDEN_CORE_IMPORTS):
+                    if is_core_layer and any(
+                        mod_lower == f or mod_lower.startswith(f + ".")
+                        for f in self.FORBIDDEN_CORE_IMPORTS
+                    ):
                         findings.append(
                             ArchFinding(
                                 rule_id="ARCH-LAYER-CORE-IMPORT-001",
@@ -323,7 +373,10 @@ class RepoArchitecturalLinter:
                                 suggested_fix="Decouple domain logic from outer delivery layers. Inject dependencies via interfaces / abstract base classes.",
                             )
                         )
-                    elif is_service_layer and any(mod_lower == f or mod_lower.startswith(f + ".") for f in self.FORBIDDEN_SERVICE_IMPORTS):
+                    elif is_service_layer and any(
+                        mod_lower == f or mod_lower.startswith(f + ".")
+                        for f in self.FORBIDDEN_SERVICE_IMPORTS
+                    ):
                         findings.append(
                             ArchFinding(
                                 rule_id="ARCH-LAYER-SERVICE-WEB-IMPORT-001",
@@ -426,7 +479,6 @@ class RepoArchitecturalLinter:
         for comp in sccs[:20]:
             comp_set = set(comp)
             start = min(comp)
-            cycle_nodes: List[str] = [start]
             visited_local: Set[str] = {start}
             # Iterative BFS/DFS to find shortest cycle back to `start` within this SCC
             queue: List[Tuple[str, List[str]]] = [(start, [start])]
@@ -465,8 +517,7 @@ class RepoArchitecturalLinter:
     def _normalize_mod_name(self, path_or_mod: str) -> str:
         """Convert file path or import string to normalized module dot path."""
         p = path_or_mod.replace("\\", "/").strip()
-        if p.endswith(".py"):
-            p = p[:-3]
+        p = p.removesuffix(".py")
         p = re.sub(r"^app/", "app.", p)
         p = p.replace("/", ".")
         return p

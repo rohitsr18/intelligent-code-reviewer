@@ -13,9 +13,7 @@ from app.tuning.models import (
     EvaluationGateResult,
 )
 
-_ENDPOINT_MODEL_RE = re.compile(
-    r"^projects/[A-Za-z0-9-]+/locations/[a-z0-9-]+/endpoints/[0-9]+\Z"
-)
+_ENDPOINT_MODEL_RE = re.compile(r"^projects/[A-Za-z0-9-]+/locations/[a-z0-9-]+/endpoints/[0-9]+\Z")
 
 
 def evaluate_adapter_metrics(
@@ -57,7 +55,10 @@ class AdapterRegistry:
 
     def register(self, record: EnterpriseAdapterRecord) -> EnterpriseAdapterRecord:
         with self._lock:
-            if len(self._adapters) >= self._max_adapters and record.adapter_id not in self._adapters:
+            if (
+                len(self._adapters) >= self._max_adapters
+                and record.adapter_id not in self._adapters
+            ):
                 raise ValueError("Adapter registry capacity reached")
             self._adapters[record.adapter_id] = record
             return record
@@ -89,9 +90,7 @@ class AdapterRegistry:
             rec.updated_at = datetime.now(timezone.utc)
             return rec.model_copy(deep=True)
 
-    def promote(
-        self, adapter_id: str, *, approver_user_id: str
-    ) -> EnterpriseAdapterRecord:
+    def promote(self, adapter_id: str, *, approver_user_id: str) -> EnterpriseAdapterRecord:
         with self._lock:
             rec = self._adapters.get(adapter_id)
             if not rec:
@@ -107,7 +106,9 @@ class AdapterRegistry:
             if not rec.vertex_endpoint_model or not _ENDPOINT_MODEL_RE.fullmatch(
                 rec.vertex_endpoint_model
             ):
-                raise ValueError("Adapter is missing a valid Vertex AI endpoint model resource name")
+                raise ValueError(
+                    "Adapter is missing a valid Vertex AI endpoint model resource name"
+                )
 
             scope = self._scope_key(rec.sdk_domain, rec.language)
             prev_id = self._active_by_scope.get(scope)
@@ -143,9 +144,7 @@ class AdapterRegistry:
                         self._active_by_scope[scope] = prev_id
             return rec.model_copy(deep=True)
 
-    def get_active_endpoint_model(
-        self, *, sdk_domain: str, language: str
-    ) -> Optional[str]:
+    def get_active_endpoint_model(self, *, sdk_domain: str, language: str) -> Optional[str]:
         """Returns active Vertex endpoint resource name strictly if promoted and valid; else None."""
         scope = self._scope_key(sdk_domain, language)
         with self._lock:

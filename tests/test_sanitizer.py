@@ -30,7 +30,10 @@ def test_github_token_redaction(sanitizer: CodeSanitizer):
     result = sanitizer.sanitize(raw_code)
     assert result.has_secrets is True
     assert "ghp_1111" not in result.sanitized_code
-    assert any("GITHUB_TOKEN" in r.secret_type or "ASSIGNED_CREDENTIAL" in r.secret_type for r in result.redactions)
+    assert any(
+        "GITHUB_TOKEN" in r.secret_type or "ASSIGNED_CREDENTIAL" in r.secret_type
+        for r in result.redactions
+    )
 
 
 def test_private_key_redaction(sanitizer: CodeSanitizer):
@@ -52,7 +55,10 @@ def test_database_uri_password_redaction(sanitizer: CodeSanitizer):
     assert result.has_secrets is True
     assert "super_secret_pass_123" not in result.sanitized_code
     assert "<REDACTED_DB_PWD:1>" in result.sanitized_code
-    assert 'DB_URI = "postgres://admin:<REDACTED_DB_PWD:1>@db.prod.internal:5432/main"' == result.sanitized_code
+    assert (
+        'DB_URI = "postgres://admin:<REDACTED_DB_PWD:1>@db.prod.internal:5432/main"'
+        == result.sanitized_code
+    )
 
 
 def test_assigned_password_redaction(sanitizer: CodeSanitizer):
@@ -143,7 +149,7 @@ def test_unquoted_env_yaml_and_hex_secrets_redacted(sanitizer: CodeSanitizer):
         "DB_PASSWORD=SuperSecretUnquotedPass123\n"
         "export API_KEY=sk-proj-1234567890abcdefghijklmnop\n"
         'HMAC_KEY = "a3f5c8e1d9b20476521489abcdef0123456789abcdef0123456789abcdef0123"\n'
-        'Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload123456.sig123456\n'
+        "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload123456.sig123456\n"
         'ANTHROPIC_KEY = "sk-ant-api03-1234567890abcdefghijklmnop"\n'
         f'STRIPE_KEY = "{fake_stripe}"\n'
         'SENDGRID_KEY = "SG.abcdefghijklmnop.1234567890abcdefghij"\n'
@@ -199,6 +205,7 @@ def test_line_numbers_preserved_after_multiline_private_key(sanitizer: CodeSanit
 def test_safe_json_formatter_redacts_messages_labels_and_exceptions():
     import json
     import logging
+
     from app.core.logging import SafeJsonFormatter
 
     fmt = SafeJsonFormatter()
@@ -207,7 +214,7 @@ def test_safe_json_formatter_redacts_messages_labels_and_exceptions():
         level=logging.ERROR,
         pathname=__file__,
         lineno=10,
-        msg='Failed auth with AKIAIOSFODNN7EXAMPLE',
+        msg="Failed auth with AKIAIOSFODNN7EXAMPLE",
         args=(),
         exc_info=None,
     )
@@ -219,7 +226,7 @@ def test_safe_json_formatter_redacts_messages_labels_and_exceptions():
 
 
 def test_csv_parser_blocks_prompt_injection_and_sanitizes_secrets():
-    from app.analytics.csv_parser import parse_rules_csv, neutralize_csv_cell
+    from app.analytics.csv_parser import neutralize_csv_cell, parse_rules_csv
 
     csv_text = (
         "rule_id,title,language,category,severity,pattern_or_anti_pattern,guidance,tags\n"
@@ -252,6 +259,7 @@ def test_prompts_wrap_and_escape_untrusted_metadata_and_rules():
 
 def test_zero_raw_secret_leak_across_sast_and_review_submit():
     from fastapi.testclient import TestClient
+
     from app.main import app
 
     client = TestClient(app)
@@ -323,7 +331,7 @@ def test_sanitizer_diff_prefix_hash_dollar_and_redacted_bypass_fixes(sanitizer: 
         f"{pgp_block}\n"
         '"api-key": "hyphenKeySecretValue123"\n'
         'Authorization: Digest username="alice", response="abcdef0123456789"\n'
-        'Authorization: ApiKey my_api_secret_token_value\n'
+        "Authorization: ApiKey my_api_secret_token_value\n"
         '{"tok":"x7K9mP2qR5vW8zB4nL6jT1cF3hD0yN","note":"ok"}\n'
         "ipv6 = 2001:db8::1:2:3:4\n"
         "local_phone = 415-555-0199\n"
@@ -348,4 +356,3 @@ def test_sanitizer_diff_prefix_hash_dollar_and_redacted_bypass_fixes(sanitizer: 
     # Genuine env-var placeholder and timestamp remain untouched
     assert "$MY_API_KEY" in res.sanitized_code
     assert "12:34:56" in res.sanitized_code
-

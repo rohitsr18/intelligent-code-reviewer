@@ -4,6 +4,8 @@ from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import HTTPException
 from httpx import AsyncClient
 
@@ -13,8 +15,6 @@ from app.integrations.github_client import GitHubAppClient
 from app.integrations.gitlab_client import GitLabClient
 from app.reviewer.diff_utils import split_unified_diff, unquote_git_path
 from app.reviewer.engine import GeminiReviewEngine
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
 
 
 def _ephemeral_rsa_pem() -> str:
@@ -104,7 +104,9 @@ async def test_network_gemini_offline_fallback_and_iap_outage_handling():
     engine = GeminiReviewEngine()
     engine._get_client = MagicMock(return_value=None)
     before_keys = set(engine.cache._cache.keys())
-    res = await engine.analyze("def f(x): return eval(x)", language="python", filename="compat_offline.py")
+    res = await engine.analyze(
+        "def f(x): return eval(x)", language="python", filename="compat_offline.py"
+    )
     assert res.is_fallback is True
     assert set(engine.cache._cache.keys()) == before_keys
 

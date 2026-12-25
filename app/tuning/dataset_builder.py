@@ -92,9 +92,7 @@ def build_tuning_dataset(
             continue
 
         dedup_key = hashlib.sha256(
-            f"{ex.sdk_name.strip().lower()}\0{ex.language.strip().lower()}\0{san_in.sanitized_code.strip()}".encode(
-                "utf-8"
-            )
+            f"{ex.sdk_name.strip().lower()}\0{ex.language.strip().lower()}\0{san_in.sanitized_code.strip()}".encode()
         ).hexdigest()
         if dedup_key in seen_hashes:
             rejection_reasons.append(f"Example {idx}: duplicate example skipped")
@@ -105,7 +103,7 @@ def build_tuning_dataset(
             f"SDK: {ex.sdk_name.strip()}\n"
             f"Language: {ex.language.strip().lower()}\n"
             f"Review the following code strictly using enterprise SDK conventions:\n"
-            f"<untrusted_source_code language=\"{ex.language.strip().lower()}\">\n"
+            f'<untrusted_source_code language="{ex.language.strip().lower()}">\n'
             f"{san_in.sanitized_code}\n"
             f"</untrusted_source_code>"
         )

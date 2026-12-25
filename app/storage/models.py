@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
-from typing import List, Optional, Dict, Any
+from typing import Any, Dict, List, Optional
+
 from pydantic import BaseModel, Field, field_validator
 
 
@@ -91,6 +92,7 @@ class CreateSessionRequest(BaseModel):
     @classmethod
     def validate_session_language(cls, v: str) -> str:
         from app.api.v1.models import SUPPORTED_LANGUAGES
+
         lang = v.strip().lower()
         if lang == "auto" or lang not in SUPPORTED_LANGUAGES:
             raise ValueError("Unsupported session language")

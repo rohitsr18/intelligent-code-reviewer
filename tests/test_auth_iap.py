@@ -1,13 +1,16 @@
 import base64
 import json
 import time
+from typing import Optional
 from unittest.mock import MagicMock
+
 import httpx
 import pytest
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 from fastapi import HTTPException
+
 from app.auth import iap
 from app.auth.iap import (
     IAP_ISSUER,
@@ -93,7 +96,7 @@ def make_token(
     iat_offset: int = -5,
     issuer: str = IAP_ISSUER,
     alg: str = "ES256",
-    extra_claims: dict = None,
+    extra_claims: Optional[dict] = None,
 ) -> str:
     now = int(time.time())
     payload = {

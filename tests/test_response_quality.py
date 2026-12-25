@@ -1,15 +1,14 @@
 import pytest
+
+from app.reviewer.batch_engine import BatchReviewEngine, FileDiffUnit
+from app.reviewer.engine import MockReviewEngine, canonicalize_review_result
 from app.reviewer.models import (
     FindingCategory,
     FindingSeverity,
-    ReviewFinding,
-    ReviewVerdict,
     ReviewAnalysisResult,
-    GrowthTip,
+    ReviewFinding,
 )
-from app.reviewer.engine import MockReviewEngine, canonicalize_review_result
 from app.reviewer.prompts import SYSTEM_INSTRUCTION
-from app.reviewer.batch_engine import BatchReviewEngine, FileDiffUnit
 
 
 def test_system_instruction_quality_guidelines():

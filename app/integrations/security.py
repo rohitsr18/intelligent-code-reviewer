@@ -44,9 +44,7 @@ def verify_github_webhook_signature(
     provided = header[7:].lower()
     if not _HEX64_RE.fullmatch(provided):
         return False
-    expected = hmac.new(
-        secret.encode("utf-8"), bytes(raw_body), hashlib.sha256
-    ).hexdigest()
+    expected = hmac.new(secret.encode("utf-8"), bytes(raw_body), hashlib.sha256).hexdigest()
     return hmac.compare_digest(expected, provided)
 
 
@@ -141,9 +139,7 @@ def generate_github_app_jwt(
     if not private_key_pem or not private_key_pem.strip():
         raise ValueError("GitHub App private key PEM is required")
 
-    key = serialization.load_pem_private_key(
-        private_key_pem.encode("utf-8"), password=None
-    )
+    key = serialization.load_pem_private_key(private_key_pem.encode("utf-8"), password=None)
     if not isinstance(key, rsa.RSAPrivateKey):
         raise ValueError("GitHub App private key must be an RSA key for RS256 signing")
 
@@ -184,7 +180,7 @@ class DeliveryReplayGuard:
         with self._lock:
             cutoff = now - self._ttl_seconds
             while self._seen:
-                oldest_k, oldest_ts = next(iter(self._seen.items()))
+                _oldest_k, oldest_ts = next(iter(self._seen.items()))
                 if oldest_ts < cutoff:
                     self._seen.popitem(last=False)
                 else:
@@ -288,7 +284,10 @@ def format_inline_comment_body(finding: ReviewFinding) -> str:
     parts.extend(["", "*Advisory automated comment by Code Sarathi — human review required.*"])
     body = "\n".join(parts)
     if len(body) > _MAX_INLINE_BODY_CHARS:
-        body = body[: _MAX_INLINE_BODY_CHARS - 60] + "\n\n*(Comment truncated to fit provider limits.)*"
+        body = (
+            body[: _MAX_INLINE_BODY_CHARS - 60]
+            + "\n\n*(Comment truncated to fit provider limits.)*"
+        )
     return body
 
 
@@ -310,37 +309,47 @@ def format_summary_body(
         _escape_md_text(result.summary),
     ]
     if redactions_count > 0:
-        lines.extend([
-            "",
-            f"> [!CAUTION]",
-            f"> Pre-LLM DLP masked **{redactions_count}** sensitive pattern match(es) before AI review. Rotate any exposed credentials.",
-        ])
+        lines.extend(
+            [
+                "",
+                "> [!CAUTION]",
+                f"> Pre-LLM DLP masked **{redactions_count}** sensitive pattern match(es) before AI review. Rotate any exposed credentials.",
+            ]
+        )
     if result.is_fallback:
-        lines.extend([
-            "",
-            "> [!WARNING]",
-            "> Upstream AI was unavailable; deterministic local fallback checks were used.",
-        ])
+        lines.extend(
+            [
+                "",
+                "> [!WARNING]",
+                "> Upstream AI was unavailable; deterministic local fallback checks were used.",
+            ]
+        )
     if result.is_truncated:
-        lines.extend([
-            "",
-            "> [!WARNING]",
-            "> Output reached token limits and may be incomplete.",
-        ])
+        lines.extend(
+            [
+                "",
+                "> [!WARNING]",
+                "> Output reached token limits and may be incomplete.",
+            ]
+        )
     if supply_chain_warnings:
         lines.extend(["", "> [!WARNING]", "> **Lockfile Supply-Chain Warnings:**"])
         for warn in supply_chain_warnings[:10]:
             lines.append(f"> - {_single_line(warn)}")
     if unmapped_count > 0:
-        lines.extend([
+        lines.extend(
+            [
+                "",
+                f"*{unmapped_count} additional finding(s) did not map to a newly added hunk line and are noted in the full workbench report.*",
+            ]
+        )
+    lines.extend(
+        [
             "",
-            f"*{unmapped_count} additional finding(s) did not map to a newly added hunk line and are noted in the full workbench report.*",
-        ])
-    lines.extend([
-        "",
-        "---",
-        "*Automated advisory feedback only — Code Sarathi never auto-approves or auto-merges PRs.*",
-    ])
+            "---",
+            "*Automated advisory feedback only — Code Sarathi never auto-approves or auto-merges PRs.*",
+        ]
+    )
     body = "\n".join(lines)
     if len(body) > _MAX_GH_SUMMARY_CHARS:
         body = body[: _MAX_GH_SUMMARY_CHARS - 60] + "\n\n*(Summary truncated.)*"

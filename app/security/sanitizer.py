@@ -2,6 +2,7 @@ import ipaddress
 import math
 import re
 from typing import Dict, List, Optional, Tuple
+
 from app.security.models import (
     RedactedSecret,
     SanitizationResult,
@@ -51,12 +52,8 @@ _NON_SECRET_PLACEHOLDER_PREFIXES = (
 _EXACT_REDACTION_TOKEN_RE = re.compile(
     r"^<REDACTED_(?:SECRET|DB_PWD|CREDENTIAL|PII)(?::[A-Z0-9_]+)*:\d+>$"
 )
-_SAFE_REDACTED_URI_RE = re.compile(
-    r"://[^/\s:@]*:<REDACTED_DB_PWD:\d+>@"
-)
-_ENV_VAR_PLACEHOLDER_RE = re.compile(
-    r"^(?:\$[A-Za-z_][A-Za-z0-9_]*|\$\{[A-Za-z0-9_.:-]+\})$"
-)
+_SAFE_REDACTED_URI_RE = re.compile(r"://[^/\s:@]*:<REDACTED_DB_PWD:\d+>@")
+_ENV_VAR_PLACEHOLDER_RE = re.compile(r"^(?:\$[A-Za-z_][A-Za-z0-9_]*|\$\{[A-Za-z0-9_.:-]+\})$")
 _KEY_NAME_RE = re.compile(
     r"(?i)(?:password|passwd|pwd|secret|api[-_]?key|apikey|access[-_]?key|auth[-_]?key|"
     r"private[-_]?key|signing[-_]?key|encryption[-_]?key|client[-_]?secret|token|"
@@ -92,7 +89,10 @@ def _is_placeholder(val: str) -> bool:
     if stripped.lower() in _NON_SECRET_LITERALS:
         return True
     upper = stripped.upper()
-    if any(stripped.startswith(p) or upper.startswith(p.upper()) for p in _NON_SECRET_PLACEHOLDER_PREFIXES):
+    if any(
+        stripped.startswith(p) or upper.startswith(p.upper())
+        for p in _NON_SECRET_PLACEHOLDER_PREFIXES
+    ):
         return True
     return False
 
@@ -161,7 +161,9 @@ class CodeSanitizer:
             ),
             (
                 "OPENAI_API_KEY",
-                re.compile(r"(?<![A-Za-z0-9])(sk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{20,})(?![A-Za-z0-9])"),
+                re.compile(
+                    r"(?<![A-Za-z0-9])(sk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{20,})(?![A-Za-z0-9])"
+                ),
                 SecuritySeverity.CRITICAL,
             ),
             (
@@ -171,12 +173,16 @@ class CodeSanitizer:
             ),
             (
                 "STRIPE_KEY",
-                re.compile(r"(?<![A-Za-z0-9])((?:sk|rk)_(?:live|test)_[0-9A-Za-z]{20,}|whsec_[0-9A-Za-z]{20,})(?![A-Za-z0-9])"),
+                re.compile(
+                    r"(?<![A-Za-z0-9])((?:sk|rk)_(?:live|test)_[0-9A-Za-z]{20,}|whsec_[0-9A-Za-z]{20,})(?![A-Za-z0-9])"
+                ),
                 SecuritySeverity.CRITICAL,
             ),
             (
                 "SENDGRID_KEY",
-                re.compile(r"(?<![A-Za-z0-9])(SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,})(?![A-Za-z0-9])"),
+                re.compile(
+                    r"(?<![A-Za-z0-9])(SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,})(?![A-Za-z0-9])"
+                ),
                 SecuritySeverity.CRITICAL,
             ),
             (
@@ -257,19 +263,13 @@ class CodeSanitizer:
             r"""(?im)(?:^([+-]?[ \t]*(?:export[ \t]+|ENV[ \t]+)?)|(?<=[ \t]))([A-Za-z0-9_-]{1,64})([ \t]*[:=][ \t]*)(?!["'`])([^\s;"'<>]{6,})"""
         )
 
-        self._email_pattern = re.compile(
-            r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"
-        )
+        self._email_pattern = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
         self._ipv4_pattern = re.compile(
             r"\b(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\b"
         )
         # Candidate IPv6 tokens validated via ipaddress.IPv6Address (catches compressed multi-group forms)
-        self._ipv6_pattern = re.compile(
-            r"(?<![A-Za-z0-9:.])([0-9a-fA-F:]{2,39})(?![A-Za-z0-9:.])"
-        )
-        self._ssn_pattern = re.compile(
-            r"\b(?!000|666|9\d\d)\d{3}-(?!00)\d{2}-(?!0000)\d{4}\b"
-        )
+        self._ipv6_pattern = re.compile(r"(?<![A-Za-z0-9:.])([0-9a-fA-F:]{2,39})(?![A-Za-z0-9:.])")
+        self._ssn_pattern = re.compile(r"\b(?!000|666|9\d\d)\d{3}-(?!00)\d{2}-(?!0000)\d{4}\b")
         self._cc_pattern = re.compile(r"\b(?:\d[ -]*?){13,19}\b")
         self._phone_pattern = re.compile(
             r"(?<!\w)(?:\+(?:[1-9]\d{0,2})[-. \t]?\(?\d{2,4}\)?[-. \t]?\d{3,4}[-. \t]?\d{3,4}|\(\d{3}\)[ \t.-]?\d{3}[-. \t]\d{4}|\d{3}[-.]\d{3}[-.]\d{4})(?!\w)"
@@ -364,9 +364,7 @@ class CodeSanitizer:
 
             rep_nls = replacement.count("\n")
             for offset in range(rep_nls):
-                new_line_map.append(
-                    line_map[min(cur_line + offset, len(line_map) - 1)]
-                )
+                new_line_map.append(line_map[min(cur_line + offset, len(line_map) - 1)])
 
             cur_line += matched_text.count("\n")
             last_idx = match.end()
@@ -415,7 +413,9 @@ class CodeSanitizer:
             # 1b. Provider-specific named secret signatures
             for secret_type, pattern, severity in self._secret_patterns:
 
-                def _replace_named(match: re.Match, orig_line: int, st=secret_type, sv=severity) -> str:
+                def _replace_named(
+                    match: re.Match, orig_line: int, st=secret_type, sv=severity
+                ) -> str:
                     nonlocal has_secrets
                     if _EXACT_REDACTION_TOKEN_RE.fullmatch(match.group(0)):
                         return match.group(0)
@@ -645,7 +645,12 @@ class CodeSanitizer:
             def _replace_ip(match: re.Match, orig_line: int) -> str:
                 nonlocal has_pii
                 ip = match.group(0)
-                if ip.startswith("127.") or ip in ("0.0.0.0", "255.255.255.255", "1.1.1.1", "8.8.8.8"):
+                if ip.startswith("127.") or ip in (
+                    "0.0.0.0",
+                    "255.255.255.255",
+                    "1.1.1.1",
+                    "8.8.8.8",
+                ):
                     return ip
                 has_pii = True
                 token = next_token("REDACTED_PII", "IP")
@@ -711,6 +716,7 @@ def redact_snippet(text: Optional[str]) -> Optional[str]:
         return text
     try:
         from app.core.config import get_settings
+
         threshold = float(get_settings().entropy_threshold)
     except Exception:
         threshold = 4.5
