@@ -42,7 +42,7 @@ def test_format_markdown_pr_comment_clean():
         },
     }
     comment = format_markdown_pr_comment(clean_data)
-    assert "## 🤖 24/7 Intelligent Code Reviewer Report" in comment
+    assert "## 🤖 Code Sarathi Review Report" in comment
     assert "**Quality Score:** 🟢 **`95/100`**" in comment
     assert "✅ No Critical Defects Found" in comment
     assert "Type Safety" in comment
@@ -150,4 +150,38 @@ def test_main_cli_execution_fails_on_critical_diff():
         with patch("sys.argv", ["pr_review_bot.py", "--mode=local", "--service-url="]):
             code = main()
             assert code == 1
+
+
+def test_pr_bot_sanitizes_remote_payload_and_neutralizes_injection():
+    secret = "AKIAIOSFODNN7EXAMPLE"
+    captured = {}
+
+    mock_resp = MagicMock()
+    mock_resp.status_code = 201
+    mock_resp.json.return_value = {"review_id": "r1"}
+
+    def fake_post(url, json=None, headers=None):
+        captured["json"] = json
+        captured["headers"] = headers
+        return mock_resp
+
+    with patch("httpx.Client.post", side_effect=fake_post):
+        analyze_diff_remotely("https://reviewer.example.org", f'k="{secret}"', "python", "repo")
+    assert secret not in captured["json"]["code"]
+    assert "X-Goog-Authenticated-User-Email" not in captured["headers"]
+
+    # Block javascript: URI and escape HTML/script in PR markdown comment
+    evil_comment = format_markdown_pr_comment({
+        "analysis": {
+            "overall_score": 50,
+            "summary": "<script>alert(1)</script>",
+            "findings": [],
+            "growth_tips": [{"topic": "x", "advice": "y", "learning_resource": "javascript:alert(1)"}],
+        }
+    })
+    assert "<script>" not in evil_comment
+    assert "javascript:" not in evil_comment
+
+    # Git option injection rejected
+    assert get_git_diff(base_ref="--output=/tmp/pwn") == ""
 

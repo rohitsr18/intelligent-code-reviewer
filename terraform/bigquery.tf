@@ -3,7 +3,7 @@ resource "google_bigquery_dataset" "analytics" {
   friendly_name               = "Code Reviewer Analytics"
   description                 = "Contains historical rules, partitioned review events, and Looker Studio views"
   location                    = var.region
-  default_table_expiration_ms = null
+  default_partition_expiration_ms = var.telemetry_retention_days * 86400000
 
   depends_on = [google_project_service.enabled_apis]
 }
@@ -12,7 +12,7 @@ resource "google_bigquery_dataset" "analytics" {
 resource "google_bigquery_table" "historical_rules" {
   dataset_id          = google_bigquery_dataset.analytics.dataset_id
   table_id            = "historical_rules"
-  deletion_protection = false
+  deletion_protection = var.deletion_protection
 
   schema = jsonencode([
     { name = "rule_id", type = "STRING", mode = "REQUIRED" },
@@ -33,11 +33,12 @@ resource "google_bigquery_table" "historical_rules" {
 resource "google_bigquery_table" "review_events" {
   dataset_id          = google_bigquery_dataset.analytics.dataset_id
   table_id            = "review_events"
-  deletion_protection = false
+  deletion_protection = var.deletion_protection
 
   time_partitioning {
-    type  = "DAY"
-    field = "timestamp"
+    type          = "DAY"
+    field         = "timestamp"
+    expiration_ms = var.telemetry_retention_days * 86400000
   }
 
   clustering = ["user_id", "language"]
@@ -62,6 +63,7 @@ resource "google_bigquery_table" "review_events" {
     { name = "model_used", type = "STRING", mode = "NULLABLE" },
     { name = "evaluation_latency_ms", type = "FLOAT", mode = "NULLABLE" },
     { name = "rules_applied_count", type = "INTEGER", mode = "NULLABLE" },
+    { name = "matched_rule_ids", type = "STRING", mode = "REPEATED" },
     { name = "review_status", type = "STRING", mode = "NULLABLE" }
   ])
 }
@@ -70,7 +72,7 @@ resource "google_bigquery_table" "review_events" {
 resource "google_bigquery_table" "vw_developer_scorecard" {
   dataset_id          = google_bigquery_dataset.analytics.dataset_id
   table_id            = "vw_developer_scorecard"
-  deletion_protection = false
+  deletion_protection = var.deletion_protection
 
   view {
     query          = replace(replace(file("${path.module}/../sql/views/vw_developer_scorecard.sql"), "{{project_id}}", var.project_id), "{{dataset_id}}", var.bq_dataset_id)
@@ -84,7 +86,7 @@ resource "google_bigquery_table" "vw_developer_scorecard" {
 resource "google_bigquery_table" "vw_code_quality_trends" {
   dataset_id          = google_bigquery_dataset.analytics.dataset_id
   table_id            = "vw_code_quality_trends"
-  deletion_protection = false
+  deletion_protection = var.deletion_protection
 
   view {
     query          = replace(replace(file("${path.module}/../sql/views/vw_code_quality_trends.sql"), "{{project_id}}", var.project_id), "{{dataset_id}}", var.bq_dataset_id)
@@ -98,7 +100,7 @@ resource "google_bigquery_table" "vw_code_quality_trends" {
 resource "google_bigquery_table" "vw_recurring_anti_patterns" {
   dataset_id          = google_bigquery_dataset.analytics.dataset_id
   table_id            = "vw_recurring_anti_patterns"
-  deletion_protection = false
+  deletion_protection = var.deletion_protection
 
   view {
     query          = replace(replace(file("${path.module}/../sql/views/vw_recurring_anti_patterns.sql"), "{{project_id}}", var.project_id), "{{dataset_id}}", var.bq_dataset_id)
@@ -107,4 +109,3 @@ resource "google_bigquery_table" "vw_recurring_anti_patterns" {
 
   depends_on = [google_bigquery_table.review_events, google_bigquery_table.historical_rules]
 }
-

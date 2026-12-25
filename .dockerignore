@@ -1,4 +1,5 @@
 .git
+.github
 .venv
 venv
 __pycache__
@@ -14,4 +15,10 @@ htmlcov
 service_account.json
 credentials/
 tests/
-
+docs/
+terraform/
+scripts/
+sql/
+*.md
+*.jpg
+*.svg

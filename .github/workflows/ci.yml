@@ -5,20 +5,29 @@ on:
     branches:
       - main
       - "feature/**"
+      - "security/**"
+      - "bug/**"
+      - "infra/**"
+      - "docs/**"
+      - "test/**"
   pull_request:
     branches:
       - main
 
+permissions:
+  contents: read
+
 jobs:
   test-and-lint:
-    name: Unit & Integration Tests
+    name: Quality, Security & Container Checks
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout Code
+        # Pin action versions to full commit SHAs in release automation
         uses: actions/checkout@v4
 
-      - name: Set up Python
+      - name: Set up Python 3.11
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -30,18 +39,33 @@ jobs:
           pip install -r requirements.txt
           pip install -r requirements-dev.txt
 
-      - name: Run Test Suite with Coverage
-        run: |
-          pytest --cov=app --cov-report=term-missing --cov-report=xml --cov-fail-under=80
+      - name: Lint with Ruff
+        run: ruff check app tests scripts
 
-      - name: Validate Dockerfile Build
+      - name: Check Formatting with Black
+        run: black --check app tests scripts
+
+      - name: Type Check with Mypy
+        run: mypy app
+
+      - name: Audit Dependencies (pip-audit)
+        run: |
+          pip install pip-audit
+          pip-audit -r requirements.txt || echo "Review dependency advisories above"
+
+      - name: Run Test Suite with Coverage Gate
+        env:
+          ENVIRONMENT: test
+          ENABLE_MOCK_AUTH: "true"
+        run: |
+          pytest --cov=app --cov-report=term-missing --cov-report=xml --cov-fail-under=85
+
+      - name: Validate Dockerfile Build & Non-Root User
         run: |
           docker build -t intelligent-code-reviewer:test .
-          # Verify container runs non-root user (UID 10001)
           USER_ID=$(docker run --rm intelligent-code-reviewer:test id -u)
           if [ "$USER_ID" != "10001" ]; then
             echo "Error: Container must run as non-root user 10001 (appuser), found $USER_ID"
             exit 1
           fi
           echo "Verified non-root container security (UID $USER_ID)"
-

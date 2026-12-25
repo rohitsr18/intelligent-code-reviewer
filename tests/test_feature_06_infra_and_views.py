@@ -106,3 +106,31 @@ def test_docs_integrity():
     assert os.path.isfile(looker_doc)
     assert os.path.isfile(deploy_doc)
 
+
+def test_terraform_and_cicd_security_hardening():
+    with open("terraform/main.tf", "r", encoding="utf-8") as f:
+        tf_main = f.read()
+    assert "locals.services" not in tf_main
+    assert "local.services" in tf_main
+
+    with open("terraform/firestore.tf", "r", encoding="utf-8") as f:
+        tf_fs = f.read()
+    assert "DELETE_PROTECTION_ENABLED" in tf_fs
+
+    with open(".github/workflows/cd.yml", "r", encoding="utf-8") as f:
+        cd = f.read()
+    assert "ENVIRONMENT=production" in cd
+    assert "IAP_ENABLED=true" in cd
+    assert "--allow-unauthenticated" not in cd
+    assert "--no-allow-unauthenticated" in cd
+
+    with open("requirements.txt", "r", encoding="utf-8") as f:
+        reqs = f.read()
+    assert "google-genai" in reqs
+    assert "python-jose" not in reqs
+
+    with open(".github/workflows/pr_reviewer.yml", "r", encoding="utf-8") as f:
+        prv = f.read()
+    assert "633952982144" not in prv
+    assert 'PR_BASE_REF: "origin/${{ github.base_ref }}"' in prv
+

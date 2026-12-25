@@ -6,6 +6,11 @@ terraform {
       version = "~> 5.20.0"
     }
   }
+  # Recommended for production state locking:
+  # backend "gcs" {
+  #   bucket = "<YOUR_TF_STATE_BUCKET>"
+  #   prefix = "code-sarathi/prod"
+  # }
 }
 
 provider "google" {
@@ -13,7 +18,6 @@ provider "google" {
   region  = var.region
 }
 
-# Required GCP Services
 locals {
   services = [
     "run.googleapis.com",
@@ -30,9 +34,8 @@ locals {
 }
 
 resource "google_project_service" "enabled_apis" {
-  for_each           = toset(locals.services)
+  for_each           = toset(local.services)
   project            = var.project_id
   service            = each.key
   disable_on_destroy = false
 }
-
