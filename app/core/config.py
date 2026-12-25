@@ -29,7 +29,7 @@ class Settings(BaseSettings):
     allow_api_key_in_prod: bool = Field(default=False, alias="ALLOW_API_KEY_IN_PROD")
     gcp_project_id: str = Field(default="local-dev-project", alias="GCP_PROJECT_ID")
     gcp_location: str = Field(default="us-central1", alias="GCP_LOCATION")
-    gemini_model: str = Field(default="gemini-3.8-flash", alias="GEMINI_MODEL")
+    gemini_model: str = Field(default="gemini-4-neon", alias="GEMINI_MODEL")
 
     @field_validator("gemini_model")
     @classmethod
@@ -37,12 +37,14 @@ class Settings(BaseSettings):
         if v:
             name = v.split("/")[-1].lower().strip()
             valid_bases = (
+                "gemini-4-neon",
+                "gemini-4-carbon",
+                "gemini-4-argon",
                 "gemini-3.8-flash",
                 "gemini-3.6-flash",
                 "gemini-3.5-flash-lite",
-                "gemini-2.5-flash",
                 "gemini-2.5-pro",
-                "gemini-4-argon",
+                "gemini-2.5-flash",
             )
             if not any(
                 re.fullmatch(
@@ -52,9 +54,9 @@ class Settings(BaseSettings):
                 for base in valid_bases
             ):
                 logger.warning(
-                    "Unrecognized GEMINI_MODEL '%s'; falling back to 'gemini-3.8-flash'.", v
+                    "Unrecognized GEMINI_MODEL '%s'; falling back to 'gemini-4-neon'.", v
                 )
-                return "gemini-3.8-flash"
+                return "gemini-4-neon"
         return v
 
     gemini_temperature: float = Field(default=0.0, ge=0.0, le=2.0, alias="GEMINI_TEMPERATURE")
@@ -63,10 +65,30 @@ class Settings(BaseSettings):
         default=16384, ge=256, le=65536, alias="GEMINI_MAX_OUTPUT_TOKENS"
     )
     gemini_thinking_budget: Optional[int] = Field(
-        default=0,
+        default=4096,
         ge=0,
         alias="GEMINI_THINKING_BUDGET",
-        description="Thinking token budget. 0 disables extended reasoning for fast review generation.",
+        description="Thinking token budget. Set 0 to disable extended reasoning for faster reviews.",
+    )
+
+    # Optional external LLM providers (fail-closed disabled in production unless explicitly opted in)
+    openai_api_key: Optional[SecretStr] = Field(default=None, alias="OPENAI_API_KEY")
+    allow_openai_in_prod: bool = Field(default=False, alias="ALLOW_OPENAI_IN_PROD")
+    openai_reasoning_effort: str = Field(default="high", alias="OPENAI_REASONING_EFFORT")
+
+    @field_validator("openai_reasoning_effort")
+    @classmethod
+    def validate_openai_reasoning_effort(cls, v: str) -> str:
+        val = (v or "high").strip().lower()
+        if val not in ("low", "medium", "high", "xhigh", "max"):
+            logger.warning("Unrecognized OPENAI_REASONING_EFFORT '%s'; falling back to 'high'.", v)
+            return "high"
+        return val
+
+    anthropic_api_key: Optional[SecretStr] = Field(default=None, alias="ANTHROPIC_API_KEY")
+    allow_anthropic_in_prod: bool = Field(default=False, alias="ALLOW_ANTHROPIC_IN_PROD")
+    anthropic_max_tokens: int = Field(
+        default=16384, ge=1024, le=64000, alias="ANTHROPIC_MAX_TOKENS"
     )
     review_cache_enabled: bool = Field(default=True, alias="REVIEW_CACHE_ENABLED")
     review_cache_capacity: int = Field(default=512, ge=1, alias="REVIEW_CACHE_CAPACITY")
@@ -220,6 +242,14 @@ class Settings(BaseSettings):
         if self.gemini_api_key and not self.allow_api_key_in_prod:
             errors.append(
                 "GEMINI_API_KEY is forbidden in production without ALLOW_API_KEY_IN_PROD=true; use Vertex AI IAM."
+            )
+        if self.openai_api_key and not self.allow_openai_in_prod:
+            errors.append(
+                "OPENAI_API_KEY is forbidden in production without ALLOW_OPENAI_IN_PROD=true."
+            )
+        if self.anthropic_api_key and not self.allow_anthropic_in_prod:
+            errors.append(
+                "ANTHROPIC_API_KEY is forbidden in production without ALLOW_ANTHROPIC_IN_PROD=true."
             )
 
         if errors:

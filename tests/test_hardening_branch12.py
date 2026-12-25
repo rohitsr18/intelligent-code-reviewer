@@ -22,7 +22,7 @@ def test_config_rejects_insecure_bounds_models_and_prod_defaults(monkeypatch):
     monkeypatch.delenv("RATE_LIMIT_PER_MINUTE", raising=False)
 
     assert Settings().admin_emails == []
-    assert Settings(gemini_model="gemini-2.5-flash-evil").gemini_model == "gemini-3.8-flash"
+    assert Settings(gemini_model="gemini-2.5-flash-evil").gemini_model == "gemini-4-neon"
     assert Settings(gemini_model="gemini-2.5-flash-001").gemini_model == "gemini-2.5-flash-001"
 
     with pytest.raises(ValidationError):

@@ -148,7 +148,7 @@ async def test_gemini_review_engine_with_mocked_genai_client(monkeypatch):
     )
 
     assert result.overall_score == 88
-    assert result.model_used == "gemini-3.8-flash"
+    assert result.model_used == "gemini-4-neon"
     assert len(result.findings) == 1
     assert result.findings[0].category == FindingCategory.PERFORMANCE
     assert mock_client.models.generate_content.called
@@ -196,7 +196,7 @@ def test_gemini_review_engine_client_init_with_api_key(monkeypatch):
 async def test_gemini_review_engine_model_fallback_on_404(monkeypatch):
     """Verify that 404 on primary model triggers fallback to next candidate model."""
     engine = GeminiReviewEngine()
-    engine.settings.gemini_model = "gemini-3.8-flash"
+    monkeypatch.setattr(engine.settings, "gemini_model", "gemini-3.8-flash")
     mock_client = MagicMock()
 
     calls = []
@@ -230,7 +230,7 @@ async def test_gemini_review_engine_model_fallback_on_404(monkeypatch):
     assert "gemini-3.8-flash" in calls
     assert len(calls) >= 2  # Tried primary, then tried fallback model
     assert calls[0] == "gemini-3.8-flash"
-    assert calls[1] == "gemini-3.6-flash"
+    assert calls[1] == "gemini-4-neon"
     for m in calls:
         assert is_valid_gemini_model(m) is True
     # Ensure non-existent model gemini-3.5-pro is NEVER queried
@@ -351,6 +351,9 @@ def test_valid_stable_gemini_model_filter():
     from app.reviewer.engine import is_valid_gemini_model
 
     # Valid and officially released stable models from https://ai.google.dev/gemini-api/docs/models
+    assert is_valid_gemini_model("gemini-4-neon") is True
+    assert is_valid_gemini_model("gemini-4-carbon") is True
+    assert is_valid_gemini_model("gemini-4-argon") is True
     assert is_valid_gemini_model("gemini-3.8-flash") is True
     assert is_valid_gemini_model("gemini-3.6-flash") is True
     assert is_valid_gemini_model("gemini-3.5-flash-lite") is True
@@ -367,33 +370,33 @@ def test_valid_stable_gemini_model_filter():
 
 
 def test_gemini_config_handles_unreleased_models():
-    """Verify Settings defaults invalid/unreleased models safely to gemini-3.8-flash."""
+    """Verify Settings defaults invalid/unreleased models safely to gemini-4-neon."""
     from app.core.config import Settings
 
     # Valid models preserved
-    s1 = Settings(gemini_model="gemini-3.8-flash")
-    assert s1.gemini_model == "gemini-3.8-flash"
+    s1 = Settings(gemini_model="gemini-4-neon")
+    assert s1.gemini_model == "gemini-4-neon"
     s2 = Settings(gemini_model="gemini-3.6-flash")
     assert s2.gemini_model == "gemini-3.6-flash"
     s3 = Settings(gemini_model="gemini-2.5-flash")
     assert s3.gemini_model == "gemini-2.5-flash"
 
-    # Fictitious or unreleased models (e.g. 3.5-pro) automatically fall back to gemini-3.8-flash
+    # Fictitious or unreleased models (e.g. 3.5-pro) automatically fall back to gemini-4-neon
     s_fictitious1 = Settings(gemini_model="gemini-3.5-pro")
-    assert s_fictitious1.gemini_model == "gemini-3.8-flash"
+    assert s_fictitious1.gemini_model == "gemini-4-neon"
 
     s_fictitious2 = Settings(gemini_model="gemini-3.5-flash")
-    assert s_fictitious2.gemini_model == "gemini-3.8-flash"
+    assert s_fictitious2.gemini_model == "gemini-4-neon"
 
 
 @pytest.mark.asyncio
 async def test_gemini_engine_sanitizes_unreleased_models(monkeypatch):
-    """Verify GeminiReviewEngine ignores any forced unreleased model and defaults to gemini-3.8-flash."""
+    """Verify GeminiReviewEngine ignores any forced unreleased model and defaults to gemini-4-neon."""
     from app.reviewer.engine import GeminiReviewEngine
 
     engine = GeminiReviewEngine()
     engine.settings.gemini_api_key = "dummy-key"
-    object.__setattr__(engine.settings, "gemini_model", "gemini-3.5-pro")
+    monkeypatch.setattr(engine.settings, "gemini_model", "gemini-3.5-pro")
 
     mock_client = MagicMock()
     called_models = []
@@ -419,8 +422,8 @@ async def test_gemini_engine_sanitizes_unreleased_models(monkeypatch):
     result = await engine.analyze(code="print('test')", language="python")
 
     assert "gemini-3.5-pro" not in called_models
-    assert called_models[0] == "gemini-3.8-flash"
-    assert result.model_used == "gemini-3.8-flash"
+    assert called_models[0] == "gemini-4-neon"
+    assert result.model_used == "gemini-4-neon"
 
 
 @pytest.mark.asyncio
@@ -429,7 +432,7 @@ async def test_gemini_engine_fast_paths_discovered_working_model(monkeypatch):
     from app.reviewer.engine import GeminiReviewEngine
 
     engine = GeminiReviewEngine()
-    engine.settings.gemini_model = "gemini-3.8-flash"
+    monkeypatch.setattr(engine.settings, "gemini_model", "gemini-3.8-flash")
     mock_client = MagicMock()
 
     calls = []
@@ -454,18 +457,18 @@ async def test_gemini_engine_fast_paths_discovered_working_model(monkeypatch):
     mock_client.models.generate_content.side_effect = mock_generate_content
     monkeypatch.setattr(engine, "_get_client", lambda: mock_client)
 
-    # First request: 3.8-flash fails with 404, falls back to 3.6-flash
+    # First request: 3.8-flash fails with 404, falls back to flagship gemini-4-neon
     res1 = await engine.analyze(code="def f(): pass", language="python")
-    assert res1.model_used == "gemini-3.6-flash"
-    assert calls == ["gemini-3.8-flash", "gemini-3.6-flash"]
-    assert engine._discovered_working_model == "gemini-3.6-flash"
+    assert res1.model_used == "gemini-4-neon"
+    assert calls == ["gemini-3.8-flash", "gemini-4-neon"]
+    assert engine._discovered_working_model == "gemini-4-neon"
     assert "gemini-3.8-flash" in engine._unavailable_models
 
-    # Second request: immediately uses 3.6-flash without trying 3.8-flash again!
+    # Second request: immediately uses gemini-4-neon without trying 3.8-flash again!
     calls.clear()
     res2 = await engine.analyze(code="def g(): pass", language="python")
-    assert res2.model_used == "gemini-3.6-flash"
-    assert calls == ["gemini-3.6-flash"]  # 0 ms wasted on 404!
+    assert res2.model_used == "gemini-4-neon"
+    assert calls == ["gemini-4-neon"]  # 0 ms wasted on 404!
 
 
 @pytest.mark.asyncio

@@ -327,6 +327,7 @@ class BatchReviewEngine:
         rules: Optional[List[str]] = None,
         min_severity: Optional[str] = "low",
         context: Optional[str] = None,
+        model: Optional[str] = None,
     ) -> ReviewAnalysisResult:
         """Evaluates a single file diff unit with per-file PromptGuard and concurrency control."""
         if unit.is_fast_path:
@@ -364,14 +365,25 @@ class BatchReviewEngine:
                     )
                 )
 
-            res = await self.engine.analyze(
-                code=wrapped_unit.secured_prompt,
-                language=unit.language,
-                filename=safe_name,
-                context=wrapped_unit.sanitized_context or None,
-                rules=rules,
-                min_severity=min_severity,
-            )
+            if model is not None:
+                res = await self.engine.analyze(
+                    code=wrapped_unit.secured_prompt,
+                    language=unit.language,
+                    filename=safe_name,
+                    context=wrapped_unit.sanitized_context or None,
+                    rules=rules,
+                    min_severity=min_severity,
+                    model=model,
+                )
+            else:
+                res = await self.engine.analyze(
+                    code=wrapped_unit.secured_prompt,
+                    language=unit.language,
+                    filename=safe_name,
+                    context=wrapped_unit.sanitized_context or None,
+                    rules=rules,
+                    min_severity=min_severity,
+                )
 
             if not wrapped_unit.is_safe and wrapped_unit.flags:
                 res.findings.append(
@@ -510,6 +522,7 @@ class BatchReviewEngine:
         min_severity: Optional[str] = "low",
         skip_pruning: bool = False,
         context: Optional[str] = None,
+        model: Optional[str] = None,
     ) -> ReviewAnalysisResult:
         """Parses, bounds file count, triages, wraps per-file, reviews in parallel, and aggregates."""
         start_time = time.time()
@@ -564,7 +577,12 @@ class BatchReviewEngine:
 
         async def _run_unit(u: FileDiffUnit) -> Tuple[FileDiffUnit, ReviewAnalysisResult]:
             res = await self.review_file_unit(
-                u, semaphore, rules=rules, min_severity=min_severity, context=context
+                u,
+                semaphore,
+                rules=rules,
+                min_severity=min_severity,
+                context=context,
+                model=model,
             )
             return u, res
 

@@ -90,7 +90,8 @@ Python, JavaScript, TypeScript, Go, Rust, Java, C++, C, C#, Kotlin, Swift, PHP, 
 
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
-| `POST` | `/api/v1/review/submit` | Primary review submission (DLP, PromptGuard, static analyzers, and AI review). |
+| `GET` | `/api/v1/review/models` | List supported flagship & fallback LLM models across Gemini, GPT, and Claude with live availability. |
+| `POST` | `/api/v1/review/submit` | Primary review submission (DLP, PromptGuard, static analyzers, and AI review; supports optional `model`). |
 | `GET` | `/api/v1/review/{review_id}` | Retrieve a single review record (owner or reviewer/admin). |
 | `GET` | `/api/v1/reviews` | Paginated review summaries with filters (omits raw source code). |
 | `POST` | `/api/v1/reviews/{review_id}/feedback` | Submit idempotent star rating and sanitized feedback comment. |

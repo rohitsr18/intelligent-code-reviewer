@@ -2,7 +2,7 @@
 "use strict";
 
 const MAX_UPLOAD_BYTES = 500000;
-const REVIEW_TIMEOUT_MS = 45000;
+const REVIEW_TIMEOUT_MS = 90000;
 const HISTORY_PAGE_SIZE = 20;
 const VALID_TABS = ["studio", "history", "growth", "rules"];
 
@@ -186,6 +186,62 @@ function basename(path) {
   const normalized = String(path || "").replace(/\\/g, "/");
   const idx = normalized.lastIndexOf("/");
   return idx >= 0 ? normalized.slice(idx + 1) : normalized;
+}
+
+/* Load Multi-Provider Model Catalog (Gemini, GPT, Claude) */
+async function loadReviewModels() {
+  const select = $("review-model");
+  const note = $("model-provider-note");
+  if (!select) return;
+  try {
+    const res = await fetch("/api/v1/review/models");
+    if (!res.ok) return;
+    const catalog = await res.json();
+    if (!catalog || !Array.isArray(catalog.models) || catalog.models.length === 0) return;
+
+    const providerLabels = {
+      gemini: "Google Gemini (Vertex AI)",
+      openai: "OpenAI GPT",
+      anthropic: "Anthropic Claude",
+    };
+    const grouped = new Map();
+    for (const m of catalog.models) {
+      if (!grouped.has(m.provider)) grouped.set(m.provider, []);
+      grouped.get(m.provider).push(m);
+    }
+
+    while (select.firstChild) select.removeChild(select.firstChild);
+    for (const [provider, models] of grouped.entries()) {
+      const og = document.createElement("optgroup");
+      og.label = providerLabels[provider] || provider;
+      for (const m of models) {
+        const opt = document.createElement("option");
+        opt.value = m.id;
+        const suffix = m.is_default
+          ? " — Default Best"
+          : m.is_provider_best
+          ? " — Best"
+          : "";
+        const availSuffix = m.available ? "" : " (Unconfigured)";
+        opt.textContent = `${m.display_name}${suffix}${availSuffix}`;
+        opt.title = m.available
+          ? m.description || m.display_name
+          : m.unavailable_reason || "Provider not configured";
+        opt.disabled = !m.available;
+        if (m.id === catalog.default_model) opt.selected = true;
+        og.appendChild(opt);
+      }
+      select.appendChild(og);
+    }
+
+    if (note && catalog.providers) {
+      const enabledCount = Object.values(catalog.providers).filter(Boolean).length;
+      note.textContent = `${enabledCount}/3 providers live`;
+      note.classList.remove("hidden");
+    }
+  } catch {
+    // Keep built-in static option list if catalog endpoint is temporarily unreachable
+  }
 }
 
 /* Session Identity & Role Gating */
@@ -458,6 +514,8 @@ async function submitReview() {
   const filename = $("code-filename").value.trim() || null;
   const context = $("code-context").value.trim() || null;
   const minSeverity = $("min-severity").value;
+  const modelSelect = $("review-model");
+  const selectedModel = modelSelect && modelSelect.value ? modelSelect.value : null;
 
   const submitBtn = $("submit-btn");
   const cancelBtn = $("cancel-btn");
@@ -481,6 +539,7 @@ async function submitReview() {
         filename,
         context,
         min_severity: minSeverity,
+        model: selectedModel,
         repo_name: "workbench",
       }),
     });
@@ -1245,6 +1304,7 @@ async function uploadRulesCsv() {
 document.addEventListener("DOMContentLoaded", () => {
   checkHealth();
   loadCurrentSession();
+  loadReviewModels();
   updateLineCounter();
 
   const initialHash = window.location.hash.replace(/^#/, "");

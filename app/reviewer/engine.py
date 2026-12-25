@@ -12,6 +12,15 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from app.core.config import get_settings
 from app.reviewer.fix_validator import FixValidator
+from app.reviewer.model_registry import (
+    DEFAULT_GEMINI_MODEL,
+    VALID_STABLE_GEMINI_MODELS,
+    LLMProvider,
+    ModelSpec,
+    check_model_availability,
+    get_model_spec,
+    is_valid_gemini_model,
+)
 from app.reviewer.models import (
     FindingCategory,
     FindingSeverity,
@@ -22,11 +31,15 @@ from app.reviewer.models import (
 )
 from app.reviewer.noise_filter import NoiseFilter
 from app.reviewer.prompts import SYSTEM_INSTRUCTION, build_review_prompt
+from app.reviewer.providers import (
+    invoke_anthropic_review,
+    invoke_openai_review,
+)
 
 logger = logging.getLogger(__name__)
 _PROMPT_SCHEMA_HASH = hashlib.sha256(SYSTEM_INSTRUCTION.encode("utf-8")).hexdigest()[:12]
 _MODEL_UNAVAILABLE_TTL_SECONDS = 300.0
-_PER_CALL_TIMEOUT_SECONDS = 30.0
+_PER_CALL_TIMEOUT_SECONDS = 60.0
 _NON_RETRYABLE_STATUS_CODES = {400, 401, 403}
 
 SEVERITY_ORDER = {
@@ -37,32 +50,7 @@ SEVERITY_ORDER = {
     FindingSeverity.INFO: 4,
 }
 
-# Valid and stable officially released Gemini models
-VALID_STABLE_GEMINI_MODELS = [
-    "gemini-3.8-flash",
-    "gemini-3.6-flash",
-    "gemini-3.5-flash-lite",
-    "gemini-2.5-flash",
-    "gemini-2.5-pro",
-    "gemini-4-argon",
-]
-
-
-def is_valid_gemini_model(model_name: Optional[str]) -> bool:
-    """Check if model is a recognized, valid, and stably released Gemini model."""
-    if not model_name:
-        return False
-    name = model_name.split("/")[-1].lower().strip()
-    return any(
-        re.fullmatch(
-            rf"{re.escape(valid)}(?:-\d{{3}}|-preview(?:-\d{{2}}-\d{{2}})?)?",
-            name,
-        )
-        for valid in VALID_STABLE_GEMINI_MODELS
-    )
-
-
-# Backward-compatibility aliases
+# Backward-compatibility aliases (canonical registry lives in app.reviewer.model_registry)
 SUPPORTED_GEMINI_35_PLUS_MODELS = VALID_STABLE_GEMINI_MODELS
 is_gemini_35_plus = is_valid_gemini_model
 
@@ -437,6 +425,7 @@ class BaseReviewEngine(ABC):
         context: Optional[str] = None,
         rules: Optional[List[str]] = None,
         min_severity: Optional[str] = "low",
+        model: Optional[str] = None,
     ) -> ReviewAnalysisResult:
         pass
 
@@ -452,6 +441,7 @@ class MockReviewEngine(BaseReviewEngine):
         context: Optional[str] = None,
         rules: Optional[List[str]] = None,
         min_severity: Optional[str] = "low",
+        model: Optional[str] = None,
     ) -> ReviewAnalysisResult:
         start_time = time.time()
         findings: List[ReviewFinding] = []
@@ -609,7 +599,7 @@ class MockReviewEngine(BaseReviewEngine):
             category_scores=scores,
             findings=findings,
             growth_tips=growth_tips,
-            model_used="mock-engine",
+            model_used=model or "mock-engine",
             evaluation_latency_ms=round(latency_ms, 2),
         )
         noise_filter = NoiseFilter()
@@ -653,6 +643,7 @@ class GeminiReviewEngine(BaseReviewEngine):
     def __init__(self) -> None:
         self.settings = get_settings()
         self._client: Any = None
+        self._http_transport: Any = None
         self.cache = _global_review_cache
         self._discovered_working_model: Optional[str] = None
         self._unavailable_models: Dict[str, float] = {}
@@ -726,6 +717,117 @@ class GeminiReviewEngine(BaseReviewEngine):
             timeout=_PER_CALL_TIMEOUT_SECONDS,
         )
 
+    async def _analyze_external_provider(
+        self,
+        spec: ModelSpec,
+        *,
+        code: str,
+        language: str,
+        filename: Optional[str] = None,
+        context: Optional[str] = None,
+        rules: Optional[List[str]] = None,
+        min_severity: Optional[str] = "low",
+    ) -> ReviewAnalysisResult:
+        """Executes a fail-closed review against OpenAI GPT or Anthropic Claude."""
+        available, reason = check_model_availability(spec, self.settings)
+        if not available:
+            raise RuntimeError(reason or f"Model '{spec.id}' is not available")
+
+        effort = (
+            self.settings.openai_reasoning_effort if spec.provider == LLMProvider.OPENAI else None
+        )
+        max_out = (
+            min(max(self.settings.gemini_max_output_tokens, 8192), spec.max_output_tokens)
+            if spec.provider == LLMProvider.OPENAI
+            else min(max(self.settings.anthropic_max_tokens, 8192), spec.max_output_tokens)
+        )
+
+        cache_key = None
+        if self.settings.review_cache_enabled:
+            cache_key = self.cache.compute_key(
+                code=code,
+                language=language,
+                filename=filename,
+                context=context,
+                rules=rules,
+                min_severity=min_severity,
+                model=f"{spec.provider.value}:{spec.id}",
+                temperature=None,
+                seed=None,
+                max_output_tokens=max_out,
+                thinking_budget=None if effort is None else hash(effort) % 100_000,
+            )
+            cached_res = self.cache.get(cache_key)
+            if cached_res is not None:
+                logger.info(
+                    "Serving cached review for provider=%s model=%s", spec.provider.value, spec.id
+                )
+                return cached_res
+
+        prompt = build_review_prompt(code, language, filename, context, rules)
+        start_time = time.time()
+
+        if spec.provider == LLMProvider.OPENAI:
+            assert self.settings.openai_api_key is not None
+            raw_text = await invoke_openai_review(
+                api_key=self.settings.openai_api_key.get_secret_value(),
+                model=spec.id,
+                system_instruction=SYSTEM_INSTRUCTION,
+                prompt=prompt,
+                max_output_tokens=max_out,
+                reasoning_effort=effort or "high",
+                transport=self._http_transport,
+            )
+        else:
+            assert self.settings.anthropic_api_key is not None
+            raw_text = await invoke_anthropic_review(
+                api_key=self.settings.anthropic_api_key.get_secret_value(),
+                model=spec.id,
+                system_instruction=SYSTEM_INSTRUCTION,
+                prompt=prompt,
+                max_tokens=max_out,
+                use_adaptive_thinking=spec.supports_reasoning,
+                transport=self._http_transport,
+            )
+
+        latency_ms = (time.time() - start_time) * 1000
+        repaired_text, was_truncated = repair_truncated_json_with_status(raw_text)
+        llm_out = LLMReviewOutput.model_validate_json(repaired_text)
+
+        result = ReviewAnalysisResult(
+            overall_score=llm_out.overall_score,
+            summary=llm_out.summary,
+            verdict=llm_out.verdict.value if llm_out.verdict else None,
+            verdict_rationale=llm_out.verdict_rationale,
+            category_scores=llm_out.category_scores.model_dump(),
+            findings=llm_out.findings,
+            style_nits=[],
+            growth_tips=llm_out.growth_tips,
+            quick_wins=llm_out.quick_wins,
+            key_risks=llm_out.key_risks,
+            effort_estimate=llm_out.effort_estimate,
+            model_used=spec.id,
+            evaluation_latency_ms=round(latency_ms, 2),
+            is_truncated=was_truncated,
+            is_fallback=False,
+            truncation_warning=(
+                "Upstream model response reached the output token limit and was "
+                "partially recovered; review findings may be incomplete."
+                if was_truncated
+                else None
+            ),
+        )
+
+        validator = FixValidator()
+        result.findings = validator.validate_and_sanitize_findings(result.findings, language)
+        result = NoiseFilter().filter_and_consolidate(result, min_severity=min_severity)
+        result = canonicalize_review_result(result)
+
+        if self.settings.review_cache_enabled and cache_key and not result.is_truncated:
+            self.cache.put(cache_key, result)
+
+        return result
+
     async def analyze(
         self,
         code: str,
@@ -734,7 +836,27 @@ class GeminiReviewEngine(BaseReviewEngine):
         context: Optional[str] = None,
         rules: Optional[List[str]] = None,
         min_severity: Optional[str] = "low",
+        model: Optional[str] = None,
     ) -> ReviewAnalysisResult:
+        requested_model_raw = model or self.settings.gemini_model or DEFAULT_GEMINI_MODEL
+        if model is not None:
+            requested_spec = get_model_spec(model)
+            if requested_spec is None:
+                raise ValueError(f"Unsupported model '{model}'")
+            if requested_spec.provider in (LLMProvider.OPENAI, LLMProvider.ANTHROPIC):
+                return await self._analyze_external_provider(
+                    requested_spec,
+                    code=code,
+                    language=language,
+                    filename=filename,
+                    context=context,
+                    rules=rules,
+                    min_severity=min_severity,
+                )
+            effective_gemini_model = requested_spec.id
+        else:
+            effective_gemini_model = requested_model_raw
+
         # Deterministic cache check: guarantees identical inputs yield identical findings & scores
         cache_key = None
         if self.settings.review_cache_enabled:
@@ -745,7 +867,7 @@ class GeminiReviewEngine(BaseReviewEngine):
                 context=context,
                 rules=rules,
                 min_severity=min_severity,
-                model=self.settings.gemini_model,
+                model=effective_gemini_model,
                 temperature=self.settings.gemini_temperature,
                 seed=self.settings.gemini_seed,
                 max_output_tokens=self.settings.gemini_max_output_tokens,
@@ -783,18 +905,21 @@ class GeminiReviewEngine(BaseReviewEngine):
             return canonicalize_review_result(res)
 
         candidate_models = []
-        if self._discovered_working_model and not self._is_model_unavailable(
-            self._discovered_working_model
+        if (
+            model is None
+            and self._discovered_working_model
+            and not self._is_model_unavailable(self._discovered_working_model)
         ):
             candidate_models.append(self._discovered_working_model)
 
-        primary_model = self.settings.gemini_model or "gemini-3.8-flash"
+        primary_model = effective_gemini_model or DEFAULT_GEMINI_MODEL
         if not is_valid_gemini_model(primary_model):
             logger.warning(
-                "Configured model '%s' is not a recognized stable release. Defaulting to gemini-3.8-flash.",
+                "Configured model '%s' is not a recognized stable release. Defaulting to %s.",
                 primary_model,
+                DEFAULT_GEMINI_MODEL,
             )
-            primary_model = "gemini-3.8-flash"
+            primary_model = DEFAULT_GEMINI_MODEL
 
         if primary_model not in candidate_models and not self._is_model_unavailable(primary_model):
             candidate_models.append(primary_model)

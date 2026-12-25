@@ -103,6 +103,19 @@ class ReviseSessionRequest(BaseModel):
     code: str = Field(..., min_length=1, max_length=500_000)
     filename: Optional[str] = Field(default=None, max_length=255)
     context: Optional[str] = Field(default=None, max_length=4000)
+    model: Optional[str] = Field(default=None, max_length=64)
+
+    @field_validator("model")
+    @classmethod
+    def validate_revision_model(cls, v: Optional[str]) -> Optional[str]:
+        if v is None or not v.strip():
+            return None
+        from app.reviewer.model_registry import SUPPORTED_MODEL_IDS, get_model_spec
+
+        spec = get_model_spec(v)
+        if spec is None:
+            raise ValueError(f"Unsupported model. Supported: {', '.join(SUPPORTED_MODEL_IDS)}")
+        return spec.id
 
 
 class ReviewSummaryItem(BaseModel):

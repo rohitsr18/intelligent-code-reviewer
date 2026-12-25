@@ -102,8 +102,28 @@
 
           <div class="form-grid form-grid-2">
             <div class="field">
-              <label for="code-context">PR / Task Context (optional, for scope checks)</label>
-              <input type="text" id="code-context" maxlength="4000" placeholder="e.g. Fix pagination bug in user endpoint">
+              <div class="field-label-row">
+                <label for="review-model">AI Review Model</label>
+                <span id="model-provider-note" class="badge hidden" aria-live="polite"></span>
+              </div>
+              <select id="review-model" aria-describedby="model-help">
+                <optgroup label="Google Gemini (Vertex AI)">
+                  <option value="gemini-4-neon" selected>Gemini 4 Neon — Best Overall / Complex Code</option>
+                  <option value="gemini-4-carbon">Gemini 4 Carbon — Deep Architecture Reasoning</option>
+                  <option value="gemini-4-argon">Gemini 4 Argon — Enterprise Frontier</option>
+                  <option value="gemini-3.8-flash">Gemini 3.8 Flash — Fast Balanced</option>
+                </optgroup>
+                <optgroup label="OpenAI GPT (Opt-in)">
+                  <option value="gpt-6.3-astra">GPT-6.3 Astra — Best GPT / Hard Logic</option>
+                  <option value="gpt-6.2-sol">GPT-6.2 Sol — Balanced Workhorse</option>
+                </optgroup>
+                <optgroup label="Anthropic Claude (Opt-in)">
+                  <option value="claude-opus-5-6">Claude Opus 5.6 — Best Claude / Deep Audits</option>
+                  <option value="claude-fable-5-2">Claude Fable 5.2 — Heavy Formal Reasoning</option>
+                  <option value="claude-sonnet-5-6">Claude Sonnet 5.6 — Fast Balanced</option>
+                </optgroup>
+              </select>
+              <span id="model-help" class="sr-only">Choose the flagship coding model from Google Gemini, OpenAI GPT, or Anthropic Claude.</span>
             </div>
             <div class="field">
               <label for="min-severity">Minimum Severity</label>
@@ -115,6 +135,11 @@
                 <option value="critical">Critical</option>
               </select>
             </div>
+          </div>
+
+          <div class="field">
+            <label for="code-context">PR / Task Context (optional, for scope checks)</label>
+            <input type="text" id="code-context" maxlength="4000" placeholder="e.g. Fix pagination bug in user endpoint">
           </div>
 
           <div class="field">
