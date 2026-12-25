@@ -47,12 +47,17 @@ _STATIC_ANALYSIS_PATHS = frozenset(
         "/api/v1/review/sweep-artifacts",
         "/api/v1/review/detect-contract-drift",
         "/api/v1/review/lint-architecture",
+        "/api/v1/review/detect-slop",
+        "/api/v1/review/blast-radius",
+        "/api/v1/review/scan-mcp",
+        "/api/v1/review/compress-packet",
     }
 )
 _ORCHESTRATOR_EXACT_PATHS = frozenset(
     {
         "/api/v1/review/submit",
         "/api/v1/review/models",
+        "/api/v1/review/auto-resolve",
     }
 )
 _SESSION_REVISE_RE = re.compile(r"^/api/v1/sessions/[^/]+/revise\Z")
