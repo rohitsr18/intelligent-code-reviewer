@@ -277,6 +277,8 @@ class ReviewDeterministicCache:
         return None
 
     def put(self, key: str, value: ReviewAnalysisResult) -> None:
+        if value.is_fallback or value.is_truncated:
+            return
         if key in self._cache:
             self._cache.move_to_end(key)
         self._cache[key] = value.model_copy(deep=True)

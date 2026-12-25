@@ -112,64 +112,64 @@ class CodeSanitizer:
             ),
             (
                 "AGE_SECRET_KEY",
-                re.compile(r"\b(AGE-SECRET-KEY-1[0-9A-Z]{58})\b"),
+                re.compile(r"(?<![A-Za-z0-9])(AGE-SECRET-KEY-1[0-9A-Z]{58})(?![A-Za-z0-9])"),
                 SecuritySeverity.CRITICAL,
             ),
             (
                 "AWS_ACCESS_KEY",
-                re.compile(r"\b(AKIA[0-9A-Z]{16})\b"),
+                re.compile(r"(?<![A-Za-z0-9])(AKIA[0-9A-Z]{16})(?![A-Za-z0-9])"),
                 SecuritySeverity.CRITICAL,
             ),
             (
                 "AWS_SESSION_KEY",
-                re.compile(r"\b(ASIA[0-9A-Z]{16})\b"),
+                re.compile(r"(?<![A-Za-z0-9])(ASIA[0-9A-Z]{16})(?![A-Za-z0-9])"),
                 SecuritySeverity.CRITICAL,
             ),
             (
                 "GCP_API_KEY",
-                re.compile(r"\b(AIza[0-9A-Za-z_-]{32,40})\b"),
+                re.compile(r"(?<![A-Za-z0-9])(AIza[0-9A-Za-z_-]{32,40})(?![A-Za-z0-9])"),
                 SecuritySeverity.CRITICAL,
             ),
             (
                 "GCP_OAUTH_TOKEN",
-                re.compile(r"\b(ya29\.[0-9A-Za-z_-]{20,})\b"),
+                re.compile(r"(?<![A-Za-z0-9])(ya29\.[0-9A-Za-z_-]{20,})(?![A-Za-z0-9])"),
                 SecuritySeverity.CRITICAL,
             ),
             (
                 "GITHUB_TOKEN",
                 re.compile(
-                    r"\b(gh[pousr]_[0-9A-Za-z]{36}|github_pat_[0-9A-Za-z_]{22,})\b"
+                    r"(?<![A-Za-z0-9])(gh[pousr]_[0-9A-Za-z]{36}|github_pat_[0-9A-Za-z_]{22,})(?![A-Za-z0-9])"
                 ),
                 SecuritySeverity.CRITICAL,
             ),
             (
                 "OPENAI_API_KEY",
-                re.compile(r"\b(sk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{20,})\b"),
+                re.compile(r"(?<![A-Za-z0-9])(sk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{20,})(?![A-Za-z0-9])"),
                 SecuritySeverity.CRITICAL,
             ),
             (
                 "ANTHROPIC_API_KEY",
-                re.compile(r"\b(sk-ant-[A-Za-z0-9_-]{20,})\b"),
+                re.compile(r"(?<![A-Za-z0-9])(sk-ant-[A-Za-z0-9_-]{20,})(?![A-Za-z0-9])"),
                 SecuritySeverity.CRITICAL,
             ),
             (
                 "STRIPE_KEY",
-                re.compile(r"\b((?:sk|rk)_(?:live|test)_[0-9A-Za-z]{20,}|whsec_[0-9A-Za-z]{20,})\b"),
+                re.compile(r"(?<![A-Za-z0-9])((?:sk|rk)_(?:live|test)_[0-9A-Za-z]{20,}|whsec_[0-9A-Za-z]{20,})(?![A-Za-z0-9])"),
                 SecuritySeverity.CRITICAL,
             ),
             (
                 "SENDGRID_KEY",
-                re.compile(r"\b(SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,})\b"),
+                re.compile(r"(?<![A-Za-z0-9])(SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,})(?![A-Za-z0-9])"),
                 SecuritySeverity.CRITICAL,
             ),
             (
                 "TWILIO_API_KEY",
-                re.compile(r"\b((?:SK|AC)[0-9a-fA-F]{32})\b"),
+                re.compile(r"(?<![A-Za-z0-9])((?:SK|AC)[0-9a-fA-F]{32})(?![A-Za-z0-9])"),
                 SecuritySeverity.HIGH,
             ),
             (
                 "SLACK_TOKEN",
-                re.compile(r"\b(xox[baprs]-[0-9A-Za-z-]{10,64})\b"),
+                re.compile(r"(?<![A-Za-z0-9])(xox[baprs]-[0-9A-Za-z-]{10,64})(?![A-Za-z0-9])"),
                 SecuritySeverity.HIGH,
             ),
             (
@@ -188,17 +188,17 @@ class CodeSanitizer:
             ),
             (
                 "NPM_TOKEN",
-                re.compile(r"\b(npm_[A-Za-z0-9]{36})\b"),
+                re.compile(r"(?<![A-Za-z0-9])(npm_[A-Za-z0-9]{36})(?![A-Za-z0-9])"),
                 SecuritySeverity.CRITICAL,
             ),
             (
                 "PYPI_TOKEN",
-                re.compile(r"\b(pypi-[A-Za-z0-9_-]{40,})\b"),
+                re.compile(r"(?<![A-Za-z0-9])(pypi-[A-Za-z0-9_-]{40,})(?![A-Za-z0-9])"),
                 SecuritySeverity.CRITICAL,
             ),
             (
                 "HUGGINGFACE_TOKEN",
-                re.compile(r"\b(hf_[A-Za-z0-9]{30,})\b"),
+                re.compile(r"(?<![A-Za-z0-9])(hf_[A-Za-z0-9]{30,})(?![A-Za-z0-9])"),
                 SecuritySeverity.HIGH,
             ),
             (
@@ -214,7 +214,7 @@ class CodeSanitizer:
             (
                 "JWT_TOKEN",
                 re.compile(
-                    r"\b(eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9._-]{10,}\.[A-Za-z0-9_-]{10,})\b"
+                    r"(?<![A-Za-z0-9])(eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9._-]{10,}\.[A-Za-z0-9_-]{10,})(?![A-Za-z0-9])"
                 ),
                 SecuritySeverity.HIGH,
             ),
