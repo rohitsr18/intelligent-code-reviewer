@@ -120,8 +120,9 @@ def test_terraform_and_cicd_security_hardening():
 
     with open(".github/workflows/cd.yml", "r", encoding="utf-8") as f:
         cd = f.read()
-    assert "ENVIRONMENT=production" in cd
-    assert "IAP_ENABLED=true" in cd
+    assert '"ENVIRONMENT": "production"' in cd
+    assert '"IAP_ENABLED": "true"' in cd
+    assert "env_vars_file:" in cd
     assert "--allow-unauthenticated" not in cd
     assert "--no-allow-unauthenticated" in cd
 

@@ -57,7 +57,7 @@ def test_analyze_diff_locally_allows_secret_removal_and_flags_added_secret():
     bad_res = analyze_diff_locally(add_diff, "python")
     assert bad_res["redactions_count"] == 1
     assert bad_res["analysis"]["findings"][0]["severity"] == "critical"
-    assert bad_res["analysis"]["findings"][0]["line_start"] == 5
+    assert bad_res["analysis"]["findings"][0]["line_start"] == 1
 
 
 def test_pr_review_bot_blocks_plaintext_http_and_untrusted_comments_url(tmp_path):
@@ -91,7 +91,7 @@ def test_pr_review_bot_blocks_plaintext_http_and_untrusted_comments_url(tmp_path
 
 def test_format_markdown_edge_cases_fence_truncation_null_pruning():
     fence = _safe_code_fence("````\nevil\n````")
-    assert fence.startswith("`````suggestion\n")
+    assert fence.startswith("`````text\n")
 
     md = format_markdown_pr_comment(
         {

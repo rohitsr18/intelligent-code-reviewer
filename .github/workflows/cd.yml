@@ -8,6 +8,10 @@ on:
       - main
   workflow_dispatch:
 
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
 env:
   PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
   GAR_LOCATION: us-central1
@@ -25,7 +29,8 @@ jobs:
       (github.event_name == 'workflow_run' &&
        github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.event == 'push' &&
-       github.event.workflow_run.head_branch == 'main')
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     environment: production
     permissions:
@@ -33,12 +38,20 @@ jobs:
       id-token: write
 
     steps:
-      - name: Resolve Target Commit SHA
+      - name: Resolve and Validate Target Commit SHA
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          WORKFLOW_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          DISPATCH_SHA: ${{ github.sha }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_run" ]; then
-            TARGET_SHA="${{ github.event.workflow_run.head_sha }}"
+          if [ "$EVENT_NAME" = "workflow_run" ]; then
+            TARGET_SHA="$WORKFLOW_HEAD_SHA"
           else
-            TARGET_SHA="${{ github.sha }}"
+            TARGET_SHA="$DISPATCH_SHA"
+          fi
+          if ! [[ "$TARGET_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Error: Invalid commit SHA format."
+            exit 1
           fi
           echo "TARGET_SHA=${TARGET_SHA}" >> "$GITHUB_ENV"
 
@@ -51,7 +64,7 @@ jobs:
 
       - name: Verify Required Production Secrets & Non-Placeholder Config
         run: |
-          for v in GCP_PROJECT_ID GCP_WIF_PROVIDER GCP_WIF_SA_EMAIL IAP_AUDIENCE ADMIN_EMAILS; do
+          for v in GCP_PROJECT_ID GCP_WIF_PROVIDER GCP_WIF_SA_EMAIL IAP_AUDIENCE ANALYTICS_PSEUDONYM_KEY ADMIN_EMAILS; do
             if [ -z "${!v}" ]; then
               echo "Error: Missing required secret/variable $v"
               exit 1
@@ -66,7 +79,65 @@ jobs:
           GCP_WIF_PROVIDER: ${{ secrets.GCP_WIF_PROVIDER }}
           GCP_WIF_SA_EMAIL: ${{ secrets.GCP_WIF_SA_EMAIL }}
           IAP_AUDIENCE: ${{ secrets.IAP_AUDIENCE }}
+          ANALYTICS_PSEUDONYM_KEY: ${{ secrets.ANALYTICS_PSEUDONYM_KEY }}
           ADMIN_EMAILS: ${{ vars.ADMIN_EMAILS }}
+
+      - name: Serialize Cloud Run Environment File
+        env:
+          ENV_FILE: ${{ runner.temp }}/cloudrun-env.yaml
+          GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-4-neon' }}
+          BQ_DATASET_ID: ${{ vars.BQ_DATASET_ID || 'code_reviewer_analytics' }}
+          IAP_AUDIENCE: ${{ secrets.IAP_AUDIENCE }}
+          ANALYTICS_PSEUDONYM_KEY: ${{ secrets.ANALYTICS_PSEUDONYM_KEY }}
+          ADMIN_EMAILS: ${{ vars.ADMIN_EMAILS }}
+          REVIEWER_EMAILS: ${{ vars.REVIEWER_EMAILS || '[]' }}
+          ALLOWED_CORS_ORIGINS: ${{ vars.ALLOWED_CORS_ORIGINS || '[]' }}
+          ALLOWED_HOSTED_DOMAINS: ${{ vars.ALLOWED_HOSTED_DOMAINS || '[]' }}
+          REVIEW_RETENTION_DAYS: ${{ vars.REVIEW_RETENTION_DAYS || '90' }}
+          TELEMETRY_RETENTION_DAYS: ${{ vars.TELEMETRY_RETENTION_DAYS || '365' }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import sys
+
+          def validate_json_list(name: str, raw: str) -> str:
+              try:
+                  parsed = json.loads(raw)
+              except json.JSONDecodeError as exc:
+                  raise SystemExit(f"Error: {name} must be a valid JSON array: {exc}") from exc
+              if not isinstance(parsed, list) or not all(isinstance(item, str) for item in parsed):
+                  raise SystemExit(f"Error: {name} must be a JSON array of strings.")
+              return json.dumps(parsed)
+
+          env_map = {
+              "ENVIRONMENT": "production",
+              "GCP_PROJECT_ID": os.environ["GCP_PROJECT_ID"],
+              "GCP_LOCATION": os.environ["REGION"],
+              "GEMINI_MODEL": os.environ["GEMINI_MODEL"],
+              "BQ_DATASET_ID": os.environ["BQ_DATASET_ID"],
+              "IAP_ENABLED": "true",
+              "IAP_AUDIENCE": os.environ["IAP_AUDIENCE"],
+              "ANALYTICS_PSEUDONYM_KEY": os.environ["ANALYTICS_PSEUDONYM_KEY"],
+              "ENABLE_MOCK_AUTH": "false",
+              "ALLOW_API_KEY_IN_PROD": "false",
+              "ADMIN_EMAILS": validate_json_list("ADMIN_EMAILS", os.environ["ADMIN_EMAILS"]),
+              "REVIEWER_EMAILS": validate_json_list("REVIEWER_EMAILS", os.environ["REVIEWER_EMAILS"]),
+              "ALLOWED_CORS_ORIGINS": validate_json_list("ALLOWED_CORS_ORIGINS", os.environ["ALLOWED_CORS_ORIGINS"]),
+              "ALLOWED_HOSTED_DOMAINS": validate_json_list("ALLOWED_HOSTED_DOMAINS", os.environ["ALLOWED_HOSTED_DOMAINS"]),
+              "REVIEW_RETENTION_DAYS": os.environ["REVIEW_RETENTION_DAYS"],
+              "TELEMETRY_RETENTION_DAYS": os.environ["TELEMETRY_RETENTION_DAYS"],
+          }
+
+          env_file = os.environ["ENV_FILE"]
+          with open(env_file, "w", encoding="utf-8") as fh:
+              for key, val in env_map.items():
+                  # JSON double-quoted strings are valid YAML 1.2 scalars and prevent comma/colon splitting.
+                  fh.write(f"{key}: {json.dumps(str(val))}\n")
+          os.chmod(env_file, 0o600)
+          sys.stdout.write(f"Wrote {len(env_map)} validated environment keys.\n")
+          PY
 
       - name: Google Cloud Authentication
         uses: google-github-actions/auth@v2
@@ -81,8 +152,8 @@ jobs:
           docker build -t "$IMAGE_TAG" .
           docker push "$IMAGE_TAG"
           IMAGE_DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' "$IMAGE_TAG")
-          if [ -z "$IMAGE_DIGEST" ]; then
-            echo "Error: Could not resolve immutable @sha256: digest for $IMAGE_TAG"
+          if [ -z "$IMAGE_DIGEST" ] || ! [[ "$IMAGE_DIGEST" =~ ^[a-z0-9-]+-docker\.pkg\.dev/.+@sha256:[0-9a-f]{64}$ ]]; then
+            echo "Error: Could not resolve valid immutable @sha256: digest for $IMAGE_TAG"
             exit 1
           fi
           echo "IMAGE_DIGEST=${IMAGE_DIGEST}" >> "$GITHUB_ENV"
@@ -94,38 +165,34 @@ jobs:
           service: ${{ env.SERVICE_NAME }}
           region: ${{ env.REGION }}
           image: ${{ env.IMAGE_DIGEST }}
+          env_vars_file: ${{ runner.temp }}/cloudrun-env.yaml
           flags: "--no-allow-unauthenticated --ingress=internal-and-cloud-load-balancing --service-account=sa-code-reviewer@${{ secrets.GCP_PROJECT_ID }}.iam.gserviceaccount.com"
-          env_vars: |
-            ENVIRONMENT=production
-            GCP_PROJECT_ID=${{ secrets.GCP_PROJECT_ID }}
-            GCP_LOCATION=${{ env.REGION }}
-            GEMINI_MODEL=${{ vars.GEMINI_MODEL || 'gemini-3.8-flash' }}
-            BQ_DATASET_ID=${{ vars.BQ_DATASET_ID || 'code_reviewer_analytics' }}
-            IAP_ENABLED=true
-            IAP_AUDIENCE=${{ secrets.IAP_AUDIENCE }}
-            ENABLE_MOCK_AUTH=false
-            ALLOW_API_KEY_IN_PROD=false
-            ADMIN_EMAILS=${{ vars.ADMIN_EMAILS }}
-            REVIEWER_EMAILS=${{ vars.REVIEWER_EMAILS || '[]' }}
-            ALLOWED_CORS_ORIGINS=${{ vars.ALLOWED_CORS_ORIGINS || '[]' }}
-            ALLOWED_HOSTED_DOMAINS=${{ vars.ALLOWED_HOSTED_DOMAINS || '[]' }}
-            REVIEW_RETENTION_DAYS=${{ vars.REVIEW_RETENTION_DAYS || '90' }}
-            TELEMETRY_RETENTION_DAYS=${{ vars.TELEMETRY_RETENTION_DAYS || '365' }}
 
       - name: Verify Cloud Run Revision Readiness
         run: |
-          READY=$(gcloud run services describe "${SERVICE_NAME}" \
+          SVC_JSON=$(gcloud run services describe "${SERVICE_NAME}" \
+            --project="${PROJECT_ID}" \
             --region="${REGION}" \
-            --format="value(status.conditions.filter(type:Ready).status)")
-          CREATED_REV=$(gcloud run services describe "${SERVICE_NAME}" \
-            --region="${REGION}" \
-            --format="value(status.latestCreatedRevisionName)")
-          READY_REV=$(gcloud run services describe "${SERVICE_NAME}" \
-            --region="${REGION}" \
-            --format="value(status.latestReadyRevisionName)")
-          echo "Deployed revision=${READY_REV} (created=${CREATED_REV}, ready=${READY})"
-          if [ "$READY" != "True" ] || [ "$CREATED_REV" != "$READY_REV" ]; then
-            echo "Error: Cloud Run revision did not reach Ready state."
-            exit 1
-          fi
+            --format=json)
+          SVC_JSON="$SVC_JSON" python3 - <<'PY'
+          import json
+          import os
+          import sys
+
+          data = json.loads(os.environ["SVC_JSON"])
+          status = data.get("status") or {}
+          conditions = status.get("conditions") or []
+          ready = next((c.get("status") for c in conditions if c.get("type") == "Ready"), "")
+          created_rev = status.get("latestCreatedRevisionName", "")
+          ready_rev = status.get("latestReadyRevisionName", "")
+          sys.stdout.write(f"Deployed revision={ready_rev} (created={created_rev}, ready={ready})\n")
+          if ready != "True" or not created_rev or created_rev != ready_rev:
+              raise SystemExit("Error: Cloud Run revision did not reach Ready state.")
+          PY
           echo "Note: Perform authenticated /health/ready verification through your IAP HTTPS Load Balancer."
+
+      - name: Cleanup Temporary Environment File
+        if: always()
+        env:
+          ENV_FILE: ${{ runner.temp }}/cloudrun-env.yaml
+        run: rm -f "$ENV_FILE"

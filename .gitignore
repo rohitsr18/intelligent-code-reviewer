@@ -44,7 +44,20 @@ env/
 !.env.example
 *.key
 *.pem
+*.crt
+*.der
+*.p12
+*.pfx
+*.jks
+.npmrc
+.pypirc
+*.sqlite*
+*.db
+*.log
+*.bak
 *.credentials.json
+application_default_credentials.json
+*-key.json
 service_account.json
 credentials/
 
