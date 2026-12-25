@@ -1,8 +1,12 @@
 import asyncio
 import base64
+import hashlib
 import json
 import logging
+import math
+import re
 import time
+import weakref
 from typing import Any, Dict, Optional, Tuple, Union
 import httpx
 from cryptography.exceptions import InvalidSignature
@@ -23,23 +27,37 @@ CLOCK_SKEW_LEEWAY_SECONDS = 30
 # In-memory cache for Google IAP public signing keys
 _cached_jwk_keys: Optional[Dict[str, Any]] = None
 _jwk_cached_at: float = 0.0
-_jwk_lock: Optional[asyncio.Lock] = None
+_jwk_locks: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock]" = (
+    weakref.WeakKeyDictionary()
+)
+_B64URL_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 JWK_CACHE_TTL = 3600  # 1 hour
+JWK_MAX_STALE_SECONDS = 86400  # 24 hours max staleness if Google endpoint fails
 JWK_FORCE_REFRESH_COOLDOWN = 60  # seconds
 
 
 def _get_jwk_lock() -> asyncio.Lock:
-    global _jwk_lock
-    if _jwk_lock is None:
-        _jwk_lock = asyncio.Lock()
-    return _jwk_lock
+    loop = asyncio.get_running_loop()
+    lock = _jwk_locks.get(loop)
+    if lock is None:
+        lock = asyncio.Lock()
+        _jwk_locks[loop] = lock
+    return lock
 
 
 def _b64url_decode(segment: str) -> bytes:
+    if not isinstance(segment, str) or not _B64URL_RE.fullmatch(segment):
+        raise ValueError("Invalid base64url segment")
     rem = len(segment) % 4
+    if rem == 1:
+        raise ValueError("Invalid base64url length")
     if rem:
         segment += "=" * (4 - rem)
     return base64.urlsafe_b64decode(segment.encode("ascii"))
+
+
+def _reject_json_constants(val: str) -> None:
+    raise ValueError(f"Invalid JSON numeric constant: {val}")
 
 
 def _int_from_b64url(value: str) -> int:
@@ -89,8 +107,14 @@ def _decode_jwt_segments(token: str) -> Tuple[Dict[str, Any], Dict[str, Any], by
             detail="Malformed IAP token assertion",
         )
     try:
-        header = json.loads(_b64url_decode(parts[0]).decode("utf-8"))
-        claims = json.loads(_b64url_decode(parts[1]).decode("utf-8"))
+        header = json.loads(
+            _b64url_decode(parts[0]).decode("utf-8"),
+            parse_constant=_reject_json_constants,
+        )
+        claims = json.loads(
+            _b64url_decode(parts[1]).decode("utf-8"),
+            parse_constant=_reject_json_constants,
+        )
         signature = _b64url_decode(parts[2])
     except Exception as e:
         raise HTTPException(
@@ -108,11 +132,14 @@ def _decode_jwt_segments(token: str) -> Tuple[Dict[str, Any], Dict[str, Any], by
     return header, claims, signing_input, signature
 
 
-def _find_key_by_kid(public_keys: Dict[str, Any], kid: Optional[str]):
-    if not kid:
+def _find_key_by_kid(public_keys: Dict[str, Any], kid: Optional[Any]):
+    if not kid or not isinstance(kid, str):
         return None
     if isinstance(public_keys, dict) and "keys" in public_keys:
-        for k in public_keys["keys"]:
+        keys_list = public_keys.get("keys")
+        if not isinstance(keys_list, list):
+            return None
+        for k in keys_list:
             if isinstance(k, dict) and k.get("kid") == kid:
                 return k
         return None
@@ -126,7 +153,7 @@ async def get_iap_public_keys(
     force_refresh: bool = False,
 ) -> Dict[str, Any]:
     global _cached_jwk_keys, _jwk_cached_at
-    now = time.time()
+    now = time.monotonic()
     if (
         not force_refresh
         and _cached_jwk_keys
@@ -135,7 +162,7 @@ async def get_iap_public_keys(
         return _cached_jwk_keys
 
     async with _get_jwk_lock():
-        now = time.time()
+        now = time.monotonic()
         if (
             not force_refresh
             and _cached_jwk_keys
@@ -157,14 +184,14 @@ async def get_iap_public_keys(
                     res = await c.get(IAP_JWK_URL, timeout=5.0)
             res.raise_for_status()
             data = res.json()
-            if not isinstance(data, dict) or "keys" not in data:
+            if not isinstance(data, dict) or not isinstance(data.get("keys"), list):
                 raise ValueError("Invalid JWK document structure")
             _cached_jwk_keys = data
             _jwk_cached_at = now
             return _cached_jwk_keys
         except Exception as e:
-            logger.warning("Failed to refresh Google IAP public keys: %s", e)
-            if _cached_jwk_keys:
+            logger.warning("Failed to refresh Google IAP public keys: %s", str(e)[:200])
+            if _cached_jwk_keys and (now - _jwk_cached_at < JWK_MAX_STALE_SECONDS):
                 return _cached_jwk_keys
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -217,8 +244,8 @@ async def verify_iap_token(
     header, claims, signing_input, signature = _decode_jwt_segments(token)
 
     alg = header.get("alg")
-    if alg not in ALLOWED_ALGORITHMS:
-        logger.warning("Rejected IAP token with disallowed algorithm: %s", alg)
+    if not isinstance(alg, str) or alg not in ALLOWED_ALGORITHMS:
+        logger.warning("Rejected IAP token with disallowed algorithm: %s", str(alg)[:64])
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid IAP token assertion",
@@ -252,30 +279,34 @@ async def verify_iap_token(
         ) from e
 
     # Claim validations (iss, aud, exp, nbf, iat)
+    def _is_valid_ts(val: Any) -> bool:
+        return isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val)
+
     now = time.time()
-    if claims.get("iss") != IAP_ISSUER:
-        logger.warning("IAP token issuer mismatch: %s", claims.get("iss"))
+    iss = claims.get("iss")
+    if iss != IAP_ISSUER:
+        logger.warning("IAP token issuer mismatch: %s", str(iss)[:64])
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid IAP token assertion",
         )
 
     exp = claims.get("exp")
-    if not isinstance(exp, (int, float)) or now > exp + CLOCK_SKEW_LEEWAY_SECONDS:
+    if not _is_valid_ts(exp) or now > exp + CLOCK_SKEW_LEEWAY_SECONDS:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid IAP token assertion",
         )
 
     nbf = claims.get("nbf")
-    if nbf is not None and (not isinstance(nbf, (int, float)) or now + CLOCK_SKEW_LEEWAY_SECONDS < nbf):
+    if nbf is not None and (not _is_valid_ts(nbf) or now + CLOCK_SKEW_LEEWAY_SECONDS < nbf):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid IAP token assertion",
         )
 
     iat = claims.get("iat")
-    if iat is not None and (not isinstance(iat, (int, float)) or iat > now + CLOCK_SKEW_LEEWAY_SECONDS):
+    if iat is not None and (not _is_valid_ts(iat) or iat > now + CLOCK_SKEW_LEEWAY_SECONDS):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid IAP token assertion",
@@ -315,7 +346,7 @@ def _enforce_hosted_domain(claims: Dict[str, Any]) -> None:
     hd = str(claims.get("hd") or "").strip().lower()
     allowed = {d.strip().lower() for d in settings.allowed_hosted_domains}
     if not hd or hd not in allowed:
-        logger.warning("Rejected IAP user with disallowed hosted domain: %s", hd or "<none>")
+        logger.warning("Rejected IAP user with disallowed hosted domain: %s", (hd or "<none>")[:64])
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access restricted to authorized organization domains",
@@ -359,12 +390,13 @@ async def get_current_user(
             )
             _enforce_hosted_domain(claims)
             email = claims.get("email")
-            if not email:
+            if not isinstance(email, str) or not email.strip():
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     detail="IAP token missing email claim",
                 )
-            sub = claims.get("sub") or email
+            sub_raw = claims.get("sub")
+            sub = sub_raw if isinstance(sub_raw, str) and sub_raw.strip() else email
             role = resolve_role(email, claims)
             return _attach_user_state(
                 request,
@@ -372,7 +404,7 @@ async def get_current_user(
                     user_id=sub,
                     email=email,
                     role=role,
-                    hosted_domain=claims.get("hd"),
+                    hosted_domain=claims.get("hd") if isinstance(claims.get("hd"), str) else None,
                     claims=claims,
                 ),
             )
@@ -384,7 +416,9 @@ async def get_current_user(
             if x_mock_user_role:
                 claims["role"] = x_mock_user_role.lower()
             role = resolve_role(email, claims)
-            user_id = x_mock_user_id or f"dev-user-{email.split('@')[0]}"
+            email_digest = hashlib.sha256(email.strip().lower().encode("utf-8")).hexdigest()[:8]
+            local_part = re.sub(r"[^a-zA-Z0-9._-]", "", email.split("@")[0])[:32] or "user"
+            user_id = x_mock_user_id or f"dev-user-{local_part}-{email_digest}"
             return _attach_user_state(
                 request,
                 AuthenticatedUser(
@@ -429,13 +463,14 @@ async def get_current_user(
     _enforce_hosted_domain(claims)
 
     email = claims.get("email")
-    if not email:
+    if not isinstance(email, str) or not email.strip():
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="IAP token missing email claim",
         )
 
-    sub = claims.get("sub") or email
+    sub_raw = claims.get("sub")
+    sub = sub_raw if isinstance(sub_raw, str) and sub_raw.strip() else email
     role = resolve_role(email, claims)
 
     return _attach_user_state(
@@ -444,7 +479,7 @@ async def get_current_user(
             user_id=sub,
             email=email,
             role=role,
-            hosted_domain=claims.get("hd"),
+            hosted_domain=claims.get("hd") if isinstance(claims.get("hd"), str) else None,
             claims=claims,
         ),
     )

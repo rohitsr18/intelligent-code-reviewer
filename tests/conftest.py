@@ -4,6 +4,7 @@ import os
 os.environ.setdefault("ENVIRONMENT", "test")
 os.environ.setdefault("ENABLE_MOCK_AUTH", "true")
 os.environ.setdefault("RATE_LIMIT_PER_MINUTE", "1000")
+os.environ.setdefault("ADMIN_EMAILS", '["admin@company.com"]')
 
 import pytest
 from httpx import AsyncClient, ASGITransport

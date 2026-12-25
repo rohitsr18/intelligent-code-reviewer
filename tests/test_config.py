@@ -62,6 +62,7 @@ def test_production_security_validation_fails_closed(monkeypatch):
 def test_production_security_validation_passes_when_hardened(monkeypatch):
     monkeypatch.delenv("ENVIRONMENT", raising=False)
     monkeypatch.delenv("ENABLE_MOCK_AUTH", raising=False)
+    monkeypatch.delenv("ADMIN_EMAILS", raising=False)
     hardened = Settings(
         environment="production",
         iap_enabled=True,

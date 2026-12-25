@@ -5,9 +5,11 @@ import uuid
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator
 from fastapi import FastAPI, Request, status, HTTPException
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, FileResponse
 from starlette.staticfiles import StaticFiles
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from app.core.config import get_settings
 from app.core.logging import setup_logging
 from app.api.v1.health import router as health_router
@@ -71,23 +73,88 @@ if _cors_origins:
     )
 
 
+def _build_security_headers(request_id: str) -> dict:
+    return {
+        "X-Request-ID": request_id,
+        "X-Content-Type-Options": "nosniff",
+        "X-Frame-Options": "DENY",
+        "X-XSS-Protection": "0",
+        "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+        "Referrer-Policy": "no-referrer",
+        "Content-Security-Policy": _CSP_POLICY,
+        "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=()",
+        "Cross-Origin-Opener-Policy": "same-origin",
+        "Cross-Origin-Resource-Policy": "same-origin",
+    }
+
+
+class MaxRequestBodyMiddleware:
+    """Pure ASGI body-size limiter executing BEFORE Starlette buffers JSON/multipart payloads."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        limit = get_settings().max_request_body_bytes
+        for key, value in scope.get("headers", []):
+            if key.lower() == b"content-length":
+                try:
+                    content_length = int(value.decode("ascii"))
+                except (UnicodeDecodeError, ValueError):
+                    content_length = -1
+                if content_length > limit:
+                    resp = JSONResponse(
+                        status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                        content={"detail": f"Request body exceeds maximum allowed size of {limit} bytes."},
+                        headers=_build_security_headers(str(uuid.uuid4())),
+                    )
+                    await resp(scope, receive, send)
+                    return
+
+        received_bytes = 0
+
+        async def _limited_receive() -> Message:
+            nonlocal received_bytes
+            message = await receive()
+            if message["type"] == "http.request":
+                chunk = message.get("body", b"")
+                received_bytes += len(chunk)
+                if received_bytes > limit:
+                    raise _PayloadTooLargeError(limit)
+            return message
+
+        try:
+            await self.app(scope, _limited_receive, send)
+        except _PayloadTooLargeError as exc:
+            resp = JSONResponse(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                content={"detail": f"Request body exceeds maximum allowed size of {exc.limit} bytes."},
+                headers=_build_security_headers(str(uuid.uuid4())),
+            )
+            await resp(scope, receive, send)
+
+
+class _PayloadTooLargeError(Exception):
+    def __init__(self, limit: int) -> None:
+        self.limit = limit
+
+
+app.add_middleware(MaxRequestBodyMiddleware)
+
+
 @app.middleware("http")
 async def add_security_headers(request: Request, call_next):
     incoming_req_id = request.headers.get("x-request-id", "")
-    request_id = incoming_req_id if _REQUEST_ID_RE.match(incoming_req_id) else str(uuid.uuid4())
+    request_id = incoming_req_id if _REQUEST_ID_RE.fullmatch(incoming_req_id) else str(uuid.uuid4())
     request.state.request_id = request_id
 
     response = await call_next(request)
-    response.headers["X-Request-ID"] = request_id
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["X-Frame-Options"] = "DENY"
-    response.headers["X-XSS-Protection"] = "0"
-    response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
-    response.headers["Referrer-Policy"] = "no-referrer"
-    response.headers["Content-Security-Policy"] = _CSP_POLICY
-    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=()"
-    response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
-    response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
+    for k, v in _build_security_headers(request_id).items():
+        response.headers[k] = v
 
     if hasattr(request.state, "rate_limit_remaining"):
         response.headers["X-RateLimit-Remaining"] = str(request.state.rate_limit_remaining)
@@ -124,18 +191,44 @@ async def serve_ui():
     )
 
 
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(
+    request: Request, exc: RequestValidationError
+) -> JSONResponse:
+    """Strips raw echoed `input` values from 422 responses to prevent secret/PII reflection."""
+    request_id = getattr(request.state, "request_id", str(uuid.uuid4()))
+    safe_errors = []
+    for err in exc.errors():
+        safe_errors.append(
+            {
+                "type": err.get("type"),
+                "loc": err.get("loc"),
+                "msg": err.get("msg"),
+            }
+        )
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        content={"detail": safe_errors, "request_id": request_id},
+        headers=_build_security_headers(request_id),
+    )
+
+
 @app.exception_handler(HTTPException)
 async def http_exception_handler(request: Request, exc: HTTPException) -> JSONResponse:
+    request_id = getattr(request.state, "request_id", str(uuid.uuid4()))
+    merged_headers = dict(_build_security_headers(request_id))
+    if exc.headers:
+        merged_headers.update(exc.headers)
     return JSONResponse(
         status_code=exc.status_code,
-        content={"detail": exc.detail},
-        headers=exc.headers,
+        content={"detail": exc.detail, "request_id": request_id},
+        headers=merged_headers,
     )
 
 
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception) -> JSONResponse:
-    request_id = getattr(request.state, "request_id", "unknown")
+    request_id = getattr(request.state, "request_id", str(uuid.uuid4()))
     logger.exception(
         "Unhandled server exception request_id=%s method=%s path=%s",
         request_id,
@@ -149,4 +242,5 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             "message": "Something went wrong processing this request.",
             "request_id": request_id,
         },
+        headers=_build_security_headers(request_id),
     )

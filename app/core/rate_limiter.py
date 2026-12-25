@@ -28,12 +28,23 @@ class SimpleRateLimiter:
         for k in stale_keys:
             self._history.pop(k, None)
 
-    def check_rate_limit(self, key: str, max_requests: int) -> int:
+    def check_rate_limit(
+        self,
+        key: str,
+        max_requests: int,
+        cost: int = 1,
+        max_keys: int = 0,
+    ) -> int:
+        safe_cost = max(1, int(cost))
         now = time.monotonic()
         cutoff = now - self.window_seconds
 
         with self._lock:
-            if len(self._history) >= self.max_keys:
+            effective_max_keys = max(1, max_keys) if max_keys > 0 else self.max_keys
+            if max_keys > 0:
+                self.max_keys = effective_max_keys
+
+            if len(self._history) >= effective_max_keys:
                 self._evict_expired(cutoff)
 
             existing = self._history.get(key)
@@ -41,20 +52,24 @@ class SimpleRateLimiter:
                 timestamps = [ts for ts in existing if ts > cutoff]
                 self._history.move_to_end(key)
             else:
-                if len(self._history) >= self.max_keys:
+                if len(self._history) >= effective_max_keys:
                     self._history.popitem(last=False)
                 timestamps = []
 
-            if len(timestamps) >= max_requests:
+            if max_requests <= 0 or (len(timestamps) + safe_cost) > max_requests:
                 self._history[key] = timestamps
-                retry_after = int(self.window_seconds - (now - timestamps[0])) + 1
+                retry_after = (
+                    int(self.window_seconds - (now - timestamps[0])) + 1
+                    if timestamps
+                    else self.window_seconds
+                )
                 raise HTTPException(
                     status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                     detail="Rate limit exceeded. Please slow down.",
                     headers={"Retry-After": str(max(1, retry_after))},
                 )
 
-            timestamps.append(now)
+            timestamps.extend([now] * safe_cost)
             self._history[key] = timestamps
             return max_requests - len(timestamps)
 
@@ -71,11 +86,11 @@ async def check_api_rate_limit(
     user: AuthenticatedUser = Depends(get_current_user),
 ) -> None:
     settings = get_settings()
-    rate_limiter.max_keys = max(1, settings.rate_limit_max_keys)
     # Always key on authenticated user identity rather than raw spoofable headers
     caller_key = f"user:{user.user_id}"
     remaining = rate_limiter.check_rate_limit(
         key=caller_key,
         max_requests=settings.rate_limit_per_minute,
+        max_keys=settings.rate_limit_max_keys,
     )
     request.state.rate_limit_remaining = remaining

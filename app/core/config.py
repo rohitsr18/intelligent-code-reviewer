@@ -1,4 +1,5 @@
 import logging
+import re
 from functools import lru_cache
 from typing import List, Optional
 from pydantic import Field, SecretStr, field_validator
@@ -42,23 +43,30 @@ class Settings(BaseSettings):
                 "gemini-2.5-pro",
                 "gemini-4-argon",
             )
-            if not any(name.startswith(base) for base in valid_bases):
+            if not any(
+                re.fullmatch(
+                    rf"{re.escape(base)}(?:-\d{{3}}|-preview(?:-\d{{2}}-\d{{2}})?)?",
+                    name,
+                )
+                for base in valid_bases
+            ):
                 logger.warning(
                     "Unrecognized GEMINI_MODEL '%s'; falling back to 'gemini-3.8-flash'.", v
                 )
                 return "gemini-3.8-flash"
         return v
 
-    gemini_temperature: float = Field(default=0.0, alias="GEMINI_TEMPERATURE")
+    gemini_temperature: float = Field(default=0.0, ge=0.0, le=2.0, alias="GEMINI_TEMPERATURE")
     gemini_seed: Optional[int] = Field(default=42, alias="GEMINI_SEED")
-    gemini_max_output_tokens: int = Field(default=16384, alias="GEMINI_MAX_OUTPUT_TOKENS")
+    gemini_max_output_tokens: int = Field(default=16384, ge=256, le=65536, alias="GEMINI_MAX_OUTPUT_TOKENS")
     gemini_thinking_budget: Optional[int] = Field(
         default=0,
+        ge=0,
         alias="GEMINI_THINKING_BUDGET",
         description="Thinking token budget. 0 disables extended reasoning for fast review generation.",
     )
     review_cache_enabled: bool = Field(default=True, alias="REVIEW_CACHE_ENABLED")
-    review_cache_capacity: int = Field(default=512, alias="REVIEW_CACHE_CAPACITY")
+    review_cache_capacity: int = Field(default=512, ge=1, alias="REVIEW_CACHE_CAPACITY")
 
     # BigQuery datasets & tables
     bq_dataset_id: str = Field(default="code_reviewer_analytics", alias="BQ_DATASET_ID")
@@ -82,7 +90,7 @@ class Settings(BaseSettings):
         default_factory=list, alias="ALLOWED_HOSTED_DOMAINS"
     )
     admin_emails: List[str] = Field(
-        default_factory=lambda: ["admin@company.com"], alias="ADMIN_EMAILS"
+        default_factory=list, alias="ADMIN_EMAILS"
     )
     reviewer_emails: List[str] = Field(default_factory=list, alias="REVIEWER_EMAILS")
 
@@ -92,16 +100,18 @@ class Settings(BaseSettings):
     prompt_injection_defense_enabled: bool = Field(
         default=True, alias="PROMPT_INJECTION_DEFENSE_ENABLED"
     )
-    entropy_threshold: float = Field(default=4.5, alias="ENTROPY_THRESHOLD")
+    entropy_threshold: float = Field(default=4.5, gt=0.0, le=8.0, alias="ENTROPY_THRESHOLD")
 
     # Limits & Data Retention
-    max_code_size_bytes: int = Field(default=500_000, alias="MAX_CODE_SIZE_BYTES")
-    max_code_lines: int = Field(default=5000, alias="MAX_CODE_LINES")
-    max_csv_upload_bytes: int = Field(default=1_048_576, alias="MAX_CSV_UPLOAD_BYTES")
-    rate_limit_per_minute: int = Field(default=60, alias="RATE_LIMIT_PER_MINUTE")
-    rate_limit_max_keys: int = Field(default=10_000, alias="RATE_LIMIT_MAX_KEYS")
-    review_retention_days: int = Field(default=90, alias="REVIEW_RETENTION_DAYS")
-    telemetry_retention_days: int = Field(default=365, alias="TELEMETRY_RETENTION_DAYS")
+    max_request_body_bytes: int = Field(default=2_097_152, ge=1024, alias="MAX_REQUEST_BODY_BYTES")
+    max_code_size_bytes: int = Field(default=500_000, ge=1, alias="MAX_CODE_SIZE_BYTES")
+    max_code_lines: int = Field(default=5000, ge=1, alias="MAX_CODE_LINES")
+    max_files_per_diff: int = Field(default=20, ge=1, le=200, alias="MAX_FILES_PER_DIFF")
+    max_csv_upload_bytes: int = Field(default=1_048_576, ge=1, alias="MAX_CSV_UPLOAD_BYTES")
+    rate_limit_per_minute: int = Field(default=60, ge=1, alias="RATE_LIMIT_PER_MINUTE")
+    rate_limit_max_keys: int = Field(default=10_000, ge=1, alias="RATE_LIMIT_MAX_KEYS")
+    review_retention_days: int = Field(default=90, ge=1, alias="REVIEW_RETENTION_DAYS")
+    telemetry_retention_days: int = Field(default=365, ge=1, alias="TELEMETRY_RETENTION_DAYS")
 
     # Strict same-origin default; explicitly list trusted origins in production
     allowed_cors_origins: List[str] = Field(
@@ -128,13 +138,31 @@ class Settings(BaseSettings):
             errors.append("IAP_AUDIENCE must be configured in production/staging.")
         if self.enable_mock_auth:
             errors.append("ENABLE_MOCK_AUTH must be false in production/staging.")
-        if any(origin.strip() == "*" for origin in self.allowed_cors_origins):
-            errors.append("ALLOWED_CORS_ORIGINS must not contain '*' in production/staging.")
+        for raw_origin in self.allowed_cors_origins:
+            origin = raw_origin.strip()
+            if origin == "*":
+                errors.append("ALLOWED_CORS_ORIGINS must not contain '*' in production/staging.")
+            elif origin.lower() == "null":
+                errors.append("ALLOWED_CORS_ORIGINS must not contain 'null' in production/staging.")
+            elif origin.lower().startswith("http://"):
+                errors.append(
+                    f"ALLOWED_CORS_ORIGINS must use https:// in production/staging (got '{origin}')."
+                )
+        if any(e.strip().lower() == "admin@company.com" for e in self.admin_emails):
+            errors.append(
+                "ADMIN_EMAILS must not contain placeholder 'admin@company.com' in production/staging."
+            )
         if not self.secret_scanning_enabled:
             errors.append("SECRET_SCANNING_ENABLED must remain true in production/staging.")
+        if not self.pii_redaction_enabled:
+            errors.append("PII_REDACTION_ENABLED must remain true in production/staging.")
         if not self.prompt_injection_defense_enabled:
             errors.append(
                 "PROMPT_INJECTION_DEFENSE_ENABLED must remain true in production/staging."
+            )
+        if not self.allowed_hosted_domains:
+            logger.warning(
+                "ALLOWED_HOSTED_DOMAINS is empty in production; relying solely on IAP IAM policy."
             )
         if self.debug:
             errors.append("debug must be false in production/staging.")
