@@ -226,8 +226,13 @@ def test_resolve_role_ignores_untrusted_jwt_role_claim(monkeypatch):
     # Untrusted claim outside mock dev mode must NOT escalate privileges
     assert resolve_role("attacker@company.com", {"role": "admin"}) == Role.ENGINEER
     assert resolve_role("attacker@company.com", {"role": "reviewer"}) == Role.ENGINEER
-    # Explicit dev_mode mock claim honored only in test/dev with enable_mock_auth=True
-    assert resolve_role("dev@company.com", {"dev_mode": True, "role": "reviewer"}) == Role.REVIEWER
+    # Untrusted claim outside explicit mock-header path (even dev_mode=True) must NOT escalate
+    assert resolve_role("dev@company.com", {"dev_mode": True, "role": "reviewer"}) == Role.ENGINEER
+    # Explicit is_mock=True honored only in test/dev with enable_mock_auth=True
+    assert (
+        resolve_role("dev@company.com", {"dev_mode": True, "role": "reviewer"}, is_mock=True)
+        == Role.REVIEWER
+    )
 
 
 @pytest.mark.asyncio

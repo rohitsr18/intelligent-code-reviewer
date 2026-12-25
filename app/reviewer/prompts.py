@@ -27,8 +27,8 @@ Review Rubric & Calibration Rules:
 
 - Verdict Determination:
   * REQUEST_CHANGES: Any Critical or High finding, data safety risk, or severe correctness defect.
-  * COMMENT: Only Medium or Low findings, architectural trade-offs, or non-blocking suggestions.
-  * APPROVE: Zero Critical/High issues, clean code ready for production merge.
+  * COMMENT: Any Medium Security/Bug finding (overall_score capped at <= 84), non-blocking suggestions, or architectural trade-offs.
+  * APPROVE: Zero Critical/High issues and zero Medium Security/Bug findings; clean code ready for production merge.
 
 - Finding Quality Requirements:
   * title: Concise, technical, and specific (e.g. "SQL Injection in User Lookup via String Concatenation").
@@ -50,7 +50,7 @@ Review Rubric & Calibration Rules:
 """
 
 _TAG_BREAKOUT_RE = re.compile(
-    r"</?\s*(?:untrusted_source_code|pr_metadata|team_policy_rules)[^>]*>",
+    r"</?\s*(?:untrusted_source_code|pr_metadata|team_policy_rules)(?:[ \t][^>\n]{0,256})?>",
     re.IGNORECASE,
 )
 
@@ -69,6 +69,8 @@ def build_review_prompt(
     filename: Optional[str] = None,
     context: Optional[str] = None,
     rules: Optional[List[str]] = None,
+    *,
+    already_wrapped: bool = False,
 ) -> str:
     safe_lang = re.sub(r"[^a-zA-Z0-9_+#-]", "", (language or "text"))[:32] or "text"
     parts = [f"Language: {safe_lang}"]
@@ -78,7 +80,8 @@ def build_review_prompt(
         single_line_name = re.sub(r"[\r\n]+", " ", filename).strip()
         meta_lines.append(f"Filename: {_escape_boundary_tags(single_line_name)}")
     if context:
-        meta_lines.append(f"PR/Task Context: {_escape_boundary_tags(context)}")
+        single_line_ctx = re.sub(r"[\r\n]+", " ", context).strip()
+        meta_lines.append(f"PR/Task Context: {_escape_boundary_tags(single_line_ctx)}")
     if meta_lines:
         parts.append("<pr_metadata>")
         parts.extend(meta_lines)
@@ -93,8 +96,7 @@ def build_review_prompt(
         parts.append("</team_policy_rules>")
 
     parts.append("\nCode to Review:")
-    stripped_code = code.lstrip()
-    if stripped_code.startswith("<untrusted_source_code"):
+    if already_wrapped:
         parts.append(code)
     else:
         safe_code = _escape_boundary_tags(code)

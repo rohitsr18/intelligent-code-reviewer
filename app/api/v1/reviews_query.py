@@ -27,7 +27,7 @@ router = APIRouter(prefix="/reviews", tags=["Reviews Query & Feedback"])
 )
 async def list_reviews(
     user_id: Optional[str] = Query(
-        None, max_length=128, description="Filter by user ID (reviewer/admin only)"
+        None, min_length=1, max_length=128, description="Filter by user ID (reviewer/admin only)"
     ),
     language: Optional[str] = Query(None, max_length=32, description="Filter by language"),
     status_filter: Optional[str] = Query(
@@ -45,6 +45,8 @@ async def list_reviews(
     """
     target_user_id: Optional[str] = user.user_id
     if user.is_reviewer_or_above:
+        if user_id is not None:
+            validate_firestore_doc_id(user_id, "user_id")
         target_user_id = user_id  # If None, queries across all users
         if target_user_id != user.user_id:
             logger.info(

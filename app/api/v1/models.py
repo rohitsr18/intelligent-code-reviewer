@@ -8,16 +8,18 @@ from pydantic import BaseModel, Field, field_validator
 from app.auth.models import Role
 from app.reviewer.models import ReviewAnalysisResult
 
-_RESERVED_DOC_ID_RE = re.compile(r"^__.*__\Z")
+_RESERVED_DOC_ID_RE = re.compile(r"^__.*__\Z", re.DOTALL)
+_CONTROL_OR_WS_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\s]")
 
 
 def validate_firestore_doc_id(doc_id: str, label: str = "resource_id") -> str:
-    """Rejects reserved, path-separating, or oversized Firestore document IDs."""
+    """Rejects reserved, control/whitespace, path-separating, or oversized Firestore document IDs."""
     if (
         not doc_id
         or doc_id in (".", "..")
         or "/" in doc_id
         or "\\" in doc_id
+        or _CONTROL_OR_WS_RE.search(doc_id)
         or _RESERVED_DOC_ID_RE.fullmatch(doc_id)
         or len(doc_id.encode("utf-8")) > 1500
     ):
