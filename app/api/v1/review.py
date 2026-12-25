@@ -190,18 +190,19 @@ async def submit_code_for_review(
     )
 
     # 2. Scrub credentials and PII from code AND metadata before static/LLM/storage exposure
-    sanitization_result = sanitizer.sanitize(code_to_review)
-    full_sanitized_code = (
-        sanitizer.sanitize(submission.code).sanitized_code
-        if prune_res.pruned_files_count > 0
-        else sanitization_result.sanitized_code
-    )
+    full_san_res = sanitizer.sanitize(submission.code)
+    if prune_res.pruned_files_count > 0:
+        sanitization_result = sanitizer.sanitize(code_to_review)
+        full_sanitized_code = full_san_res.sanitized_code
+        all_redactions = list(full_san_res.redactions)
+    else:
+        sanitization_result = full_san_res
+        full_sanitized_code = full_san_res.sanitized_code
+        all_redactions = list(sanitization_result.redactions)
     context_san = sanitizer.sanitize(submission.context) if submission.context else None
     filename_san = sanitizer.sanitize(submission.filename) if submission.filename else None
     safe_context = context_san.sanitized_code if context_san else None
     safe_filename = filename_san.sanitized_code if filename_san else None
-
-    all_redactions = list(sanitization_result.redactions)
     if context_san and context_san.redactions:
         all_redactions.extend(
             r.model_copy(update={"line_number": None}) for r in context_san.redactions
@@ -408,6 +409,20 @@ async def submit_code_for_review(
             min_severity=submission.min_severity,
             model=submission.model,
         )
+
+    # Always preserve supply-chain warnings from pruned lockfiles on mixed PR diffs
+    if sanitized_warnings and analysis and not all_files_pruned:
+        sc_mixed = [
+            ReviewFinding(
+                category=FindingCategory.SECURITY,
+                severity=FindingSeverity.HIGH,
+                title="Suspicious Lockfile Registry URL",
+                description=warn,
+                rule_id="SUPPLY-CHAIN-001",
+            )
+            for warn in sanitized_warnings
+        ]
+        analysis.findings = sc_mixed + analysis.findings
 
     if guard_warning_findings and analysis and guard_result.risk_score < 0.9:
         analysis.findings = guard_warning_findings + analysis.findings

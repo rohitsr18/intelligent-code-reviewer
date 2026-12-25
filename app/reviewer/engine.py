@@ -386,6 +386,7 @@ class ReviewDeterministicCache:
     def __init__(self, capacity: int = 512):
         self.capacity = max(1, capacity)
         self._cache: "OrderedDict[str, ReviewAnalysisResult]" = OrderedDict()
+        self._owners: Dict[str, Optional[str]] = {}
         self._lock = threading.RLock()
 
     @staticmethod
@@ -401,9 +402,11 @@ class ReviewDeterministicCache:
         seed: Optional[int] = None,
         max_output_tokens: Optional[int] = None,
         thinking_budget: Optional[int] = None,
+        owner_id: Optional[str] = None,
     ) -> str:
         payload = [
             _PROMPT_SCHEMA_HASH,
+            owner_id or "",
             (language or "").strip().lower(),
             filename or "",
             context or "",
@@ -426,19 +429,33 @@ class ReviewDeterministicCache:
                 return self._cache[key].model_copy(deep=True)
             return None
 
-    def put(self, key: str, value: ReviewAnalysisResult) -> None:
+    def put(self, key: str, value: ReviewAnalysisResult, owner_id: Optional[str] = None) -> None:
         if value.is_fallback or value.is_truncated:
             return
         with self._lock:
             if key in self._cache:
                 self._cache.move_to_end(key)
             self._cache[key] = value.model_copy(deep=True)
+            self._owners[key] = owner_id
             while len(self._cache) > self.capacity:
-                self._cache.popitem(last=False)
+                evicted_key, _ = self._cache.popitem(last=False)
+                self._owners.pop(evicted_key, None)
+
+    def invalidate_user(self, owner_id: str) -> int:
+        """Removes only cache entries belonging to `owner_id` (preserves other tenants)."""
+        if not owner_id:
+            return 0
+        with self._lock:
+            to_drop = [k for k, own in self._owners.items() if own == owner_id]
+            for k in to_drop:
+                self._cache.pop(k, None)
+                self._owners.pop(k, None)
+            return len(to_drop)
 
     def clear(self) -> None:
         with self._lock:
             self._cache.clear()
+            self._owners.clear()
 
     def __len__(self) -> int:
         with self._lock:

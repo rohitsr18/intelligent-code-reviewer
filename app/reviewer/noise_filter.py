@@ -85,13 +85,32 @@ class NoiseFilter:
 
         return list(seen.values())
 
+    MANDATORY_EXEMPT_RULE_IDS = {
+        "PROMPT-GUARD-001",
+        "PROMPT-GUARD-WARN-001",
+        "SUPPLY-CHAIN-001",
+        "SEC-SUPPLY-CHAIN-001",
+        "SYS-BATCH-ERR-001",
+        "SYS-BATCH-LIMIT-001",
+    }
+
+    def _is_severity_exempt(self, finding: ReviewFinding) -> bool:
+        if finding.rule_id and finding.rule_id in self.MANDATORY_EXEMPT_RULE_IDS:
+            return True
+        if finding.category == FindingCategory.SECURITY and finding.severity in (
+            FindingSeverity.CRITICAL,
+            FindingSeverity.HIGH,
+        ):
+            return True
+        return False
+
     def filter_and_consolidate(
         self,
         analysis: ReviewAnalysisResult,
         min_severity: Optional[str] = None,
         consolidate_nits: bool = True,
     ) -> ReviewAnalysisResult:
-        """Applies severity thresholds, promotes misplaced critical/security nits, and deduplicates."""
+        """Applies severity thresholds, preserves mandatory security/system alerts, and deduplicates."""
         floor_name = (min_severity or self.default_min_severity).strip().lower()
         floor_level = self.SEVERITY_LEVELS.get(floor_name, self.SEVERITY_LEVELS.get("low", 2))
 
@@ -114,7 +133,7 @@ class NoiseFilter:
 
         for f in raw_findings:
             f_level = self.SEVERITY_LEVELS.get(f.severity.value, 1)
-            if f_level < floor_level:
+            if f_level < floor_level and not self._is_severity_exempt(f):
                 continue
             if consolidate_nits and self.is_style_nit(f):
                 style_nits.append(f)
