@@ -260,14 +260,14 @@ class IntentArtifactSweeper:
         if not code or not code.strip():
             return []
 
-        is_diff = "diff --git a/" in code or "\n@@ " in code
+        from app.reviewer.diff_utils import extract_target_lines_with_numbers, is_unified_diff, split_unified_diff
+        is_diff = is_unified_diff(code)
         if is_diff:
-            cleaned_lines = [
-                ln[1:] if (ln.startswith("+") and not ln.startswith("+++")) else ln
-                for ln in code.splitlines()
-                if not (ln.startswith("-") and not ln.startswith("---"))
-                and not ln.startswith(("diff --git ", "index ", "--- ", "+++ ", "@@ "))
-            ]
+            parsed_files = split_unified_diff(code)
+            if parsed_files:
+                cleaned_lines = [ln for pf in parsed_files for _, ln in extract_target_lines_with_numbers(pf.lines)]
+            else:
+                cleaned_lines = [ln for _, ln in extract_target_lines_with_numbers(code.splitlines())]
             scan_code = "\n".join(cleaned_lines)
         else:
             scan_code = code

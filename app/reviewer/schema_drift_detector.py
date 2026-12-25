@@ -236,23 +236,44 @@ class SchemaContractDriftDetector:
         fname = (filename or "").lower()
         is_db_context = any(
             p in fname for p in ("migration", "versions/", "alembic", ".sql", "schema", "models.py", "db/")
-        ) or "op." in code_or_diff or "ALTER TABLE" in code_or_diff.upper()
+        ) or "op." in code_or_diff or "ALTER TABLE" in code_or_diff.upper() or "DROP TABLE" in code_or_diff.upper()
 
         if not is_db_context:
             return []
 
         for lineno, line in enumerate(lines, 1):
-            # In diffs, skip deleted lines (both '- ' and '-field')
-            if line.startswith("-") and not line.startswith("---"):
+            stripped = line.strip()
+            # In diffs, skip deleted lines; also skip comment lines
+            if (line.startswith("-") and not line.startswith("---")) or stripped.startswith(("#", "--")):
                 continue
 
             for pattern, rule_id, sev, c_type, comp, title, desc_tmpl, fix in self.DB_MIGRATION_PATTERNS:
                 if rule_id == "DRIFT-DB-NOT-NULL-NO-DEFAULT-001":
-                    # Check multiline window until closing ')' for server_default
-                    window = " ".join(lines[lineno - 1 : min(len(lines), lineno + 4)])
+                    if "op.add_column" not in line.lower():
+                        continue
+                    # Collect only until the matching ')' of THIS op.add_column call (skip deleted lines!)
+                    call_chunks = []
+                    paren_depth = 0
+                    started = False
+                    for win_ln in lines[lineno - 1 : min(len(lines), lineno + 15)]:
+                        if win_ln.startswith("-") and not win_ln.startswith("---"):
+                            continue
+                        clean_w = win_ln[1:] if (win_ln.startswith("+") and not win_ln.startswith("+++")) else win_ln
+                        if clean_w.strip().startswith("#"):
+                            continue
+                        call_chunks.append(clean_w)
+                        for ch in clean_w:
+                            if ch == "(":
+                                paren_depth += 1
+                                started = True
+                            elif ch == ")":
+                                paren_depth -= 1
+                        if started and paren_depth <= 0:
+                            break
+                    window = " ".join(call_chunks)
                     if "server_default" in window.lower():
                         continue
-                    m = pattern.search(window) if "op.add_column" in line.lower() else None
+                    m = pattern.search(window)
                 else:
                     m = pattern.search(line)
                 if m:
@@ -280,79 +301,179 @@ class SchemaContractDriftDetector:
         return findings
 
     def _check_empty_downgrade(self, code_or_diff: str, filename: Optional[str] = None) -> List[ContractDriftFinding]:
-        """Flag missing or empty downgrade() step in migration files."""
+        """Flag empty downgrade() step in migration files (AST-accurate, never flags real multi-line downgrades)."""
         findings = []
         fname = (filename or "").lower()
-        if "alembic" in fname or "versions/" in fname or "migration" in fname:
-            if re.search(r"def\s+downgrade\s*\(\s*\)\s*:\s*(?:pass|\.\.\.|return None)?\s*(?:\n|$)", code_or_diff):
-                findings.append(
-                    ContractDriftFinding(
-                        rule_id="DRIFT-DB-EMPTY-DOWNGRADE-001",
-                        severity=FindingSeverity.MEDIUM,
-                        change_type="warning",
-                        component="database",
-                        title="Empty Migration downgrade() Implementation",
-                        description="The migration script contains an empty downgrade() function ('pass'). Automated rollback will not revert database changes if deployment fails.",
-                        line_number=1,
-                        code_snippet="def downgrade():\n    pass",
-                        suggested_fix="Implement reverse operations in downgrade() to support zero-incident rollbacks.",
+        if not ("alembic" in fname or "versions/" in fname or "migration" in fname):
+            return findings
+
+        # Clean diff prefixes before AST check
+        cleaned_lines = [
+            ln[1:] if (ln.startswith(("+", " ")) and not ln.startswith(("+++ ", "--- "))) else ln
+            for ln in code_or_diff.splitlines()
+            if not (ln.startswith("-") and not ln.startswith("---"))
+            and not ln.startswith(("diff --git ", "index ", "--- ", "+++ ", "@@ "))
+        ]
+        cleaned_code = "\n".join(cleaned_lines)
+
+        try:
+            tree = ast.parse(cleaned_code)
+            for node in ast.walk(tree):
+                if isinstance(node, ast.FunctionDef) and node.name == "downgrade":
+                    non_doc = [
+                        stmt for stmt in node.body
+                        if not (isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant) and isinstance(stmt.value.value, str))
+                    ]
+                    is_empty = not non_doc or all(
+                        isinstance(s, ast.Pass)
+                        or (isinstance(s, ast.Expr) and isinstance(s.value, ast.Constant) and s.value.value is Ellipsis)
+                        or (isinstance(s, ast.Return) and (s.value is None or (isinstance(s.value, ast.Constant) and s.value.value is None)))
+                        for s in non_doc
                     )
+                    if is_empty:
+                        findings.append(
+                            ContractDriftFinding(
+                                rule_id="DRIFT-DB-EMPTY-DOWNGRADE-001",
+                                severity=FindingSeverity.MEDIUM,
+                                change_type="warning",
+                                component="database",
+                                title="Empty Migration downgrade() Implementation",
+                                description="The migration script contains an empty downgrade() function ('pass'). Automated rollback will not revert database changes if deployment fails.",
+                                line_number=node.lineno,
+                                code_snippet="def downgrade():\n    pass",
+                                suggested_fix="Implement reverse operations in downgrade() to support zero-incident rollbacks.",
+                            )
+                        )
+            return findings
+        except (SyntaxError, ValueError, RecursionError):
+            pass
+
+        # Fallback regex requiring explicit pass / ... / return None (NO optional '?')
+        if re.search(
+            r"def\s+downgrade\s*\(\s*\)\s*(?:->\s*None\s*)?:\s*(?:pass|\.\.\.|return\s+None)\b",
+            cleaned_code,
+        ):
+            findings.append(
+                ContractDriftFinding(
+                    rule_id="DRIFT-DB-EMPTY-DOWNGRADE-001",
+                    severity=FindingSeverity.MEDIUM,
+                    change_type="warning",
+                    component="database",
+                    title="Empty Migration downgrade() Implementation",
+                    description="The migration script contains an empty downgrade() function ('pass'). Automated rollback will not revert database changes if deployment fails.",
+                    line_number=1,
+                    code_snippet="def downgrade():\n    pass",
+                    suggested_fix="Implement reverse operations in downgrade() to support zero-incident rollbacks.",
                 )
+            )
         return findings
 
+    @staticmethod
+    def _is_top_level_optional(type_str: str) -> bool:
+        """True only if Optional[...] wraps the top-level type or top-level `| None` exists."""
+        t = type_str.strip()
+        if t.startswith("Optional[") and t.endswith("]"):
+            return True
+        depth = 0
+        parts = []
+        start = 0
+        for i, ch in enumerate(t):
+            if ch in "([{":
+                depth += 1
+            elif ch in ")]}":
+                depth -= 1
+            elif ch == "|" and depth == 0:
+                parts.append(t[start:i].strip())
+                start = i + 1
+        parts.append(t[start:].strip())
+        return any(p == "None" for p in parts)
+
+    @staticmethod
+    def _normalize_type_str(type_str: str) -> str:
+        """Normalizes Optional[T] and T | None for fair comparison."""
+        t = re.sub(r"\s+", " ", type_str.strip())
+        if t.startswith("Optional[") and t.endswith("]"):
+            inner = t[len("Optional[") : -1].strip()
+            return f"{inner} | None"
+        return t
+
     def _scan_diff_api_drift(self, diff_text: str) -> List[ContractDriftFinding]:
-        """Scan git diff for removed routes, deleted fields, or new required fields without defaults."""
+        """Scan git diff per file for removed routes, deleted fields, default removals, and required additions."""
         findings = []
         lines = diff_text.splitlines()
 
-        deleted_fields: Dict[str, Tuple[int, str]] = {}
-        added_fields: Dict[str, Tuple[int, str]] = {}
+        deleted_routes: List[Tuple[int, str, str, str]] = []
+        added_routes: set = set()
+        # Scope fields by current diff file so user.py deletions never cancel order.py additions
+        current_file = "<default>"
+        deleted_fields: Dict[Tuple[str, str], Tuple[int, str, Optional[str]]] = {}
+        added_fields: Dict[Tuple[str, str], Tuple[int, str, Optional[str]]] = {}
 
         for lineno, line in enumerate(lines, 1):
-            # 1. Removed API routes
+            if line.startswith("diff --git "):
+                m_f = re.search(r" b/(.+)$", line)
+                current_file = m_f.group(1).strip('"') if m_f else current_file
+                continue
+
+            # 1. Track removed & added API routes (avoid flagging decorator modifications as deletions)
             m_route = self.API_ROUTE_REMOVED_PATTERN.search(line)
             if m_route:
-                method = m_route.group(2).upper()
-                path = m_route.group(3)
-                findings.append(
-                    ContractDriftFinding(
-                        rule_id="DRIFT-API-ROUTE-REMOVED-001",
-                        severity=FindingSeverity.CRITICAL,
-                        change_type="breaking",
-                        component="api",
-                        title=f"Removed API Endpoint: {method} {path}",
-                        description=f"Deleting route '{method} {path}' breaks existing mobile or web clients consuming this contract.",
-                        line_number=lineno,
-                        code_snippet=line.strip(),
-                        suggested_fix=f"Keep the route active with deprecation notice (e.g. @router.{method.lower()}('{path}', deprecated=True)).",
-                    )
+                deleted_routes.append((lineno, m_route.group(2).upper(), m_route.group(3), line.strip()))
+            elif line.startswith("+") and not line.startswith("+++"):
+                m_add_route = re.search(
+                    r"""@\s*(router|app)\.(get|post|put|delete|patch)\s*\(\s*["']([^"']+)["']""",
+                    line,
                 )
+                if m_add_route:
+                    added_routes.add((m_add_route.group(2).upper(), m_add_route.group(3)))
 
-            # 2. Track deleted and added model fields in diff (handles both '- field' and '-field')
+            # 2. Track deleted and added model fields scoped to current_file
             if line.startswith("-") and not line.startswith("---"):
                 content = line[1:].strip()
-                m_field = re.match(r"^([a-zA-Z_][a-zA-Z0-9_]*)\s*:\s*([^=;#\n]+)(?:=.*)?$", content)
-                if m_field:
-                    f_name = m_field.group(1).strip()
-                    f_type = m_field.group(2).strip()
-                    if f_name not in ("self", "cls", "pass", "return"):
-                        deleted_fields[f_name] = (lineno, f_type)
-
-            elif line.startswith("+") and not line.startswith("+++"):
-                content = line[1:].strip()
+                if content.startswith("#"):
+                    continue
                 m_field = re.match(r"^([a-zA-Z_][a-zA-Z0-9_]*)\s*:\s*([^=;#\n]+)(?:=(.*))?$", content)
                 if m_field:
                     f_name = m_field.group(1).strip()
                     f_type = m_field.group(2).strip()
-                    f_default = m_field.group(3)
+                    f_def = m_field.group(3)
                     if f_name not in ("self", "cls", "pass", "return"):
-                        added_fields[f_name] = (lineno, f_type, f_default)
+                        deleted_fields[(current_file, f_name)] = (lineno, f_type, f_def)
 
-        # Cross-reference deleted and added fields
-        for f_name, (lineno, old_type) in deleted_fields.items():
-            if f_name in added_fields:
-                new_lineno, new_type, _ = added_fields[f_name]
-                if old_type != new_type:
+            elif line.startswith("+") and not line.startswith("+++"):
+                content = line[1:].strip()
+                if content.startswith("#"):
+                    continue
+                m_field = re.match(r"^([a-zA-Z_][a-zA-Z0-9_]*)\s*:\s*([^=;#\n]+)(?:=(.*))?$", content)
+                if m_field:
+                    f_name = m_field.group(1).strip()
+                    f_type = m_field.group(2).strip()
+                    f_def = m_field.group(3)
+                    if f_name not in ("self", "cls", "pass", "return"):
+                        added_fields[(current_file, f_name)] = (lineno, f_type, f_def)
+
+        for lineno, method, path, raw_ln in deleted_routes:
+            if (method, path) in added_routes:
+                continue
+            findings.append(
+                ContractDriftFinding(
+                    rule_id="DRIFT-API-ROUTE-REMOVED-001",
+                    severity=FindingSeverity.CRITICAL,
+                    change_type="breaking",
+                    component="api",
+                    title=f"Removed API Endpoint: {method} {path}",
+                    description=f"Deleting route '{method} {path}' breaks existing mobile or web clients consuming this contract.",
+                    line_number=lineno,
+                    code_snippet=raw_ln,
+                    suggested_fix=f"Keep the route active with deprecation notice (e.g. @router.{method.lower()}('{path}', deprecated=True)).",
+                )
+            )
+
+        # Cross-reference deleted and added fields per file
+        for (f_file, f_name), (lineno, old_type, old_def) in deleted_fields.items():
+            if (f_file, f_name) in added_fields:
+                new_lineno, new_type, new_def = added_fields[(f_file, f_name)]
+                if self._normalize_type_str(old_type) != self._normalize_type_str(new_type):
                     findings.append(
                         ContractDriftFinding(
                             rule_id="DRIFT-API-TYPE-MUTATION-001",
@@ -363,7 +484,21 @@ class SchemaContractDriftDetector:
                             description=f"Field '{f_name}' type mutated from '{old_type}' to '{new_type}', breaking serialization contracts for API clients.",
                             line_number=new_lineno,
                             code_snippet=f"- {f_name}: {old_type} -> + {f_name}: {new_type}",
-                            suggested_fix=f"Use a union type (e.g. Union[{old_type}, {new_type}]) or introduce a new API version.",
+                            suggested_fix=f"Avoid changing existing field types. Add a new field (e.g., '{f_name}_v2') and deprecate '{f_name}'.",
+                        )
+                    )
+                if old_def is not None and (new_def is None or re.match(r"^\s*Field\(\s*\.\.\.", new_def)):
+                    findings.append(
+                        ContractDriftFinding(
+                            rule_id="DRIFT-API-REQUIRED-FIELD-NO-DEFAULT-001",
+                            severity=FindingSeverity.HIGH,
+                            change_type="breaking",
+                            component="api",
+                            title=f"Default Removed From Field: '{f_name}'",
+                            description=f"Field '{f_name}' previously had a default value and is now required.",
+                            line_number=new_lineno,
+                            code_snippet=f"- {f_name}: {old_type} = ... -> + {f_name}: {new_type}",
+                            suggested_fix="Restore a backward-compatible default value for existing clients.",
                         )
                     )
             else:
@@ -382,17 +517,18 @@ class SchemaContractDriftDetector:
                     )
                 )
 
-        # Check for newly added required fields without defaults (exact Optional/None type match)
-        for f_name, (lineno, f_type, f_default) in added_fields.items():
-            if f_name not in deleted_fields:
-                is_optional = bool(
-                    re.search(r"(?:^|\b)(?:Optional|Nullable)\s*\[|\|\s*None\b|\bNone\s*\|", f_type)
-                    or (
-                        re.search(r"\bUnion\s*\[", f_type)
-                        and re.search(r"\bNone\b", f_type)
-                    )
+        # Check for newly added required fields without defaults (top-level Optional/None only!)
+        for (f_file, f_name), (lineno, f_type, f_default) in added_fields.items():
+            if (f_file, f_name) not in deleted_fields:
+                is_optional = self._is_top_level_optional(f_type)
+                is_required_field_call = bool(
+                    f_default and re.match(r"^\s*(?:pydantic\.)?Field\(\s*\.\.\.", f_default)
                 )
-                has_default = f_default is not None and f_default.strip() not in ("...", "Field(...)")
+                has_default = (
+                    f_default is not None
+                    and f_default.strip() != "..."
+                    and not is_required_field_call
+                )
                 if not is_optional and not has_default:
                     findings.append(
                         ContractDriftFinding(

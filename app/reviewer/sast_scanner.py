@@ -72,7 +72,31 @@ class _PythonASTSecurityVisitor(ast.NodeVisitor):
     def __init__(self, source_lines: List[str]) -> None:
         self.source_lines = source_lines
         self.findings: List[SASTFinding] = []
-        self._aliases: Dict[str, str] = {}
+        self._alias_scopes: List[Dict[str, str]] = [{}]
+        self._aliases: Dict[str, str] = self._alias_scopes[0]
+
+    def _enter_scope(self) -> None:
+        self._alias_scopes.append(dict(self._alias_scopes[-1]))
+        self._aliases = self._alias_scopes[-1]
+
+    def _exit_scope(self) -> None:
+        if len(self._alias_scopes) > 1:
+            self._alias_scopes.pop()
+        self._aliases = self._alias_scopes[-1]
+
+    def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+        self._enter_scope()
+        try:
+            self.generic_visit(node)
+        finally:
+            self._exit_scope()
+
+    def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
+        self._enter_scope()
+        try:
+            self.generic_visit(node)
+        finally:
+            self._exit_scope()
 
     def visit_Import(self, node: ast.Import) -> None:
         for alias in node.names:
@@ -81,6 +105,10 @@ class _PythonASTSecurityVisitor(ast.NodeVisitor):
         self.generic_visit(node)
 
     def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
+        # Ignore relative imports (node.level > 0) for stdlib/third-party security rules
+        if node.level and node.level > 0:
+            self.generic_visit(node)
+            return
         mod = node.module or ""
         for alias in node.names:
             if alias.name == "*":
@@ -109,12 +137,35 @@ class _PythonASTSecurityVisitor(ast.NodeVisitor):
         snippet = self._get_snippet(node)
         lineno = getattr(node, "lineno", None)
 
-        # 1. SQL Injection Checks (cursor.execute, session.execute, raw queries)
-        if any(db_call in func_name for db_call in ("execute", "raw", "select", "filter")):
-            if node.args:
-                first_arg = node.args[0]
-                # f-string in query
-                if isinstance(first_arg, ast.JoinedStr):
+        # 1. SQL Injection Checks (exact method allowlist to eliminate withdraw/draw/df.filter FPs)
+        sql_method_suffixes = (".execute", ".executemany", ".executescript", ".raw", ".exec_driver_sql")
+        is_sql_call = func_name in ("execute", "executemany", "executescript", "exec_driver_sql") or func_name.endswith(sql_method_suffixes)
+        if is_sql_call:
+            sql_arg = node.args[0] if node.args else None
+            if sql_arg is None:
+                for kw in node.keywords:
+                    if kw.arg in ("statement", "sql", "query"):
+                        sql_arg = kw.value
+                        break
+            # Unwrap SQLAlchemy text(...)
+            if (
+                isinstance(sql_arg, ast.Call)
+                and self._resolve_alias(self._get_call_name(sql_arg.func)) in ("text", "sqlalchemy.text")
+                and sql_arg.args
+            ):
+                sql_arg = sql_arg.args[0]
+
+            if sql_arg is not None:
+                def _contains_sql_literal(expr: ast.AST) -> bool:
+                    sql_kws = ("select ", "insert ", "update ", "delete ", "drop ", "alter ", "create ", "with ")
+                    for sub in ast.walk(expr):
+                        if isinstance(sub, ast.Constant) and isinstance(sub.value, str):
+                            low = sub.value.lower()
+                            if any(k in low for k in sql_kws):
+                                return True
+                    return False
+
+                if isinstance(sql_arg, ast.JoinedStr) and _contains_sql_literal(sql_arg):
                     self.findings.append(
                         SASTFinding(
                             rule_id="SEC-PY-SQLI-001",
@@ -129,25 +180,22 @@ class _PythonASTSecurityVisitor(ast.NodeVisitor):
                             remediation_guide="Never concatenate or interpolate user input directly into SQL strings. Always use database parameterization.",
                         )
                     )
-                # string concatenation or % formatting in query
-                elif isinstance(first_arg, ast.BinOp):
-                    if isinstance(first_arg.op, (ast.Add, ast.Mod)):
-                        self.findings.append(
-                            SASTFinding(
-                                rule_id="SEC-PY-SQLI-002",
-                                cwe_id="CWE-89",
-                                owasp_category="A03:2021-Injection",
-                                severity=FindingSeverity.CRITICAL,
-                                title="SQL Injection via String Concatenation or Modulo Operator",
-                                description="Database query constructed using string concatenation (+) or modulo (%) formatting.",
-                                line_number=lineno,
-                                code_snippet=snippet,
-                                suggested_fix="Use parameterized queries: cursor.execute('SELECT ... WHERE id = %s', (user_id,))",
-                                remediation_guide="Replace string formatting with query parameters to let the database driver safely escape values.",
-                            )
+                elif isinstance(sql_arg, ast.BinOp) and isinstance(sql_arg.op, (ast.Add, ast.Mod)) and _contains_sql_literal(sql_arg):
+                    self.findings.append(
+                        SASTFinding(
+                            rule_id="SEC-PY-SQLI-002",
+                            cwe_id="CWE-89",
+                            owasp_category="A03:2021-Injection",
+                            severity=FindingSeverity.CRITICAL,
+                            title="SQL Injection via String Concatenation or Modulo Operator",
+                            description="Database query constructed using string concatenation (+) or modulo (%) formatting.",
+                            line_number=lineno,
+                            code_snippet=snippet,
+                            suggested_fix="Use parameterized queries: cursor.execute('SELECT ... WHERE id = %s', (user_id,))",
+                            remediation_guide="Replace string formatting with query parameters to let the database driver safely escape values.",
                         )
-                # .format() call on string
-                elif isinstance(first_arg, ast.Call) and isinstance(first_arg.func, ast.Attribute) and first_arg.func.attr == "format":
+                    )
+                elif isinstance(sql_arg, ast.Call) and isinstance(sql_arg.func, ast.Attribute) and sql_arg.func.attr == "format" and _contains_sql_literal(sql_arg.func.value):
                     self.findings.append(
                         SASTFinding(
                             rule_id="SEC-PY-SQLI-003",
@@ -164,25 +212,56 @@ class _PythonASTSecurityVisitor(ast.NodeVisitor):
                     )
 
         # 2. Command Injection / RCE
-        if func_name.startswith("subprocess."):
+        if func_name in ("subprocess.getoutput", "subprocess.getstatusoutput", "asyncio.create_subprocess_shell"):
+            self.findings.append(
+                SASTFinding(
+                    rule_id="SEC-PY-CMD-001",
+                    cwe_id="CWE-78",
+                    owasp_category="A03:2021-Injection",
+                    severity=FindingSeverity.CRITICAL,
+                    title=f"OS Command Injection via {func_name}",
+                    description=f"{func_name} always invokes a system shell and allows shell metacharacter exploitation.",
+                    line_number=lineno,
+                    code_snippet=snippet,
+                    suggested_fix="Use subprocess.run([...], shell=False, check=True) with explicit argument list.",
+                    remediation_guide="Never pass strings through a system shell.",
+                )
+            )
+        elif func_name.startswith("subprocess."):
+            shell_true = False
+            # Positional shell flag on Popen(..., shell=...) is arg index 7
+            if func_name == "subprocess.Popen" and len(node.args) > 7:
+                pos_shell = node.args[7]
+                if not (isinstance(pos_shell, ast.Constant) and pos_shell.value is False):
+                    shell_true = True
             for kw in node.keywords:
                 if kw.arg == "shell":
-                    is_explicit_false = isinstance(kw.value, ast.Constant) and kw.value.value is False
-                    if not is_explicit_false:
-                        self.findings.append(
-                            SASTFinding(
-                                rule_id="SEC-PY-CMD-001",
-                                cwe_id="CWE-78",
-                                owasp_category="A03:2021-Injection",
-                                severity=FindingSeverity.CRITICAL,
-                                title="OS Command Injection via subprocess with shell=True",
-                                description="subprocess invoked with shell=True or dynamic shell flag allows shell meta-character exploitation and arbitrary command execution.",
-                                line_number=lineno,
-                                code_snippet=snippet,
-                                suggested_fix="Set shell=False and pass arguments as an explicit list: subprocess.run(['cmd', arg1, arg2], check=True)",
-                                remediation_guide="Never invoke subprocess with shell=True. Pass command and arguments as a sequence of strings.",
-                            )
-                        )
+                    if isinstance(kw.value, ast.Constant) and kw.value.value is True:
+                        shell_true = True
+                elif kw.arg is None and isinstance(kw.value, ast.Dict):
+                    for k_node, v_node in zip(kw.value.keys, kw.value.values):
+                        if (
+                            isinstance(k_node, ast.Constant)
+                            and k_node.value == "shell"
+                            and isinstance(v_node, ast.Constant)
+                            and v_node.value is True
+                        ):
+                            shell_true = True
+            if shell_true:
+                self.findings.append(
+                    SASTFinding(
+                        rule_id="SEC-PY-CMD-001",
+                        cwe_id="CWE-78",
+                        owasp_category="A03:2021-Injection",
+                        severity=FindingSeverity.CRITICAL,
+                        title="OS Command Injection via subprocess with shell=True",
+                        description="subprocess invoked with shell=True allows shell meta-character exploitation and arbitrary command execution.",
+                        line_number=lineno,
+                        code_snippet=snippet,
+                        suggested_fix="Set shell=False and pass arguments as an explicit list: subprocess.run(['cmd', arg1, arg2], check=True)",
+                        remediation_guide="Never invoke subprocess with shell=True. Pass command and arguments as a sequence of strings.",
+                    )
+                )
         elif func_name in ("os.system", "os.popen", "pty.spawn", "posix.system"):
             if node.args:
                 self.findings.append(
@@ -479,9 +558,9 @@ class SASTScanner:
             FindingSeverity.CRITICAL,
             "Use PreparedStatement with setString/setInt binding parameters.",
         ),
-        # Path Traversal (skip relative JS/TS module imports like import X from '../utils')
+        # Path Traversal (skip standalone JS/TS import/export/require-only module paths, NOT chained fs calls!)
         (
-            re.compile(r"""^(?!\s*(?:import|export)\b)(?!.*\brequire\s*\().*(?:\.\./|\.\.\\)"""),
+            re.compile(r"""^(?!\s*(?:import|export)\b)(?!\s*(?:const|let|var)\s+\w+\s*=\s*require\s*\(\s*['"]\.\.?/).*(?:\.\./|\.\.\\)"""),
             ("python", "javascript", "typescript", "go", "java", "ruby", "php"),
             "Potential Path Traversal Pattern ('../')",
             "SEC-GEN-PATH-001",
@@ -600,22 +679,31 @@ class SASTScanner:
             ext = filename.lower().rsplit(".", 1)[-1]
             ext_map = {
                 "py": "python",
+                "pyi": "python",
                 "js": "javascript",
+                "mjs": "javascript",
+                "cjs": "javascript",
                 "jsx": "javascript",
                 "ts": "typescript",
+                "mts": "typescript",
+                "cts": "typescript",
                 "tsx": "typescript",
                 "go": "go",
                 "java": "java",
+                "kt": "kotlin",
+                "kts": "kotlin",
                 "rb": "ruby",
                 "php": "php",
                 "sql": "sql",
+                "html": "html",
+                "htm": "html",
                 "sh": "shell",
                 "bash": "shell",
             }
             if ext in ext_map:
                 return ext_map[ext]
 
-        lang = language.lower().strip() if language else "python"
+        lang = language.lower().strip() if language else "auto"
         if lang in ("py", "python", "python3"):
             return "python"
         if lang in ("js", "javascript", "node"):
@@ -626,4 +714,6 @@ class SASTScanner:
             return "go"
         if lang in ("java",):
             return "java"
-        return lang or "python"
+        if lang in ("kt", "kotlin"):
+            return "kotlin"
+        return lang or "auto"
