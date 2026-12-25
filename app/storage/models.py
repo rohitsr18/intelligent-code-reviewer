@@ -93,7 +93,7 @@ class CreateSessionRequest(BaseModel):
         from app.api.v1.models import SUPPORTED_LANGUAGES
         lang = v.strip().lower()
         if lang == "auto" or lang not in SUPPORTED_LANGUAGES:
-            raise ValueError(f"Unsupported session language: '{v}'")
+            raise ValueError("Unsupported session language")
         return lang
 
 

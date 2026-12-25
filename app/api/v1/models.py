@@ -60,7 +60,7 @@ def _validate_supported_language(v: str) -> str:
     lang = v.strip().lower()
     if lang not in SUPPORTED_LANGUAGES:
         raise ValueError(
-            f"Unsupported language: '{v[:32]}'. Supported: {', '.join(sorted(SUPPORTED_LANGUAGES))}"
+            f"Unsupported language. Supported: {', '.join(sorted(SUPPORTED_LANGUAGES))}"
         )
     return lang
 
@@ -219,7 +219,7 @@ class ReviewSubmissionRequest(BaseModel):
         sev = (v or "low").strip().lower()
         if sev not in ALLOWED_SEVERITIES:
             raise ValueError(
-                f"Unsupported min_severity: '{v}'. Supported: {', '.join(sorted(ALLOWED_SEVERITIES))}"
+                f"Unsupported min_severity. Supported: {', '.join(sorted(ALLOWED_SEVERITIES))}"
             )
         return sev
 

@@ -55,7 +55,7 @@ class HistoricalRule(BaseModel):
     def normalize_rule_id(cls, v: str) -> str:
         norm = v.strip().upper()
         if not _RULE_ID_RE.fullmatch(norm):
-            raise ValueError(f"Invalid rule_id format: {v[:40]!r}")
+            raise ValueError("Invalid rule_id format (must match ^[A-Z0-9][A-Z0-9._-]{1,63}$)")
         return norm
 
     def to_prompt_instruction(self) -> str:
