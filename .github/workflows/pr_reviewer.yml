@@ -12,7 +12,9 @@ permissions:
 
 jobs:
   ai-code-review:
-    name: 24/7 AI Code Reviewer
+    name: Automated AI Code Review
+    # Never run against untrusted fork PRs with privileged endpoints
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
 
     steps:
@@ -21,7 +23,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Set up Python
+      - name: Set up Python 3.11
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -35,7 +37,8 @@ jobs:
       - name: Run Intelligent Code Reviewer
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REVIEWER_SERVICE_URL: "https://code-reviewer-633952982144.us-central1.run.app"
+          REVIEWER_SERVICE_URL: ${{ secrets.REVIEWER_SERVICE_URL }}
+          REVIEWER_AUTH_TOKEN: ${{ secrets.REVIEWER_AUTH_TOKEN }}
+          PR_BASE_REF: "origin/${{ github.base_ref }}"
         run: |
-          python scripts/pr_review_bot.py --mode=pr --base-ref="origin/${{ github.base_ref }}"
-
+          python scripts/pr_review_bot.py --mode=pr --base-ref="$PR_BASE_REF"
