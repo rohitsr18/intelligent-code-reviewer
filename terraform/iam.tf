@@ -19,7 +19,8 @@ resource "google_project_iam_member" "bq_job_user" {
   member  = "serviceAccount:${google_service_account.reviewer_sa.email}"
 }
 
-# IAM Role: Vertex AI User (calling Gemini LLM models)
+# IAM Role: Vertex AI User (required for Gemini generateContent on Vertex AI).
+# For stricter least-privilege, replace with a custom role containing only aiplatform.endpoints.predict.
 resource "google_project_iam_member" "vertex_user" {
   project = var.project_id
   role    = "roles/aiplatform.user"
@@ -33,8 +34,17 @@ resource "google_project_iam_member" "firestore_user" {
   member  = "serviceAccount:${google_service_account.reviewer_sa.email}"
 }
 
-# Grant public invoker ONLY when IAP LB is explicitly disabled; otherwise Cloud Run ingress
-# requires an authenticated HTTPS Load Balancer + IAP backend service in front of it.
+# Grant IAP service agent Cloud Run invoker permission when IAP is enabled and an LB/SA is configured.
+resource "google_cloud_run_v2_service_iam_member" "iap_invoker" {
+  count    = var.iap_enabled && length(trimspace(var.lb_iap_service_account_email)) > 0 ? 1 : 0
+  project  = var.project_id
+  location = var.region
+  name     = google_cloud_run_v2_service.code_reviewer_api.name
+  role     = "roles/run.invoker"
+  member   = "serviceAccount:${trimspace(var.lb_iap_service_account_email)}"
+}
+
+# Grant public invoker ONLY when IAP LB is explicitly disabled (non-prod/local demos only).
 resource "google_cloud_run_v2_service_iam_member" "public_invoker_non_iap" {
   count    = var.iap_enabled ? 0 : 1
   project  = var.project_id

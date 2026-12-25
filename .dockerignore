@@ -8,10 +8,17 @@ __pycache__
 *.pyd
 .pytest_cache
 .coverage
+coverage.xml
 htmlcov
 .DS_Store
 .env
-.env.local
+.env.*
+*.pem
+*.key
+*.tfstate
+*.tfstate.*
+.terraform/
+*.tfvars
 service_account.json
 credentials/
 tests/
@@ -20,5 +27,6 @@ terraform/
 scripts/
 sql/
 *.md
+!THIRD_PARTY_NOTICES.md
 *.jpg
 *.svg

@@ -21,6 +21,7 @@ provider "google" {
 locals {
   services = [
     "run.googleapis.com",
+    "compute.googleapis.com",
     "artifactregistry.googleapis.com",
     "bigquery.googleapis.com",
     "firestore.googleapis.com",

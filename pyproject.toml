@@ -11,6 +11,9 @@ license = { text = "MIT" }
 requires-python = ">=3.11"
 authors = [{ name = "Rohit Raj" }]
 
+[tool.setuptools.packages.find]
+include = ["app*"]
+
 [tool.pytest.ini_options]
 minversion = "7.0"
 addopts = "-ra -q --strict-markers"
@@ -30,3 +33,5 @@ target-version = ['py311']
 python_version = "3.11"
 ignore_missing_imports = true
 warn_unused_ignores = true
+check_untyped_defs = true
+no_implicit_optional = true
