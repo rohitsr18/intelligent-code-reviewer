@@ -1,0 +1,115 @@
+{
+  "name": "code-sarathi",
+  "displayName": "Code Sarathi — Automated Code Review",
+  "description": "Real-time security, architecture, and AI-assisted code review feedback directly inside VS Code and Google Cloud Shell Editor.",
+  "version": "1.0.0",
+  "publisher": "code-sarathi",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Linters",
+    "Programming Languages",
+    "Other"
+  ],
+  "keywords": [
+    "code review",
+    "security",
+    "sast",
+    "gemini",
+    "vertex ai",
+    "cloud shell"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "codeSarathi.reviewFile",
+        "title": "Code Sarathi: Review Active File"
+      },
+      {
+        "command": "codeSarathi.reviewSelection",
+        "title": "Code Sarathi: Review Selection"
+      },
+      {
+        "command": "codeSarathi.planAutoFix",
+        "title": "Code Sarathi: Plan Verified Auto-PR Fixes"
+      },
+      {
+        "command": "codeSarathi.configureAuth",
+        "title": "Code Sarathi: Set API / IAP Bearer Token"
+      },
+      {
+        "command": "codeSarathi.clearAuth",
+        "title": "Code Sarathi: Clear Stored Token"
+      }
+    ],
+    "configuration": {
+      "title": "Code Sarathi",
+      "properties": {
+        "codeSarathi.serverUrl": {
+          "type": "string",
+          "default": "http://127.0.0.1:8080",
+          "description": "Code Sarathi backend URL. Remote hosts must use https:// (plain http:// is allowed only for localhost/127.0.0.1)."
+        },
+        "codeSarathi.enableRealTime": {
+          "type": "boolean",
+          "default": true,
+          "description": "Run lightweight static SAST checks as you type (uses debounced requests; full AI review runs on save or command)."
+        },
+        "codeSarathi.reviewOnSave": {
+          "type": "boolean",
+          "default": true,
+          "description": "Run full Code Sarathi review (server-side DLP + static analyzers + AI) when saving a file."
+        },
+        "codeSarathi.debounceMs": {
+          "type": "number",
+          "default": 800,
+          "minimum": 300,
+          "maximum": 5000,
+          "description": "Debounce interval in milliseconds for real-time in-editor SAST scans."
+        },
+        "codeSarathi.minSeverity": {
+          "type": "string",
+          "enum": [
+            "info",
+            "low",
+            "medium",
+            "high",
+            "critical"
+          ],
+          "default": "low",
+          "description": "Minimum finding severity displayed in the Problems panel."
+        },
+        "codeSarathi.maxFileSizeBytes": {
+          "type": "number",
+          "default": 500000,
+          "minimum": 1024,
+          "maximum": 500000,
+          "description": "Maximum UTF-8 byte size sent to the review server."
+        },
+        "codeSarathi.requestTimeoutMs": {
+          "type": "number",
+          "default": 30000,
+          "minimum": 3000,
+          "maximum": 60000,
+          "description": "HTTP request timeout in milliseconds."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "test": "node --test test/extension.test.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.4.0"
+  }
+}
