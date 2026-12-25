@@ -63,6 +63,19 @@ Code Sarathi is licensed under the [MIT License](LICENSE). This project uses ope
 | `urllib3` | `2.6.3` | MIT |
 | `websockets` | `15.0.1` | BSD-3-Clause |
 
+## Additional `uvicorn[standard]` Extras (Python 3.11 Linux Container)
+
+The production Docker image (`python:3.11-slim`) installs `uvicorn[standard]` extras that are not always present in local macOS Python 3.9 snapshots:
+
+| Package | Typical License | Notes |
+| :--- | :--- | :--- |
+| `httptools` | MIT | Fast HTTP parser |
+| `PyYAML` | MIT | YAML config parser |
+| `uvloop` | Apache-2.0 OR MIT | Linux/macOS libuv event loop |
+| `watchfiles` | MIT | File reload helper (dev) |
+
+*Note: `exceptiongroup` in the local Python 3.9 `.venv` snapshot above is not installed on Python 3.11+ (built into standard library).*
+
 *Notice: `certifi` is licensed under **MPL-2.0** (file-level copyleft). Keep `certifi` unmodified when redistributing container images, or make modified source code available at the upstream link above.*
 
 *(Local development environments upgraded from earlier revisions may also contain unused packages such as `google-cloud-aiplatform`, `python-jose`, or `ecdsa`; recreate the virtual environment from `requirements.txt` and `requirements-dev.txt` for a clean install.)*
