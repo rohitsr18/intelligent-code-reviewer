@@ -203,6 +203,29 @@ class ArchLintResponse(BaseModel):
 ALLOWED_SEVERITIES = {"info", "low", "medium", "high", "critical"}
 
 
+class PacketCompressRequest(BaseModel):
+    code: str = Field(..., min_length=1, max_length=2_000_000)
+    language: str = Field(default="auto", max_length=32)
+    filename: Optional[str] = Field(default=None, max_length=255)
+    tier1_only: bool = False
+
+    @field_validator("language")
+    @classmethod
+    def validate_language(cls, v: str) -> str:
+        return _validate_supported_language(v)
+
+
+class PacketCompressResponse(BaseModel):
+    original_chars: int
+    compressed_chars: int
+    reduction_pct: float
+    estimated_tokens_saved: int
+    compressed_packet: str
+    preserved_symbols: List[str] = Field(default_factory=list)
+    tier1_skipped_llm: bool = False
+    skip_reason: Optional[str] = None
+
+
 class ReviewSubmissionRequest(BaseModel):
     code: str = Field(..., min_length=1, max_length=2_000_000)
     language: str = Field(default="auto", max_length=32)
@@ -215,6 +238,23 @@ class ReviewSubmissionRequest(BaseModel):
         default=None,
         max_length=64,
         description="Optional LLM model ID from Gemini, GPT, or Claude (defaults to server flagship).",
+    )
+    model_inversion: bool = Field(
+        default=False,
+        description="Route review to a different model family than the model that authored the code.",
+    )
+    author_model: Optional[str] = Field(
+        default=None,
+        max_length=64,
+        description="Optional hint of which model family wrote the code (claude, gpt, gemini, auto).",
+    )
+    tier1_only: bool = Field(
+        default=False,
+        description="Run zero-cost deterministic analyzers only without calling an LLM.",
+    )
+    compress_context: bool = Field(
+        default=False,
+        description="Build a token-compressed Review Packet before calling the LLM.",
     )
 
     @field_validator("model")
@@ -274,6 +314,8 @@ class ReviewSubmissionResponse(BaseModel):
     intent_audit_summary: Optional[Dict[str, Any]] = None
     contract_drift_summary: Optional[Dict[str, Any]] = None
     architecture_lint_summary: Optional[Dict[str, Any]] = None
+    model_inversion_info: Optional[Dict[str, Any]] = None
+    packet_summary: Optional[Dict[str, Any]] = None
     analysis: Optional[ReviewAnalysisResult] = None
 
 
@@ -300,6 +342,8 @@ class ReviewDetailResponse(BaseModel):
     intent_audit_summary: Optional[Dict[str, Any]] = None
     contract_drift_summary: Optional[Dict[str, Any]] = None
     architecture_lint_summary: Optional[Dict[str, Any]] = None
+    model_inversion_info: Optional[Dict[str, Any]] = None
+    packet_summary: Optional[Dict[str, Any]] = None
     analysis: Optional[ReviewAnalysisResult] = None
 
 
