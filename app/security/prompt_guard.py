@@ -1,13 +1,23 @@
 import re
+import unicodedata
 from typing import List, Optional, Tuple
 from app.security.models import PromptGuardResult
 
-# Bidirectional / zero-width control characters (Trojan Source CVE-2021-42574)
-_BIDI_AND_ZW_RE = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]")
+# Bidirectional / zero-width / invisible / Unicode tag chars (Trojan Source & prompt smuggling)
+_BIDI_AND_ZW_RE = re.compile(
+    r"[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufe00-\ufe0f\ufeff\U000e0000-\U000e007f]"
+)
 _BOUNDARY_TAG_RE = re.compile(
     r"</?\s*(?:untrusted_source_code|pr_metadata|team_policy_rules)[^>]*>",
     re.IGNORECASE,
 )
+
+
+def strip_invisible_chars(text: str) -> str:
+    """Removes bidi controls, zero-width chars, variation selectors, and Unicode tag chars."""
+    if not text:
+        return ""
+    return _BIDI_AND_ZW_RE.sub("", text)
 
 
 class PromptGuard:
@@ -75,10 +85,13 @@ class PromptGuard:
 
         normalized_code = _BIDI_AND_ZW_RE.sub("", code)
         normalized_context = _BIDI_AND_ZW_RE.sub("", context or "")
+        # NFKC-normalize copies for homoglyph/fullwidth injection detection
+        scan_code = unicodedata.normalize("NFKC", normalized_code)
+        scan_context = unicodedata.normalize("NFKC", normalized_context)
 
         for flag_name, pattern, weight in self.INJECTION_PATTERNS:
-            if pattern.search(normalized_code) or (
-                normalized_context and pattern.search(normalized_context)
+            if pattern.search(scan_code) or (
+                scan_context and pattern.search(scan_context)
             ):
                 flags.append(flag_name)
                 max_risk = max(max_risk, weight)
@@ -105,4 +118,5 @@ class PromptGuard:
             risk_score=round(max_risk, 2),
             flags=flags,
             secured_prompt=secured_prompt,
+            sanitized_context=normalized_context,
         )
