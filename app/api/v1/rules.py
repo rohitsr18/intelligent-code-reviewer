@@ -2,9 +2,11 @@ import logging
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from pydantic import BaseModel, Field
 
-from app.analytics.models import HistoricalRule, RuleIngestResult
+from app.analytics.models import HistoricalRule, RuleCategory, RuleIngestResult, RuleSeverity
 from app.analytics.service import HistoricalLearningService, get_historical_learning_service
+from app.analytics.team_memory import build_dismissed_reply_rule, build_postmortem_rule
 from app.api.v1.models import validate_firestore_doc_id
 from app.auth.iap import get_current_user
 from app.auth.models import AuthenticatedUser, Role
@@ -135,3 +137,102 @@ async def get_review_analytics(
         target_user_id = user.user_id
 
     return await service.get_user_events(user_id=target_user_id, limit=limit)
+
+
+class PostmortemRuleRequest(BaseModel):
+    incident_note: str = Field(..., min_length=5, max_length=4000)
+    language: str = Field(default="all", max_length=32)
+    title: Optional[str] = Field(default=None, max_length=120)
+    category: Optional[RuleCategory] = None
+    severity: Optional[RuleSeverity] = None
+    rule_id: Optional[str] = Field(default=None, max_length=64)
+    target_service: Optional[str] = Field(default=None, max_length=64)
+
+
+class DismissedReplyRequest(BaseModel):
+    original_comment: str = Field(..., min_length=3, max_length=1000)
+    rationale: str = Field(..., min_length=3, max_length=1000)
+    language: str = Field(default="all", max_length=32)
+    rule_id: Optional[str] = Field(default=None, max_length=64)
+
+
+@router.post(
+    "/postmortem",
+    response_model=HistoricalRule,
+    status_code=status.HTTP_201_CREATED,
+    summary="Convert an incident postmortem note into a persistent Team Memory rule",
+    dependencies=[Depends(check_api_rate_limit)],
+)
+async def create_postmortem_rule(
+    req: PostmortemRuleRequest,
+    user: AuthenticatedUser = Depends(require_role(Role.REVIEWER)),
+    service: HistoricalLearningService = Depends(get_historical_learning_service),
+) -> HistoricalRule:
+    try:
+        rule = build_postmortem_rule(
+            req.incident_note,
+            created_by=user.email,
+            language=req.language,
+            title=req.title,
+            category=req.category,
+            severity=req.severity,
+            rule_id=req.rule_id,
+            target_service=req.target_service,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
+        ) from exc
+    await service.backend.insert_rules([rule])
+    logger.info("AUDIT team_memory_postmortem actor=%s rule_id=%s", user.user_id, rule.rule_id)
+    return rule
+
+
+@router.post(
+    "/dismissed-reply",
+    response_model=HistoricalRule,
+    status_code=status.HTTP_201_CREATED,
+    summary="Save a dismissed PR review reply as a repo-level Team Memory suppression rule",
+    dependencies=[Depends(check_api_rate_limit)],
+)
+async def save_dismissed_reply_memory(
+    req: DismissedReplyRequest,
+    user: AuthenticatedUser = Depends(require_role(Role.REVIEWER)),
+    service: HistoricalLearningService = Depends(get_historical_learning_service),
+) -> HistoricalRule:
+    try:
+        rule = build_dismissed_reply_rule(
+            req.original_comment,
+            req.rationale,
+            created_by=user.email,
+            language=req.language,
+            rule_id=req.rule_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
+        ) from exc
+    await service.backend.insert_rules([rule])
+    logger.info("AUDIT team_memory_dismissed actor=%s rule_id=%s", user.user_id, rule.rule_id)
+    return rule
+
+
+@router.get(
+    "/memory",
+    response_model=List[HistoricalRule],
+    summary="List persistent Team Memory rules (postmortems and dismissed PR replies)",
+    dependencies=[Depends(check_api_rate_limit)],
+)
+async def list_team_memory_rules(
+    language: Optional[str] = Query(None, max_length=32),
+    user: AuthenticatedUser = Depends(get_current_user),
+    service: HistoricalLearningService = Depends(get_historical_learning_service),
+) -> List[HistoricalRule]:
+    rules = await service.get_enrichment_rules(language=language or "")
+    memory_rules = [r for r in rules if "team-memory" in (r.tags or [])]
+    if user.is_reviewer_or_above:
+        return memory_rules
+    return [
+        r.model_copy(update={"created_by": "team-policy"}) if "@" in (r.created_by or "") else r
+        for r in memory_rules
+    ]
