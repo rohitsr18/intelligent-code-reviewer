@@ -267,6 +267,8 @@ class SchemaContractDriftDetector:
         if not is_db_context:
             return []
 
+        in_downgrade = False
+        downgrade_indent = -1
         for lineno, line in enumerate(lines, 1):
             stripped = line.strip()
             # In diffs, skip deleted lines; also skip comment lines
@@ -274,6 +276,17 @@ class SchemaContractDriftDetector:
                 ("#", "--")
             ):
                 continue
+
+            clean_line = line[1:] if (line.startswith("+") and not line.startswith("+++")) else line
+            clean_stripped = clean_line.strip()
+            if clean_stripped:
+                indent = len(clean_line) - len(clean_line.lstrip(" \t"))
+                if re.match(r"^def\s+downgrade\s*\(", clean_stripped):
+                    in_downgrade = True
+                    downgrade_indent = indent
+                elif in_downgrade and indent <= downgrade_indent:
+                    in_downgrade = False
+                    downgrade_indent = -1
 
             for (
                 pattern,
@@ -285,6 +298,8 @@ class SchemaContractDriftDetector:
                 desc_tmpl,
                 fix,
             ) in self.DB_MIGRATION_PATTERNS:
+                if in_downgrade and rule_id.startswith("DRIFT-DB-DROP"):
+                    continue
                 if rule_id == "DRIFT-DB-NOT-NULL-NO-DEFAULT-001":
                     if "op.add_column" not in line.lower():
                         continue
@@ -312,7 +327,7 @@ class SchemaContractDriftDetector:
                         if started and paren_depth <= 0:
                             break
                     window = " ".join(call_chunks)
-                    if "server_default" in window.lower():
+                    if re.search(r"server_default\s*=\s*(?!None\b)", window, re.IGNORECASE):
                         continue
                     m = pattern.search(window)
                 else:

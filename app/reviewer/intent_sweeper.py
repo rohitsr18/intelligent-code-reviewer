@@ -374,7 +374,8 @@ class IntentArtifactSweeper:
             )
 
         context_sanitized = redact_snippet(context) or ""
-        context_lower = context_sanitized.lower()
+        # Strip <REDACTED_...> tokens before keyword/domain matching so redacted secrets don't suppress drift
+        context_for_terms = re.sub(r"<REDACTED_[^>]+>", " ", context_sanitized).lower()
         drift_reasons: List[str] = []
         unintended_files: List[str] = []
         missing_items: List[str] = []
@@ -382,7 +383,7 @@ class IntentArtifactSweeper:
         # Determine target domains from context
         context_domains = set()
         for domain, keywords in self.SENSITIVE_DOMAINS.items():
-            if any(kw in context_lower for kw in keywords):
+            if any(kw in context_for_terms for kw in keywords):
                 context_domains.add(domain)
 
         # Detect target (b/) files from diff headers or filename
@@ -396,18 +397,22 @@ class IntentArtifactSweeper:
         # Check for scope creep in sensitive domains
         for f_path in modified_files:
             f_lower = f_path.lower()
+            safe_path = redact_snippet(f_path) or f_path
             for domain, keywords in self.SENSITIVE_DOMAINS.items():
                 if any(kw in f_lower for kw in keywords):
                     if domain not in context_domains:
-                        unintended_files.append(f_path)
+                        unintended_files.append(safe_path)
                         drift_reasons.append(
-                            f"File '{f_path}' touches '{domain}' domain, which was not mentioned in context '{context_sanitized[:200]}'."
+                            redact_snippet(
+                                f"File '{safe_path}' touches '{domain}' domain, which was not mentioned in context '{context_sanitized[:200]}'."
+                            )
+                            or ""
                         )
 
         # Check if prominent context terms are completely missing from the changes
         significant_terms = [
             w
-            for w in re.findall(r"\b[a-zA-Z]{4,}\b", context_lower)
+            for w in re.findall(r"\b[a-zA-Z]{4,}\b", context_for_terms)
             if w
             not in ("with", "from", "that", "this", "have", "make", "need", "into", "some", "only")
         ]

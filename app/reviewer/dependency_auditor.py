@@ -111,6 +111,8 @@ def _parse_version_tuple(v_str: str) -> Optional[Tuple[int, ...]]:
     core = re.split(r"[\-+]", cleaned, maxsplit=1)[0]
     parts = []
     for chunk in core.split("."):
+        if len(chunk) > 18:
+            return None
         m_dig = re.match(r"^(\d+)", chunk)
         if m_dig and m_dig.group(1) == chunk:
             parts.append(int(chunk))
@@ -137,6 +139,84 @@ def _is_version_vulnerable(installed: str, vulnerable_below: str) -> bool:
         if inst_tuple is not None and (inst_tuple + (0,))[:4] < t4:
             return True
     return False
+
+
+_KNOWN_PERMISSIVE_LICENSES = {
+    "MIT",
+    "APACHE-2.0",
+    "BSD-2-CLAUSE",
+    "BSD-3-CLAUSE",
+    "BSD-0-CLAUSE",
+    "0BSD",
+    "ISC",
+    "UNLICENSE",
+    "CC0-1.0",
+    "CC0",
+    "ZLIB",
+    "BSL-1.0",
+    "PSF-2.0",
+    "PYTHON-2.0",
+}
+
+
+def _is_spdx_restrictive(expr: str, restrictive_licenses: List[str]) -> Optional[str]:
+    """Evaluates balanced SPDX OR/AND expressions with exact token boundaries.
+
+    Returns the first mandatory restrictive license token, or None if an explicitly
+    recognized permissive branch satisfies the expression (unknown tokens fail closed).
+    """
+    tokens = re.findall(r"\(|\)|[^\s()]+", expr.upper())
+    if not tokens:
+        return None
+    idx = 0
+
+    def _eval_atom(tok: str) -> Tuple[bool, Optional[str]]:
+        for bad in restrictive_licenses:
+            if re.fullmatch(rf"{re.escape(bad)}(?:-(?:ONLY|OR-LATER))?", tok):
+                return False, bad
+        return (tok in _KNOWN_PERMISSIVE_LICENSES), None
+
+    def _parse_or() -> Tuple[bool, Optional[str]]:
+        nonlocal idx
+        perm, first_bad = _parse_and()
+        while idx < len(tokens) and tokens[idx] == "OR":
+            idx += 1
+            b_perm, b_bad = _parse_and()
+            perm = perm or b_perm
+            if first_bad is None and b_bad is not None:
+                first_bad = b_bad
+        return (True, None) if perm else (False, first_bad)
+
+    def _parse_and() -> Tuple[bool, Optional[str]]:
+        nonlocal idx
+        perm, bad = _parse_primary()
+        while idx < len(tokens) and tokens[idx] == "AND":
+            idx += 1
+            r_perm, r_bad = _parse_primary()
+            perm = perm and r_perm
+            if bad is None and r_bad is not None:
+                bad = r_bad
+        return (perm, bad)
+
+    def _parse_primary() -> Tuple[bool, Optional[str]]:
+        nonlocal idx
+        if idx >= len(tokens):
+            return False, None
+        tok = tokens[idx]
+        if tok == "(":
+            idx += 1
+            val = _parse_or()
+            if idx < len(tokens) and tokens[idx] == ")":
+                idx += 1
+            return val
+        if tok in ("WITH", "AND", "OR", ")"):
+            idx += 1
+            return False, None
+        idx += 1
+        return _eval_atom(tok)
+
+    is_perm, bad_lic = _parse_or()
+    return None if is_perm else bad_lic
 
 
 # Curated Known Critical/High CVE Advisories Database
@@ -490,16 +570,16 @@ class DependencyAuditor:
                                 )
                             )
                 packages = data.get("packages", {})
-                if isinstance(packages, dict):
+                if isinstance(packages, dict) and packages:
                     for pkg_path, meta in packages.items():
                         if (
                             not isinstance(meta, dict)
-                            or not meta.get("version")
+                            or not isinstance(meta.get("version"), str)
                             or "node_modules/" not in pkg_path
                         ):
                             continue
                         pkg_name = pkg_path.rsplit("node_modules/", 1)[-1].lower()
-                        ver_str = str(meta["version"])
+                        ver_str = meta["version"]
                         clean_ver = re.sub(r"^[^\d]+", "", ver_str)
                         results.append(
                             DiscoveredDependency(
@@ -510,6 +590,7 @@ class DependencyAuditor:
                                 raw_line=f'"{pkg_name}": "{ver_str}"',
                             )
                         )
+                    return results
                 return results
         except Exception:
             pass
@@ -746,37 +827,26 @@ class DependencyAuditor:
             if lic_name:
                 # Redact BEFORE uppercasing so secrets/tokens embedded in license strings never leak!
                 safe_lic = (redact_snippet(lic_name) or lic_name).upper()
-                or_branches = [b.strip() for b in re.split(r"\s+OR\s+", safe_lic) if b.strip()]
-                has_permissive_branch = any(
-                    any(
-                        perm in br
-                        for perm in ("MIT", "APACHE-2.0", "BSD-", "ISC", "UNLICENSE", "CC0")
+                bad_lic = _is_spdx_restrictive(safe_lic, list(RESTRICTIVE_LICENSES))
+                if bad_lic is not None:
+                    findings.append(
+                        DependencyFinding(
+                            package="project_manifest",
+                            installed_version=safe_lic,
+                            issue_type="license",
+                            cve_id=None,
+                            severity=FindingSeverity.HIGH,
+                            title=f"[License Policy Violation] Restrictive License Declared: {safe_lic}",
+                            description=f"Manifest declares '{safe_lic}'. Confirm compatibility with organizational licensing policy (automated indicator — not legal advice).",
+                            remediation="Consult legal counsel or consider a permissive license such as MIT or Apache-2.0.",
+                            line_number=None,
+                        )
                     )
-                    for br in or_branches
-                )
-                if not (len(or_branches) > 1 and has_permissive_branch):
-                    for bad_lic in RESTRICTIVE_LICENSES:
-                        if re.search(
-                            rf"(?<![A-Za-z0-9-]){re.escape(bad_lic)}(?:-(?:ONLY|OR-LATER))?(?![A-Za-z0-9-])",
-                            safe_lic,
-                        ):
-                            findings.append(
-                                DependencyFinding(
-                                    package="project_manifest",
-                                    installed_version=safe_lic,
-                                    issue_type="license",
-                                    cve_id=None,
-                                    severity=FindingSeverity.HIGH,
-                                    title=f"[License Policy Violation] Restrictive License Declared: {safe_lic}",
-                                    description=f"Manifest declares '{safe_lic}'. Confirm compatibility with organizational licensing policy (automated indicator — not legal advice).",
-                                    remediation="Consult legal counsel or consider a permissive license such as MIT or Apache-2.0.",
-                                    line_number=None,
-                                )
-                            )
-                            break
 
         # Never leak credentials/tokens embedded in manifest fields, versions, or finding text
         for dep in discovered:
+            if dep.name:
+                dep.name = redact_snippet(dep.name) or dep.name
             if dep.raw_line:
                 dep.raw_line = redact_snippet(dep.raw_line)
             if dep.version_spec:
@@ -784,6 +854,8 @@ class DependencyAuditor:
             if dep.parsed_version:
                 dep.parsed_version = redact_snippet(dep.parsed_version)
         for f in findings:
+            if f.package:
+                f.package = redact_snippet(f.package) or f.package
             if f.installed_version:
                 f.installed_version = redact_snippet(f.installed_version) or f.installed_version
             if f.title:

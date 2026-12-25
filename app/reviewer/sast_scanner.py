@@ -265,14 +265,14 @@ class _PythonASTSecurityVisitor(ast.NodeVisitor):
             )
         elif func_name.startswith("subprocess."):
             shell_true = False
-            # Positional shell flag on Popen(..., shell=...) is arg index 7
-            if func_name == "subprocess.Popen" and len(node.args) > 7:
-                pos_shell = node.args[7]
-                if not (isinstance(pos_shell, ast.Constant) and pos_shell.value is False):
+            # Positional shell flag on subprocess.Popen.__init__ (excluding self) is arg index 8 (index 7 is close_fds)
+            if func_name == "subprocess.Popen" and len(node.args) > 8:
+                pos_shell = node.args[8]
+                if not (isinstance(pos_shell, ast.Constant) and bool(pos_shell.value) is False):
                     shell_true = True
             for kw in node.keywords:
                 if kw.arg == "shell":
-                    if isinstance(kw.value, ast.Constant) and kw.value.value is True:
+                    if isinstance(kw.value, ast.Constant) and bool(kw.value.value) is True:
                         shell_true = True
                 elif kw.arg is None and isinstance(kw.value, ast.Dict):
                     for k_node, v_node in zip(kw.value.keys, kw.value.values):
@@ -280,7 +280,7 @@ class _PythonASTSecurityVisitor(ast.NodeVisitor):
                             isinstance(k_node, ast.Constant)
                             and k_node.value == "shell"
                             and isinstance(v_node, ast.Constant)
-                            and v_node.value is True
+                            and bool(v_node.value) is True
                         ):
                             shell_true = True
             if shell_true:
@@ -339,11 +339,18 @@ class _PythonASTSecurityVisitor(ast.NodeVisitor):
             )
         elif func_name == "yaml.load":
             has_safe_loader = False
+            loader_node = node.args[1] if len(node.args) > 1 else None
             for kw in node.keywords:
                 if kw.arg == "Loader":
-                    loader_name = self._get_call_name(kw.value)
-                    if "SafeLoader" in loader_name:
-                        has_safe_loader = True
+                    loader_node = kw.value
+            if loader_node is not None:
+                loader_name = self._get_call_name(loader_node)
+                if loader_name in (
+                    "SafeLoader",
+                    "CSafeLoader",
+                    "BaseLoader",
+                ) or loader_name.endswith((".SafeLoader", ".CSafeLoader", ".BaseLoader")):
+                    has_safe_loader = True
             if not has_safe_loader:
                 self.findings.append(
                     SASTFinding(
