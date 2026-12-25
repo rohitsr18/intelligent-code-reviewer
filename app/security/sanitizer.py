@@ -1,3 +1,4 @@
+import ipaddress
 import math
 import re
 from typing import Dict, List, Optional, Tuple
@@ -33,13 +34,11 @@ def _luhn_check(digits: str) -> bool:
 
 
 _NON_SECRET_PLACEHOLDER_PREFIXES = (
-    "<REDACTED",
     "os.environ",
     "os.getenv",
     "process.env",
     "${",
     "{{",
-    "$",
     "env(",
     "YOUR_",
     "REPLACE_",
@@ -47,6 +46,21 @@ _NON_SECRET_PLACEHOLDER_PREFIXES = (
     "CHANGEME",
     "DUMMY",
     "PLACEHOLDER",
+)
+
+_EXACT_REDACTION_TOKEN_RE = re.compile(
+    r"^<REDACTED_(?:SECRET|DB_PWD|CREDENTIAL|PII)(?::[A-Z0-9_]+)*:\d+>$"
+)
+_SAFE_REDACTED_URI_RE = re.compile(
+    r"://[^/\s:@]*:<REDACTED_DB_PWD:\d+>@"
+)
+_ENV_VAR_PLACEHOLDER_RE = re.compile(
+    r"^(?:\$[A-Za-z_][A-Za-z0-9_]*|\$\{[A-Za-z0-9_.:-]+\})$"
+)
+_KEY_NAME_RE = re.compile(
+    r"(?i)(?:password|passwd|pwd|secret|api[-_]?key|apikey|access[-_]?key|auth[-_]?key|"
+    r"private[-_]?key|signing[-_]?key|encryption[-_]?key|client[-_]?secret|token|"
+    r"credential|dsn|conn[-_]?str|(?:^|[-_])pass(?:[-_]|$))"
 )
 
 _NON_SECRET_LITERALS = {
@@ -69,7 +83,11 @@ def _is_placeholder(val: str) -> bool:
     stripped = val.strip()
     if not stripped:
         return True
-    if "<REDACTED" in stripped:
+    if _EXACT_REDACTION_TOKEN_RE.fullmatch(stripped):
+        return True
+    if _SAFE_REDACTED_URI_RE.search(stripped):
+        return True
+    if _ENV_VAR_PLACEHOLDER_RE.fullmatch(stripped):
         return True
     if stripped.lower() in _NON_SECRET_LITERALS:
         return True
@@ -82,9 +100,10 @@ def _is_placeholder(val: str) -> bool:
 class CodeSanitizer:
     """Best-effort pre-LLM secret and PII redaction engine.
 
-    Uses 25+ provider-specific signatures, URI/header/assignment rules, dual
-    general + hex Shannon entropy scanning, and structured PII detectors while
-    preserving accurate original line numbers across multiline redactions.
+    Uses linear PEM private key block scanning + 20 named provider signatures
+    (21 named secret types total), URI/header/assignment rules, dual general +
+    hex Shannon entropy scanning, and structured PII detectors while preserving
+    exact original line numbers across multiline redactions.
     """
 
     def __init__(
@@ -99,17 +118,15 @@ class CodeSanitizer:
         self.scan_secrets = scan_secrets
         self.scan_pii = scan_pii
 
+        # Linear single-pass PEM markers (avoids O(N^2) regex backtracking on unmatched BEGINs)
+        self._pem_begin_pattern = re.compile(
+            r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----"
+        )
+        self._pem_end_pattern = re.compile(
+            r"-----END (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----"
+        )
+
         self._secret_patterns: List[Tuple[str, re.Pattern, SecuritySeverity]] = [
-            (
-                "PRIVATE_KEY",
-                re.compile(
-                    r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----"
-                    r"(?:[\s\S]+?)"
-                    r"-----END (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----",
-                    re.MULTILINE,
-                ),
-                SecuritySeverity.CRITICAL,
-            ),
             (
                 "AGE_SECRET_KEY",
                 re.compile(r"(?<![A-Za-z0-9])(AGE-SECRET-KEY-1[0-9A-Z]{58})(?![A-Za-z0-9])"),
@@ -220,9 +237,9 @@ class CodeSanitizer:
             ),
         ]
 
-        # Authorization headers (Bearer / Basic / Token)
+        # Authorization headers (Bearer / Basic / Token / Digest / ApiKey / Bot / AWS4 / etc.)
         self._auth_header_pattern = re.compile(
-            r"""(?i)((?:authorization|proxy-authorization)["']?\s*[:=]\s*["']?(?:bearer|basic|token)\s+)([A-Za-z0-9._~+/=-]{8,})"""
+            r"""(?i)((?:authorization|proxy-authorization)["']?\s*[:=]\s*["']?(?:bearer|basic|token|digest|apikey|bot|aws4-hmac-sha256|negotiate|ntlm)\s+)([A-Za-z0-9._~+/=,-]{8,})"""
         )
 
         # Credentials embedded inside connection URIs (handles passwords with '@' and empty usernames)
@@ -231,18 +248,13 @@ class CodeSanitizer:
             re.IGNORECASE,
         )
 
-        _key_names = (
-            r"(?:password|passwd|pass|pwd|secret|api_key|apikey|access_key|auth_key|"
-            r"private_key|signing_key|encryption_key|client_secret|token|credential|dsn|conn_str)"
-        )
-        # Quoted assignments (handles Python/JS/JSON/YAML/Go/etc.)
+        # Boundary-anchored quoted credential assignments (O(N), supports hyphenated keys, backticks, triple quotes, inner quotes)
         self._quoted_assignment_pattern = re.compile(
-            rf"""(?i)(["']?(?:[a-zA-Z0-9_]*{_key_names}[a-zA-Z0-9_]*)["']?\s*[:=]\s*["'])([^"'\n\r]{{4,}})(["'])""",
-            re.MULTILINE,
+            r"""(?im)(?<![A-Za-z0-9_-])(["']?)([A-Za-z0-9_-]{1,64})(\1\s*[:=]\s*)(\"\"\"|'''|["'`])([^\r\n]{4,}?)\4"""
         )
-        # Unquoted assignments (.env, Dockerfile ENV, YAML, shell export)
+        # Unquoted assignments (.env, YAML, Dockerfile ENV, shell export, unified diff + lines, mid-line DSN pairs)
         self._unquoted_assignment_pattern = re.compile(
-            rf"""(?im)^(\s*(?:export\s+|ENV\s+)?[a-zA-Z0-9_]*{_key_names}[a-zA-Z0-9_]*\s*[:=]\s*)(?!["'])([^\s#;"'<>]{{6,}})"""
+            r"""(?im)(?:^([+-]?[ \t]*(?:export[ \t]+|ENV[ \t]+)?)|(?<=[ \t]))([A-Za-z0-9_-]{1,64})([ \t]*[:=][ \t]*)(?!["'`])([^\s;"'<>]{6,})"""
         )
 
         self._email_pattern = re.compile(
@@ -251,22 +263,75 @@ class CodeSanitizer:
         self._ipv4_pattern = re.compile(
             r"\b(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\b"
         )
+        # Candidate IPv6 tokens validated via ipaddress.IPv6Address (catches compressed multi-group forms)
         self._ipv6_pattern = re.compile(
-            r"(?<![A-Za-z0-9:])(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}(?![A-Za-z0-9:])|"
-            r"(?<![A-Za-z0-9:])(?:[0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}(?![A-Za-z0-9:])"
+            r"(?<![A-Za-z0-9:.])([0-9a-fA-F:]{2,39})(?![A-Za-z0-9:.])"
         )
         self._ssn_pattern = re.compile(
             r"\b(?!000|666|9\d\d)\d{3}-(?!00)\d{2}-(?!0000)\d{4}\b"
         )
         self._cc_pattern = re.compile(r"\b(?:\d[ -]*?){13,19}\b")
         self._phone_pattern = re.compile(
-            r"(?<!\w)\+(?:[1-9]\d{0,2})[-.\s]?\(?\d{2,4}\)?[-.\s]?\d{3,4}[-.\s]?\d{3,4}(?!\w)"
+            r"(?<!\w)(?:\+(?:[1-9]\d{0,2})[-. \t]?\(?\d{2,4}\)?[-. \t]?\d{3,4}[-. \t]?\d{3,4}|\(\d{3}\)[ \t.-]?\d{3}[-. \t]\d{4}|\d{3}[-.]\d{3}[-.]\d{4})(?!\w)"
         )
-        # Quoted literals including triple-quotes and template backticks
+        # Non-spanning per-quote literals (prevents compact JSON adjacent literals from diluting entropy)
         self._literal_pattern = re.compile(
-            r"""(\"\"\"|'''|\"|'|`)((?!\1)[^\r\n]{16,})\1"""
+            r'("""|\'\'\')([^\r\n]{16,}?)\1|(")([^"\r\n]{16,})"|(\')([^\'\r\n]{16,})\'|(`)([^`\r\n]{16,})`'
         )
         self._hex_pattern = re.compile(r"^[0-9a-fA-F]{32,}$")
+
+    def _redact_private_keys(
+        self,
+        text: str,
+        line_map: List[int],
+        next_token,
+        redactions: List[RedactedSecret],
+    ) -> Tuple[str, List[int], bool]:
+        """Linear single-pass PEM private key redactor (immune to O(N^2) backtracking)."""
+        out_parts: List[str] = []
+        new_line_map: List[int] = []
+        pos = 0
+        cur_line = 0
+        found = False
+        text_len = len(text)
+
+        while pos < text_len:
+            begin = self._pem_begin_pattern.search(text, pos)
+            if not begin:
+                break
+            end = self._pem_end_pattern.search(text, begin.end())
+            if not end:
+                break
+
+            prefix = text[pos : begin.start()]
+            out_parts.append(prefix)
+            for _ in range(prefix.count("\n")):
+                new_line_map.append(line_map[min(cur_line, len(line_map) - 1)])
+                cur_line += 1
+
+            orig_line = line_map[min(cur_line, len(line_map) - 1)] if line_map else 1
+            matched_text = text[begin.start() : end.end()]
+            found = True
+            token = next_token("REDACTED_SECRET", "PRIVATE_KEY")
+            redactions.append(
+                RedactedSecret(
+                    secret_type="PRIVATE_KEY",
+                    severity=SecuritySeverity.CRITICAL,
+                    redaction_token=token,
+                    line_number=orig_line,
+                )
+            )
+            out_parts.append(token)
+            cur_line += matched_text.count("\n")
+            pos = end.end()
+
+        tail = text[pos:]
+        out_parts.append(tail)
+        for _ in range(tail.count("\n") + 1):
+            new_line_map.append(line_map[min(cur_line, len(line_map) - 1)])
+            cur_line += 1
+
+        return "".join(out_parts), new_line_map or line_map, found
 
     def _sub_with_orig_lines(
         self,
@@ -340,12 +405,19 @@ class CodeSanitizer:
             return f"<{kind}:{label}:{redaction_counter}>"
 
         if self.scan_secrets:
-            # 1. Provider-specific named secret signatures
+            # 1a. Linear PEM private key block redaction (incl. PGP PRIVATE KEY BLOCK)
+            sanitized, line_map, pk_found = self._redact_private_keys(
+                sanitized, line_map, next_token, redactions
+            )
+            if pk_found:
+                has_secrets = True
+
+            # 1b. Provider-specific named secret signatures
             for secret_type, pattern, severity in self._secret_patterns:
 
                 def _replace_named(match: re.Match, orig_line: int, st=secret_type, sv=severity) -> str:
                     nonlocal has_secrets
-                    if "<REDACTED" in match.group(0):
+                    if _EXACT_REDACTION_TOKEN_RE.fullmatch(match.group(0)):
                         return match.group(0)
                     has_secrets = True
                     token = next_token("REDACTED_SECRET", st)
@@ -366,7 +438,7 @@ class CodeSanitizer:
             # 2. Authorization headers
             def _replace_auth_hdr(match: re.Match, orig_line: int) -> str:
                 nonlocal has_secrets
-                if "<REDACTED" in match.group(2):
+                if _EXACT_REDACTION_TOKEN_RE.fullmatch(match.group(2)):
                     return match.group(0)
                 has_secrets = True
                 token = next_token("REDACTED_SECRET", "AUTH_HEADER")
@@ -387,7 +459,7 @@ class CodeSanitizer:
             # 3. Passwords inside DB/service connection URIs
             def _replace_db_pwd(match: re.Match, orig_line: int) -> str:
                 nonlocal has_secrets, redaction_counter
-                if "<REDACTED" in match.group(2):
+                if _EXACT_REDACTION_TOKEN_RE.fullmatch(match.group(2)):
                     return match.group(0)
                 redaction_counter += 1
                 has_secrets = True
@@ -409,8 +481,8 @@ class CodeSanitizer:
             # 4. Quoted credential variable assignments
             def _replace_quoted_assign(match: re.Match, orig_line: int) -> str:
                 nonlocal has_secrets, redaction_counter
-                prefix, val, suffix = match.group(1), match.group(2), match.group(3)
-                if _is_placeholder(val):
+                q1, key_name, sep, q2, val = match.groups()
+                if not _KEY_NAME_RE.search(key_name) or _is_placeholder(val):
                     return match.group(0)
                 redaction_counter += 1
                 has_secrets = True
@@ -423,17 +495,18 @@ class CodeSanitizer:
                         line_number=orig_line,
                     )
                 )
-                return f"{prefix}{token}{suffix}"
+                return f"{q1}{key_name}{sep}{q2}{token}{q2}"
 
             sanitized, line_map = self._sub_with_orig_lines(
                 sanitized, line_map, self._quoted_assignment_pattern, _replace_quoted_assign
             )
 
-            # 5. Unquoted .env / YAML / Dockerfile / shell assignments
+            # 5. Unquoted .env / YAML / Dockerfile / shell / diff assignments
             def _replace_unquoted_assign(match: re.Match, orig_line: int) -> str:
                 nonlocal has_secrets, redaction_counter
-                prefix, val = match.group(1), match.group(2)
-                if _is_placeholder(val):
+                lead, key_name, sep, val = match.groups()
+                lead = lead or ""
+                if not _KEY_NAME_RE.search(key_name) or _is_placeholder(val):
                     return match.group(0)
                 redaction_counter += 1
                 has_secrets = True
@@ -446,7 +519,7 @@ class CodeSanitizer:
                         line_number=orig_line,
                     )
                 )
-                return f"{prefix}{token}"
+                return f"{lead}{key_name}{sep}{token}"
 
             sanitized, line_map = self._sub_with_orig_lines(
                 sanitized, line_map, self._unquoted_assignment_pattern, _replace_unquoted_assign
@@ -455,7 +528,12 @@ class CodeSanitizer:
             # 6. Dual Shannon entropy scan (general + hex) for opaque secrets
             def _replace_entropy(match: re.Match, orig_line: int) -> str:
                 nonlocal has_secrets
-                quote, candidate = match.group(1), match.group(2)
+                groups = match.groups()
+                quote, candidate = "", ""
+                for idx in range(0, len(groups), 2):
+                    if groups[idx] is not None:
+                        quote, candidate = groups[idx], groups[idx + 1] or ""
+                        break
                 if _is_placeholder(candidate) or " " in candidate:
                     return match.group(0)
                 if candidate.startswith(("http://", "https://")) and "?" not in candidate:
@@ -588,7 +666,13 @@ class CodeSanitizer:
             def _replace_ipv6(match: re.Match, orig_line: int) -> str:
                 nonlocal has_pii
                 ip = match.group(0)
-                if ip in ("::1", "::"):
+                if ip.count(":") < 2 or ip in ("::1", "::"):
+                    return ip
+                try:
+                    addr = ipaddress.IPv6Address(ip)
+                except ValueError:
+                    return ip
+                if addr.is_loopback or addr.is_unspecified:
                     return ip
                 has_pii = True
                 token = next_token("REDACTED_PII", "IP")
@@ -625,4 +709,9 @@ def redact_snippet(text: Optional[str]) -> Optional[str]:
     """Convenience helper to guarantee emitted snippets never expose raw secrets/PII."""
     if not text:
         return text
-    return CodeSanitizer().sanitize(text).sanitized_code
+    try:
+        from app.core.config import get_settings
+        threshold = float(get_settings().entropy_threshold)
+    except Exception:
+        threshold = 4.5
+    return CodeSanitizer(entropy_threshold=threshold).sanitize(text).sanitized_code

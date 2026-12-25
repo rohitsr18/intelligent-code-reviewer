@@ -287,3 +287,65 @@ def test_zero_raw_secret_leak_across_sast_and_review_submit():
     assert det_resp.status_code == 200
     assert secret not in det_resp.text
     assert ctx_secret not in det_resp.text
+
+
+def test_sanitizer_redos_linear_performance(sanitizer: CodeSanitizer):
+    import time
+
+    quoted_attack = 'password="' + ("a" * 50_000) + "\n"
+    pem_attack = "-----BEGIN PRIVATE KEY-----\n" * 4_000
+    t0 = time.monotonic()
+    sanitizer.sanitize(quoted_attack)
+    sanitizer.sanitize(pem_attack)
+    elapsed = time.monotonic() - t0
+    assert elapsed < 1.0, f"Sanitizer regression: took {elapsed:.3f}s"
+
+
+def test_sanitizer_diff_prefix_hash_dollar_and_redacted_bypass_fixes(sanitizer: CodeSanitizer):
+    bcrypt_hash = "$2b$12$" + "R9h7cIPz0gi.URNNX3kh2OPST9/PgBkqquzi.Ss7KIUgO2t0jWMUW"
+    pem_with_decoy = (
+        "-----BEGIN RSA PRIVATE KEY-----\n"
+        "# <REDACTED decoy comment inside key\n"
+        "MIIEowIBAAKCAQEA1234567890\n"
+        "-----END RSA PRIVATE KEY-----"
+    )
+    pgp_block = (
+        "-----BEGIN PGP PRIVATE KEY BLOCK-----\n"
+        "lQOYBF1234567890ABCDEF\n"
+        "-----END PGP PRIVATE KEY BLOCK-----"
+    )
+    raw = (
+        "+DB_PASSWORD=DiffAddedUnquotedPass99\n"
+        "PASSWORD=123#456789abcdef\n"
+        f'HASH = "{bcrypt_hash}"\n'
+        'SAFE_ENV = "$MY_API_KEY"\n'
+        f"{pem_with_decoy}\n"
+        f"{pgp_block}\n"
+        '"api-key": "hyphenKeySecretValue123"\n'
+        'Authorization: Digest username="alice", response="abcdef0123456789"\n'
+        'Authorization: ApiKey my_api_secret_token_value\n'
+        '{"tok":"x7K9mP2qR5vW8zB4nL6jT1cF3hD0yN","note":"ok"}\n'
+        "ipv6 = 2001:db8::1:2:3:4\n"
+        "local_phone = 415-555-0199\n"
+        "safe_time = 12:34:56\n"
+    )
+    res = sanitizer.sanitize(raw)
+    assert res.has_secrets is True
+    assert res.has_pii is True
+    for leaked in (
+        "DiffAddedUnquotedPass99",
+        "123#456789abcdef",
+        bcrypt_hash,
+        "MIIEowIBAAKCAQEA1234567890",
+        "lQOYBF1234567890ABCDEF",
+        "hyphenKeySecretValue123",
+        "my_api_secret_token_value",
+        "x7K9mP2qR5vW8zB4nL6jT1cF3hD0yN",
+        "2001:db8::1:2:3:4",
+        "415-555-0199",
+    ):
+        assert leaked not in res.sanitized_code, f"Bypass leaked: {leaked}"
+    # Genuine env-var placeholder and timestamp remain untouched
+    assert "$MY_API_KEY" in res.sanitized_code
+    assert "12:34:56" in res.sanitized_code
+
