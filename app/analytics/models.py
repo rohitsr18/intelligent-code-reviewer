@@ -8,7 +8,7 @@ class RuleCategory(str, Enum):
     SECURITY = "security"
     PERFORMANCE = "performance"
     ARCHITECTURE = "architecture"
-    BUG = "bugs"
+    BUG = "bug"
     STYLE = "style"
 
 
@@ -75,6 +75,7 @@ class ReviewAnalyticsEvent(BaseModel):
     model_used: str = "mock-engine"
     evaluation_latency_ms: float = 0.0
     rules_applied_count: int = 0
+    matched_rule_ids: List[str] = Field(default_factory=list)
     review_status: str = "accepted"
 
     def to_bigquery_row(self) -> Dict[str, Any]:
@@ -98,6 +99,7 @@ class ReviewAnalyticsEvent(BaseModel):
             "model_used": self.model_used,
             "evaluation_latency_ms": float(self.evaluation_latency_ms),
             "rules_applied_count": self.rules_applied_count,
+            "matched_rule_ids": self.matched_rule_ids,
             "review_status": self.review_status,
         }
 

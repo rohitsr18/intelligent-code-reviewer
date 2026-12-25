@@ -56,6 +56,10 @@ class HistoricalLearningService:
         low_count = sum(1 for f in analysis.findings if f.severity == FindingSeverity.LOW)
         info_count = sum(1 for f in analysis.findings if f.severity == FindingSeverity.INFO)
 
+        matched_rule_ids = sorted(
+            {f.rule_id.strip().upper() for f in analysis.findings if f.rule_id}
+        )
+
         event = ReviewAnalyticsEvent(
             review_id=review_id,
             user_id=user_id,
@@ -75,6 +79,7 @@ class HistoricalLearningService:
             model_used=analysis.model_used,
             evaluation_latency_ms=analysis.evaluation_latency_ms,
             rules_applied_count=rules_applied_count,
+            matched_rule_ids=matched_rule_ids,
             review_status=review_status,
         )
 
@@ -86,7 +91,7 @@ class HistoricalLearningService:
         return event
 
     async def get_user_events(
-        self, user_id: str, limit: int = 50
+        self, user_id: Optional[str], limit: int = 50
     ) -> List[Dict[str, Any]]:
         return await self.backend.get_analytics_events(user_id=user_id, limit=limit)
 

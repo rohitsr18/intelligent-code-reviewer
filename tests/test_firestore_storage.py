@@ -228,3 +228,143 @@ async def test_production_firestore_fallback_when_unconfigured():
     fetched = await backend.get_review("rev-fb-prod")
     assert fetched is not None
     assert fetched.review_id == "rev-fb-prod"
+
+
+@pytest.mark.asyncio
+async def test_feedback_resubmission_is_idempotent():
+    backend = InMemoryFirestoreBackend()
+    service = StorageService(backend=backend)
+    review = ReviewDocument(
+        review_id="rev-idem",
+        user_id="dev-idem",
+        submitted_by="idem@company.com",
+        status="accepted",
+        language="python",
+        sanitized_code="x = 1",
+    )
+    await service.save_review(review)
+    await service.add_feedback("rev-idem", rating=2, feedback="meh", helpful=False)
+    await service.add_feedback("rev-idem", rating=5, feedback="great", helpful=True)
+
+    profile = await service.get_growth_profile("dev-idem")
+    assert profile.total_feedback_given == 1
+    assert profile.average_feedback_rating == 5.0
+
+
+@pytest.mark.asyncio
+async def test_production_firestore_uses_cloud_state_and_count_aggregation(monkeypatch):
+    from unittest.mock import MagicMock
+
+    backend = ProductionFirestoreBackend()
+    monkeypatch.setattr(backend.settings, "environment", "production")
+
+    store = {}
+
+    class FakeDoc:
+        def __init__(self, doc_id):
+            self.doc_id = doc_id
+
+        @property
+        def exists(self):
+            return self.doc_id in store
+
+        def to_dict(self):
+            return store.get(self.doc_id)
+
+        def set(self, data):
+            store[self.doc_id] = data
+
+        def get(self):
+            return self
+
+        def update(self, patch):
+            store[self.doc_id].update(patch)
+
+    class FakeCountVal:
+        value = 42
+
+    class FakeQuery:
+        def where(self, *a, **k):
+            return self
+
+        def order_by(self, *a, **k):
+            return self
+
+        def offset(self, *a, **k):
+            return self
+
+        def limit(self, *a, **k):
+            return self
+
+        def count(self):
+            q = MagicMock()
+            q.get.return_value = [[FakeCountVal()]]
+            return q
+
+        def stream(self):
+            return []
+
+    class FakeCollection(FakeQuery):
+        def __init__(self, prefix):
+            self.prefix = prefix
+
+        def document(self, doc_id):
+            return FakeDoc(f"{self.prefix}/{doc_id}")
+
+    fake_client = MagicMock()
+    fake_client.collection.side_effect = lambda name: FakeCollection(name)
+    backend._client = fake_client
+    backend._initialized = True
+
+    rev = ReviewDocument(
+        review_id="r1",
+        user_id="u1",
+        submitted_by="u1@company.com",
+        status="accepted",
+        language="python",
+        sanitized_code="x = 1",
+        analysis={"overall_score": 80, "findings": [], "growth_tips": []},
+    )
+    assert await backend.save_review(rev) is True
+    # Must NOT populate in-memory fallback in production
+    assert len(backend._fallback._reviews) == 0
+    assert "users/u1" in store
+    assert store["users/u1"]["total_reviews"] == 1
+
+    # Accurate total count from aggregation query
+    _, total = await backend.list_reviews(user_id="u1", limit=10, offset=0)
+    assert total == 42
+
+    # Feedback persists rating update back to cloud user profile
+    await backend.save_review_feedback("r1", rating=4, feedback="good", helpful=True)
+    assert store["users/u1"]["total_feedback_given"] == 1
+    assert store["users/u1"]["average_feedback_rating"] == 4.0
+
+
+@pytest.mark.asyncio
+async def test_gdpr_export_and_delete_endpoints(async_client):
+    hdr = {"x-mock-user-email": "gdpr@company.com", "x-mock-user-id": "user-gdpr-1"}
+    sub = await async_client.post(
+        "/api/v1/review/submit",
+        json={"code": "def foo(): return 1", "language": "python"},
+        headers=hdr,
+    )
+    assert sub.status_code == 201
+
+    # List returns summary DTO without raw sanitized_code
+    lst = await async_client.get("/api/v1/reviews", headers=hdr)
+    assert lst.status_code == 200
+    item = lst.json()["items"][0]
+    assert "sanitized_code" not in item
+    assert "secured_prompt" not in item
+
+    exp = await async_client.get("/api/v1/privacy/export", headers=hdr)
+    assert exp.status_code == 200
+    assert len(exp.json()["reviews"]) >= 1
+
+    dele = await async_client.delete("/api/v1/privacy/me", headers=hdr)
+    assert dele.status_code == 200
+    assert dele.json()["reviews_deleted"] >= 1
+
+    exp_after = await async_client.get("/api/v1/privacy/export", headers=hdr)
+    assert exp_after.json()["reviews"] == []

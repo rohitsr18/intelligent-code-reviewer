@@ -1,3 +1,4 @@
+import logging
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from app.auth.models import AuthenticatedUser
@@ -9,6 +10,7 @@ from app.storage.models import (
 )
 from app.storage.service import StorageService, get_storage_service
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/reviews", tags=["Reviews Query & Feedback"])
 
 
@@ -35,6 +37,12 @@ async def list_reviews(
     target_user_id = user.user_id
     if user.is_reviewer_or_above:
         target_user_id = user_id  # If None, queries across all users
+        if target_user_id != user.user_id:
+            logger.info(
+                "AUDIT cross_user_reviews_list actor=%s target=%s",
+                user.user_id,
+                target_user_id or "ALL",
+            )
 
     return await storage.list_reviews(
         user_id=target_user_id,

@@ -1,3 +1,4 @@
+import logging
 from fastapi import APIRouter, Depends, HTTPException, status
 from app.auth.models import AuthenticatedUser, Role
 from app.auth.iap import get_current_user
@@ -6,6 +7,7 @@ from app.core.rate_limiter import check_api_rate_limit
 from app.storage.models import DeveloperGrowthProfile
 from app.storage.service import StorageService, get_storage_service
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/growth", tags=["Developer Growth & Insights"])
 
 
@@ -45,6 +47,11 @@ async def get_user_growth_profile(
     storage: StorageService = Depends(get_storage_service),
 ) -> DeveloperGrowthProfile:
     """Allows engineering leads, reviewers, and admins to inspect a developer's growth trajectory."""
+    logger.info(
+        "AUDIT cross_user_growth_read actor=%s target=%s",
+        user.user_id,
+        user_id,
+    )
     profile = await storage.get_growth_profile(user_id)
     if not profile:
         raise HTTPException(

@@ -1,3 +1,4 @@
+import logging
 from typing import List, Optional, Dict, Any
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, status, Query
 from app.auth.models import AuthenticatedUser, Role
@@ -8,6 +9,7 @@ from app.core.rate_limiter import check_api_rate_limit
 from app.analytics.models import HistoricalRule, RuleIngestResult
 from app.analytics.service import HistoricalLearningService, get_historical_learning_service
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/rules", tags=["Historical Rules & Learning"])
 
 
@@ -61,6 +63,12 @@ async def upload_rules_csv(
             detail={"message": "Failed to import rules from CSV", "errors": result.errors},
         )
 
+    logger.info(
+        "AUDIT rules_csv_upload actor=%s imported=%d rejected=%d",
+        user.user_id,
+        result.imported_count,
+        result.rejected_count,
+    )
     return result
 
 
@@ -95,8 +103,15 @@ async def get_review_analytics(
     service: HistoricalLearningService = Depends(get_historical_learning_service),
 ) -> List[Dict[str, Any]]:
     """Retrieves review event metrics for Looker Studio telemetry inspection."""
-    target_user_id = user.user_id
-    if user.is_reviewer_or_above and user_id:
+    if user.is_reviewer_or_above:
         target_user_id = user_id
+        if target_user_id != user.user_id:
+            logger.info(
+                "AUDIT cross_user_analytics_read actor=%s target=%s",
+                user.user_id,
+                target_user_id or "ALL",
+            )
+    else:
+        target_user_id = user.user_id
 
     return await service.get_user_events(user_id=target_user_id, limit=limit)

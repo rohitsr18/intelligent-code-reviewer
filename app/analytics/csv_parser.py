@@ -123,6 +123,8 @@ def parse_rules_csv(
 
         language = clean_row.get("language", "all") or "all"
         raw_cat = clean_row.get("category", "architecture").lower()
+        if raw_cat == "bugs":
+            raw_cat = "bug"
         raw_sev = clean_row.get("severity", "medium").lower()
 
         try:

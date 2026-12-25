@@ -16,6 +16,7 @@ from app.api.v1.sessions import router as sessions_router
 from app.api.v1.rules import router as rules_router
 from app.api.v1.reviews_query import router as reviews_query_router
 from app.api.v1.growth import router as growth_router
+from app.api.v1.privacy import router as privacy_router
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -101,6 +102,7 @@ app.include_router(sessions_router, prefix="/api/v1")
 app.include_router(rules_router, prefix="/api/v1")
 app.include_router(reviews_query_router, prefix="/api/v1")
 app.include_router(growth_router, prefix="/api/v1")
+app.include_router(privacy_router, prefix="/api/v1")
 
 # Static assets and Web UI
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
