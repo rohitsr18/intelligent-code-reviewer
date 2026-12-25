@@ -84,9 +84,11 @@ class HistoricalLearningService:
         )
 
         try:
-            await self.backend.insert_analytics_event(event)
+            ok = await self.backend.insert_analytics_event(event)
+            if not ok:
+                logger.error("Analytics backend returned False for review %s", review_id)
         except Exception as e:
-            logger.error(f"Failed to record analytics event for review {review_id}: {e}")
+            logger.error("Failed to record analytics event for review %s (%s)", review_id, type(e).__name__)
 
         return event
 
@@ -94,6 +96,14 @@ class HistoricalLearningService:
         self, user_id: Optional[str], limit: int = 50
     ) -> List[Dict[str, Any]]:
         return await self.backend.get_analytics_events(user_id=user_id, limit=limit)
+
+    async def export_user_telemetry(self, user_id: str) -> List[Dict[str, Any]]:
+        return await self.backend.export_user_events(user_id)
+
+    async def delete_user_telemetry(self, user_id: str, user_email: str = "") -> Dict[str, Any]:
+        ev_res = await self.backend.delete_user_events(user_id)
+        rule_res = await self.backend.anonymize_rule_creator(user_email)
+        return {"telemetry": ev_res, "rules": rule_res}
 
 
 _service_instance: Optional[HistoricalLearningService] = None

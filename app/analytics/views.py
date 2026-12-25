@@ -1,120 +1,91 @@
+"""BigQuery Looker Studio analytical view loader & provisioner.
+
+Single source of truth: reads SQL directly from `sql/views/*.sql` and validates
+all GCP project/dataset/table identifiers strictly before rendering DDL.
+"""
+
 import logging
-from typing import Dict, Any, Optional
+import os
+import re
+from typing import Any, Dict
 
 logger = logging.getLogger(__name__)
 
-VIEW_DEFINITIONS = {
-    "vw_developer_scorecard": """
-        SELECT
-            user_id,
-            user_email,
-            language,
-            COUNT(DISTINCT review_id) AS total_reviews,
-            ROUND(AVG(overall_score), 1) AS avg_code_score,
-            ROUND(AVG(original_line_count), 0) AS avg_lines_reviewed,
-            SUM(original_line_count) AS total_lines_reviewed,
-            SUM(sanitized_secrets_count) AS total_secrets_prevented,
-            SUM(findings_critical) AS total_critical_findings,
-            SUM(findings_high) AS total_high_findings,
-            SUM(findings_medium) AS total_medium_findings,
-            SUM(findings_low) AS total_low_findings,
-            ROUND(
-                SAFE_DIVIDE(SUM(findings_critical + findings_high) * 1000, NULLIF(SUM(original_line_count), 0)),
-                2
-            ) AS high_severity_defect_density_per_kloc,
-            ROUND(AVG(evaluation_latency_ms), 1) AS avg_review_latency_ms,
-            MAX(timestamp) AS last_review_at
-        FROM
-            `{project_id}.{dataset_id}.review_events`
-        GROUP BY
-            user_id,
-            user_email,
-            language
-    """,
-    "vw_code_quality_trends": """
-        SELECT
-            DATE(timestamp) AS review_date,
-            language,
-            COUNT(DISTINCT review_id) AS reviews_submitted,
-            COUNT(DISTINCT user_id) AS active_engineers,
-            ROUND(AVG(overall_score), 1) AS daily_avg_score,
-            ROUND(AVG(prompt_risk_score), 3) AS avg_prompt_risk,
-            SUM(sanitized_secrets_count) AS daily_secrets_scrubbed,
-            SUM(findings_critical) AS daily_critical_count,
-            SUM(findings_high) AS daily_high_count,
-            SUM(findings_medium) AS daily_medium_count,
-            SUM(rules_applied_count) AS total_historical_rules_enforced,
-            ROUND(AVG(evaluation_latency_ms), 1) AS avg_evaluation_latency_ms
-        FROM
-            `{project_id}.{dataset_id}.review_events`
-        GROUP BY
-            review_date,
-            language
-        ORDER BY
-            review_date DESC,
-            reviews_submitted DESC
-    """,
-    "vw_recurring_anti_patterns": """
-        WITH latest_rules AS (
-            SELECT rule_id, title, language, category, severity, guidance
-            FROM `{project_id}.{dataset_id}.historical_rules`
-            WHERE is_active = TRUE
-            QUALIFY ROW_NUMBER() OVER (PARTITION BY rule_id ORDER BY created_at DESC) = 1
-        )
-        SELECT
-            hr.rule_id,
-            hr.title,
-            hr.language,
-            hr.category,
-            hr.severity,
-            hr.guidance,
-            COUNT(DISTINCT re.review_id) AS total_enforcements,
-            COUNT(DISTINCT re.user_id) AS engineers_affected,
-            MAX(re.timestamp) AS last_detected_at
-        FROM
-            latest_rules hr
-        LEFT JOIN
-            `{project_id}.{dataset_id}.review_events` re
-            ON hr.rule_id IN UNNEST(re.matched_rule_ids)
-        GROUP BY
-            hr.rule_id,
-            hr.title,
-            hr.language,
-            hr.category,
-            hr.severity,
-            hr.guidance
-        ORDER BY
-            total_enforcements DESC
-    """,
+_PROJECT_ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}\Z")
+_DATASET_ID_RE = re.compile(r"^[A-Za-z0-9_]{1,1024}\Z")
+_SQL_VIEWS_DIR = os.path.normpath(
+    os.path.join(os.path.dirname(__file__), "..", "..", "sql", "views")
+)
+
+VIEW_FILES = {
+    "vw_developer_scorecard": "vw_developer_scorecard.sql",
+    "vw_code_quality_trends": "vw_code_quality_trends.sql",
+    "vw_recurring_anti_patterns": "vw_recurring_anti_patterns.sql",
+}
+
+
+def _validate_view_identifiers(project_id: str, dataset_id: str) -> None:
+    if not project_id or not _PROJECT_ID_RE.fullmatch(project_id):
+        raise ValueError(f"Invalid BigQuery project_id identifier: {project_id!r}")
+    if not dataset_id or not _DATASET_ID_RE.fullmatch(dataset_id):
+        raise ValueError(f"Invalid BigQuery dataset_id identifier: {dataset_id!r}")
+
+
+def _load_view_template(view_name: str) -> str:
+    filename = VIEW_FILES.get(view_name)
+    if not filename:
+        raise ValueError(f"View '{view_name}' is not defined. Available: {list(VIEW_FILES.keys())}")
+    sql_path = os.path.join(_SQL_VIEWS_DIR, filename)
+    with open(sql_path, encoding="utf-8") as f:
+        return f.read().strip().rstrip(";")
+
+
+# Single source of truth populated directly from sql/views/*.sql
+VIEW_DEFINITIONS: Dict[str, str] = {
+    name: _load_view_template(name) for name in VIEW_FILES
 }
 
 
 def get_rendered_view_sql(view_name: str, project_id: str, dataset_id: str) -> str:
-    raw_sql = VIEW_DEFINITIONS.get(view_name)
-    if not raw_sql:
-        raise ValueError(f"View '{view_name}' is not defined. Available: {list(VIEW_DEFINITIONS.keys())}")
-    return raw_sql.format(project_id=project_id, dataset_id=dataset_id).strip()
+    _validate_view_identifiers(project_id, dataset_id)
+    template = _load_view_template(view_name)
+    return (
+        template.replace("{{project_id}}", project_id)
+        .replace("{{dataset_id}}", dataset_id)
+        .strip()
+    )
 
 
 def provision_looker_views(client: Any, project_id: str, dataset_id: str) -> Dict[str, bool]:
     """Provisions or updates BigQuery views for Looker Studio dashboards."""
+    _validate_view_identifiers(project_id, dataset_id)
     from google.cloud import bigquery
 
     results: Dict[str, bool] = {}
-    for view_name, raw_sql in VIEW_DEFINITIONS.items():
+    for view_name in VIEW_FILES:
         view_id = f"{project_id}.{dataset_id}.{view_name}"
-        rendered_sql = raw_sql.format(project_id=project_id, dataset_id=dataset_id).strip()
+        rendered_sql = get_rendered_view_sql(view_name, project_id, dataset_id)
 
         view_table = bigquery.Table(view_id)
         view_table.view_query = rendered_sql
 
         try:
-            client.create_table(view_table, exists_ok=True)
+            client.create_table(view_table, exists_ok=False)
             results[view_name] = True
-            logger.info(f"Successfully provisioned BigQuery view {view_name}")
-        except Exception as e:
-            logger.warning(f"Could not provision view {view_name}: {e}")
-            results[view_name] = False
+            logger.info("Successfully created BigQuery view %s", view_name)
+        except Exception as create_err:
+            # Update view_query if view already exists (exists_ok=True previously skipped updates!)
+            err_name = type(create_err).__name__
+            if "Conflict" in err_name or "AlreadyExists" in err_name or "409" in str(create_err):
+                try:
+                    client.update_table(view_table, ["view_query"])
+                    results[view_name] = True
+                    logger.info("Successfully updated BigQuery view %s", view_name)
+                except Exception as upd_err:
+                    logger.warning("Could not update view %s: %s", view_name, type(upd_err).__name__)
+                    results[view_name] = False
+            else:
+                logger.warning("Could not provision view %s: %s", view_name, err_name)
+                results[view_name] = False
 
     return results
-

@@ -1,11 +1,29 @@
 -- View: vw_recurring_anti_patterns
--- Identifies most frequently triggered (actually matched) historical rules
+-- Identifies most frequently triggered (actually matched) ACTIVE historical rules.
+-- Ranks ALL versions first so newly deactivated (is_active = FALSE) rules stay deactivated.
 
-WITH latest_rules AS (
-    SELECT rule_id, title, language, category, severity, guidance
+WITH ranked_rules AS (
+    SELECT
+        rule_id,
+        title,
+        language,
+        category,
+        severity,
+        guidance,
+        is_active
     FROM `{{project_id}}.{{dataset_id}}.historical_rules`
+    QUALIFY ROW_NUMBER() OVER (PARTITION BY rule_id ORDER BY created_at DESC, rule_id ASC) = 1
+),
+latest_rules AS (
+    SELECT rule_id, title, language, category, severity, guidance
+    FROM ranked_rules
     WHERE is_active = TRUE
-    QUALIFY ROW_NUMBER() OVER (PARTITION BY rule_id ORDER BY created_at DESC) = 1
+),
+dedup_events AS (
+    SELECT review_id, user_id, matched_rule_ids, timestamp
+    FROM `{{project_id}}.{{dataset_id}}.review_events`
+    WHERE timestamp >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 365 DAY)
+    QUALIFY ROW_NUMBER() OVER (PARTITION BY review_id ORDER BY timestamp DESC) = 1
 )
 SELECT
     hr.rule_id,
@@ -20,7 +38,7 @@ SELECT
 FROM
     latest_rules hr
 LEFT JOIN
-    `{{project_id}}.{{dataset_id}}.review_events` re
+    dedup_events re
     ON hr.rule_id IN UNNEST(re.matched_rule_ids)
 GROUP BY
     hr.rule_id,
