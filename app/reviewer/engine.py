@@ -2,15 +2,16 @@ import asyncio
 import hashlib
 import json
 import logging
-import os
 import random
 import re
+import threading
 import time
 from abc import ABC, abstractmethod
 from collections import OrderedDict
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 from app.core.config import get_settings
 from app.reviewer.models import (
+    LLMReviewOutput,
     ReviewAnalysisResult,
     ReviewFinding,
     FindingCategory,
@@ -22,6 +23,10 @@ from app.reviewer.fix_validator import FixValidator
 from app.reviewer.noise_filter import NoiseFilter
 
 logger = logging.getLogger(__name__)
+_PROMPT_SCHEMA_HASH = hashlib.sha256(SYSTEM_INSTRUCTION.encode("utf-8")).hexdigest()[:12]
+_MODEL_UNAVAILABLE_TTL_SECONDS = 300.0
+_PER_CALL_TIMEOUT_SECONDS = 30.0
+_NON_RETRYABLE_STATUS_CODES = {400, 401, 403}
 
 SEVERITY_ORDER = {
     FindingSeverity.CRITICAL: 0,
@@ -47,7 +52,13 @@ def is_valid_gemini_model(model_name: Optional[str]) -> bool:
     if not model_name:
         return False
     name = model_name.split("/")[-1].lower().strip()
-    return any(name.startswith(valid) for valid in VALID_STABLE_GEMINI_MODELS)
+    return any(
+        re.fullmatch(
+            rf"{re.escape(valid)}(?:-\d{{3}}|-preview(?:-\d{{2}}-\d{{2}})?)?",
+            name,
+        )
+        for valid in VALID_STABLE_GEMINI_MODELS
+    )
 
 
 # Backward-compatibility aliases
@@ -62,13 +73,15 @@ def repair_truncated_json_with_status(raw: str) -> Tuple[str, bool]:
 
     cleaned = raw.strip()
 
-    # Strip markdown code fences if wrapped in ```json ... ```
-    if cleaned.startswith("```json"):
-        cleaned = cleaned[7:].strip()
-    elif cleaned.startswith("```"):
-        cleaned = cleaned[3:].strip()
-    if cleaned.endswith("```"):
-        cleaned = cleaned[:-3].strip()
+    # Strip opening markdown fence case-insensitively (never eat trailing backticks inside a string!)
+    m_open = re.match(r"^```(?:json)?[ \t]*\r?\n?", cleaned, re.IGNORECASE)
+    if m_open:
+        cleaned = cleaned[m_open.end() :].strip()
+        m_close = re.search(r"\r?\n```[ \t]*$", cleaned)
+        if m_close:
+            cleaned = cleaned[: m_close.start()].strip()
+        elif cleaned.endswith("```") and cleaned.count('"') % 2 == 0:
+            cleaned = cleaned[:-3].strip()
 
     # Fast path: already valid JSON
     try:
@@ -79,7 +92,7 @@ def repair_truncated_json_with_status(raw: str) -> Tuple[str, bool]:
 
     repaired = cleaned
 
-    # Step 1: Detect if cut off inside a string literal and strip odd trailing escape backslash
+    # Step 1: Detect if cut off inside a string literal and strip incomplete escape sequences
     in_string = False
     escape = False
     for ch in repaired:
@@ -95,6 +108,8 @@ def repair_truncated_json_with_status(raw: str) -> Tuple[str, bool]:
                 in_string = True
 
     if in_string:
+        # Strip incomplete \uXXXX escape at tail before closing string
+        repaired = re.sub(r"\\u[0-9a-fA-F]{0,3}$", "", repaired)
         # Count trailing backslashes so we don't produce an escaped closing quote '\"'
         bs_count = 0
         for ch in reversed(repaired):
@@ -106,19 +121,59 @@ def repair_truncated_json_with_status(raw: str) -> Tuple[str, bool]:
             repaired = repaired[:-1]
         repaired += '"'
 
-    # Step 2: Strip trailing incomplete tokens (partial bool/null, dangling keys, colons, commas)
-    repaired = re.sub(r'([:\[,]\s*)(?:tru|tr|t|fals|fal|fa|f|nul|nu|n|-)$', r'\1null', repaired)
-    for _ in range(10):
+    # Step 2: Repair trailing incomplete tokens (partial numbers, bool/null, dangling keys/colons/commas)
+    repaired = re.sub(r"(\d)\.$", r"\1", repaired)
+    repaired = re.sub(r"(\d)[eE][+-]?$", r"\1", repaired)
+    # Remove trailing incomplete property value pair with partial bool/null/sign rather than inserting invalid null
+    repaired = re.sub(
+        r',?\s*"(?:\\.|[^"\\])*"\s*:\s*(?:tru|tr|t|fals|fal|fa|f|nul|nu|n|-)$',
+        "",
+        repaired,
+    )
+    # Handle trailing partial literals inside arrays
+    repaired = re.sub(r"([\[,]\s*)(?:tru|tr|t|fals|fal|fa|f|nul|nu|n|-)$", r"\1null", repaired)
+
+    for _ in range(12):
         trimmed = repaired.rstrip()
         if trimmed.endswith(","):
             repaired = trimmed[:-1]
         elif trimmed.endswith(":"):
             repaired = trimmed[:-1].rstrip()
             if repaired.endswith('"'):
-                # Remove dangling property key
                 m_key = re.search(r',?\s*"(?:\\.|[^"\\])*"\s*$', repaired)
                 if m_key:
                     repaired = repaired[: m_key.start()]
+        elif trimmed.endswith('"'):
+            # Check whether this string is a dangling object key with no colon (e.g. `{"a":1, "fin"`)
+            m_dangling = re.search(r'([,{]\s*)"(?:\\.|[^"\\])*"\s*$', trimmed)
+            if m_dangling and m_dangling.group(1).lstrip().startswith("{"):
+                repaired = trimmed[: m_dangling.start() + 1]
+            elif m_dangling and m_dangling.group(1).lstrip().startswith(","):
+                # Inside an object (not an array) a comma-followed key without colon is dangling
+                depth_obj = []
+                in_s = False
+                esc = False
+                for ch in trimmed[: m_dangling.start()]:
+                    if in_s:
+                        if esc:
+                            esc = False
+                        elif ch == "\\":
+                            esc = True
+                        elif ch == '"':
+                            in_s = False
+                    else:
+                        if ch == '"':
+                            in_s = True
+                        elif ch in ("{", "["):
+                            depth_obj.append(ch)
+                        elif ch in ("}", "]") and depth_obj:
+                            depth_obj.pop()
+                if depth_obj and depth_obj[-1] == "{":
+                    repaired = trimmed[: m_dangling.start()]
+                else:
+                    break
+            else:
+                break
         else:
             break
 
@@ -197,6 +252,23 @@ def canonicalize_review_result(result: ReviewAnalysisResult) -> ReviewAnalysisRe
     deduped_nits.sort(key=lambda x: (x.line_start or 0, x.title.strip().lower()))
     result.style_nits = deduped_nits
 
+    # Clamp category_scores strictly into [0, 100]
+    if result.category_scores:
+        result.category_scores = {
+            k: max(0, min(100, int(v))) for k, v in result.category_scores.items()
+        }
+
+    # Normalize verdict casing strictly
+    if result.verdict:
+        upper_v = result.verdict.strip().upper()
+        result.verdict = upper_v if upper_v in ("APPROVE", "COMMENT", "REQUEST_CHANGES") else "COMMENT"
+
+    has_medium_sec_or_bug = any(
+        f.severity == FindingSeverity.MEDIUM
+        and f.category in (FindingCategory.SECURITY, FindingCategory.BUG)
+        for f in result.findings
+    )
+
     # Enforce hard objective score ceilings programmatically (never trust LLM self-scoring)
     if result.critical_count > 0:
         result.overall_score = min(result.overall_score, 45)
@@ -204,17 +276,33 @@ def canonicalize_review_result(result: ReviewAnalysisResult) -> ReviewAnalysisRe
     elif result.high_count > 0:
         result.overall_score = min(result.overall_score, 70)
         result.verdict = "REQUEST_CHANGES"
+    elif result.is_truncated:
+        result.overall_score = min(result.overall_score, 75)
+        if not result.verdict or result.verdict == "APPROVE":
+            result.verdict = "COMMENT"
+        if not result.verdict_rationale:
+            result.verdict_rationale = (
+                "Upstream review output was truncated and partially recovered; "
+                "approval withheld until full review completes."
+            )
+    elif has_medium_sec_or_bug:
+        result.overall_score = min(result.overall_score, 84)
+        if not result.verdict or result.verdict == "APPROVE":
+            result.verdict = "COMMENT"
     elif not result.verdict:
         result.verdict = "COMMENT" if len(result.findings) > 0 else "APPROVE"
-    elif result.verdict == "APPROVE" and result.is_truncated:
-        result.verdict = "COMMENT"
 
     if not result.verdict_rationale:
         if result.verdict == "REQUEST_CHANGES":
-            result.verdict_rationale = (
-                f"Action required: {result.critical_count} critical and {result.high_count} "
-                "high-priority issues must be resolved before merging."
-            )
+            if result.critical_count > 0 or result.high_count > 0:
+                result.verdict_rationale = (
+                    f"Action required: {result.critical_count} critical and {result.high_count} "
+                    "high-priority issues must be resolved before merging."
+                )
+            else:
+                result.verdict_rationale = (
+                    f"Changes requested based on {len(result.findings)} finding(s) requiring review."
+                )
         elif result.verdict == "COMMENT":
             result.verdict_rationale = (
                 f"Code is functional with {len(result.findings)} non-blocking suggestions "
@@ -253,8 +341,9 @@ class ReviewDeterministicCache:
     """Thread-safe in-memory content-addressable cache ensuring deterministic review output."""
 
     def __init__(self, capacity: int = 512):
-        self.capacity = capacity
-        self._cache: OrderedDict[str, ReviewAnalysisResult] = OrderedDict()
+        self.capacity = max(1, capacity)
+        self._cache: "OrderedDict[str, ReviewAnalysisResult]" = OrderedDict()
+        self._lock = threading.RLock()
 
     @staticmethod
     def compute_key(
@@ -265,38 +354,62 @@ class ReviewDeterministicCache:
         rules: Optional[List[str]] = None,
         min_severity: Optional[str] = "low",
         model: Optional[str] = None,
+        temperature: Optional[float] = None,
+        seed: Optional[int] = None,
+        max_output_tokens: Optional[int] = None,
+        thinking_budget: Optional[int] = None,
     ) -> str:
-        rules_repr = ",".join(sorted(rules or []))
-        canonical = f"{language}|{filename or ''}|{context or ''}|{rules_repr}|{min_severity or 'low'}|{model or ''}\n{code.strip()}"
+        payload = [
+            _PROMPT_SCHEMA_HASH,
+            (language or "").strip().lower(),
+            filename or "",
+            context or "",
+            sorted(rules or []),
+            (min_severity or "low").strip().lower(),
+            model or "",
+            temperature,
+            seed,
+            max_output_tokens,
+            thinking_budget,
+            code,
+        ]
+        canonical = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
         return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
     def get(self, key: str) -> Optional[ReviewAnalysisResult]:
-        if key in self._cache:
-            self._cache.move_to_end(key)
-            return self._cache[key].model_copy(deep=True)
-        return None
+        with self._lock:
+            if key in self._cache:
+                self._cache.move_to_end(key)
+                return self._cache[key].model_copy(deep=True)
+            return None
 
     def put(self, key: str, value: ReviewAnalysisResult) -> None:
         if value.is_fallback or value.is_truncated:
             return
-        if key in self._cache:
-            self._cache.move_to_end(key)
-        self._cache[key] = value.model_copy(deep=True)
-        if len(self._cache) > self.capacity:
-            self._cache.popitem(last=False)
+        with self._lock:
+            if key in self._cache:
+                self._cache.move_to_end(key)
+            self._cache[key] = value.model_copy(deep=True)
+            while len(self._cache) > self.capacity:
+                self._cache.popitem(last=False)
 
     def clear(self) -> None:
-        self._cache.clear()
+        with self._lock:
+            self._cache.clear()
 
     def __len__(self) -> int:
-        return len(self._cache)
+        with self._lock:
+            return len(self._cache)
 
 
 _global_review_cache = ReviewDeterministicCache(capacity=get_settings().review_cache_capacity)
 
 
 def get_review_cache() -> ReviewDeterministicCache:
-    _global_review_cache.capacity = max(1, get_settings().review_cache_capacity)
+    with _global_review_cache._lock:
+        _global_review_cache.capacity = max(1, get_settings().review_cache_capacity)
+        while len(_global_review_cache._cache) > _global_review_cache.capacity:
+            _global_review_cache._cache.popitem(last=False)
     return _global_review_cache
 
 
@@ -338,29 +451,37 @@ class MockReviewEngine(BaseReviewEngine):
         }
 
         lines = code.splitlines()
-
-        # Heuristic checks for test verification & offline review (skip PromptGuard boundary tags & comments)
-        for idx, line in enumerate(lines, start=1):
+        code_line_no = 0
+        # Heuristic checks for test verification & offline review (skip PromptGuard boundary tags, removed lines & comments)
+        for raw_idx, line in enumerate(lines, start=1):
             stripped = line.strip()
+            if stripped.startswith("<untrusted_source_code") or stripped.startswith("</untrusted_source_code"):
+                continue
+            code_line_no += 1
             if (
                 not stripped
                 or stripped.startswith("#")
                 or stripped.startswith("//")
-                or stripped.startswith("<untrusted_source_code")
-                or stripped == "</untrusted_source_code>"
+                or (stripped.startswith("-") and not stripped.startswith("---"))
             ):
                 continue
 
-            # Security: eval or exec
-            if "eval(" in stripped or "exec(" in stripped:
+            code_stripped = (
+                stripped[1:].strip()
+                if (stripped.startswith("+") and not stripped.startswith(("+++ b/", "+++ /dev/null")))
+                else stripped
+            )
+
+            # Security: direct eval() or exec() (avoid matching method calls like model.eval())
+            if re.search(r"(?<![.\w])(?:eval|exec)\s*\(", code_stripped):
                 findings.append(
                     ReviewFinding(
                         category=FindingCategory.SECURITY,
                         severity=FindingSeverity.CRITICAL,
                         title="Dynamic Code Execution Detected",
                         description="Direct use of eval() or exec() can allow arbitrary code injection from untrusted input.",
-                        line_start=idx,
-                        line_end=idx,
+                        line_start=code_line_no,
+                        line_end=code_line_no,
                         suggested_fix="# Replace eval with a safe parser or lookup mapping\nimport ast\nsafe_val = ast.literal_eval(payload)",
                         rule_id="SEC-001",
                         impact="Allows arbitrary remote code execution within host process; potential system takeover or sensitive data exfiltration.",
@@ -370,9 +491,9 @@ class MockReviewEngine(BaseReviewEngine):
                 scores["security"] = max(20, scores["security"] - 40)
 
             # Security: raw SQL concatenation
-            upper_line = stripped.upper()
+            upper_line = code_stripped.upper()
             if any(sql in upper_line for sql in ("SELECT ", "INSERT INTO ", "UPDATE ", "DELETE FROM ")) and (
-                " % " in stripped or " + " in stripped or 'f"' in stripped or "f'" in stripped
+                " % " in code_stripped or " + " in code_stripped or 'f"' in code_stripped or "f'" in code_stripped
             ):
                 findings.append(
                     ReviewFinding(
@@ -380,8 +501,8 @@ class MockReviewEngine(BaseReviewEngine):
                         severity=FindingSeverity.CRITICAL,
                         title="Potential SQL Injection",
                         description="String formatting or concatenation used in SQL statement instead of parameterized queries.",
-                        line_start=idx,
-                        line_end=idx,
+                        line_start=code_line_no,
+                        line_end=code_line_no,
                         suggested_fix="# Use parameterized queries with query placeholders (?)\ncursor.execute('SELECT * FROM users WHERE id = ?', (user_id,))",
                         rule_id="SEC-002",
                         impact="Direct SQL injection vulnerability allows unauthenticated attackers to read, modify, or drop backend database tables.",
@@ -390,13 +511,14 @@ class MockReviewEngine(BaseReviewEngine):
                 )
                 scores["security"] = max(30, scores["security"] - 35)
 
-            # Bugs: silent except Exception / bare except with pass or ellipsis (handles unified diff '+' prefixes)
-            code_stripped = stripped[1:].strip() if (stripped.startswith("+") and not stripped.startswith("+++")) else stripped
-            if code_stripped.startswith(("except Exception:", "except:")):
+            # Bugs: silent except Exception (incl. `as e`) / bare except with pass or ellipsis
+            if re.match(r"^except(?:\s+Exception(?:\s+as\s+\w+)?)?\s*:$", code_stripped):
                 next_non_empty = ""
-                for nxt in lines[idx:]:
+                for nxt in lines[raw_idx:]:
                     ns = nxt.strip()
-                    if ns.startswith("+") and not ns.startswith("+++"):
+                    if ns.startswith("</untrusted_source_code"):
+                        break
+                    if ns.startswith("+") and not ns.startswith(("+++ b/", "+++ /dev/null")):
                         ns = ns[1:].strip()
                     if ns and not ns.startswith("#"):
                         next_non_empty = ns
@@ -408,8 +530,8 @@ class MockReviewEngine(BaseReviewEngine):
                             severity=FindingSeverity.HIGH,
                             title="Silent Exception Swallowing",
                             description="Catching generic Exception without logging or re-raising hides critical errors and causes silent corruption.",
-                            line_start=idx,
-                            line_end=idx,
+                            line_start=code_line_no,
+                            line_end=code_line_no,
                             suggested_fix="except SpecificError as e:\n    logger.error('Operation failed', exc_info=e)\n    raise",
                             rule_id="BUG-001",
                             impact="Masks unexpected crashes, operational outages, and bugs; creates corrupted state downstream with zero diagnostic trail.",
@@ -419,15 +541,15 @@ class MockReviewEngine(BaseReviewEngine):
                     scores["bugs"] = max(40, scores["bugs"] - 25)
 
             # Performance: range(len())
-            if "for i in range(len(" in stripped:
+            if "for i in range(len(" in code_stripped:
                 findings.append(
                     ReviewFinding(
                         category=FindingCategory.PERFORMANCE,
                         severity=FindingSeverity.LOW,
                         title="Unidiomatic Loop Indexing",
                         description="Iterating over range(len(collection)) is slower and less readable than enumerate().",
-                        line_start=idx,
-                        line_end=idx,
+                        line_start=code_line_no,
+                        line_end=code_line_no,
                         suggested_fix="for i, item in enumerate(collection):",
                         rule_id="PERF-001",
                         impact="Repeated indexing overhead incurs extra lookup cost and degrades maintainability.",
@@ -485,30 +607,47 @@ class MockReviewEngine(BaseReviewEngine):
             key_risks = [f.title for f in findings if f.severity in (FindingSeverity.CRITICAL, FindingSeverity.HIGH)]
             quick_wins = [f.title for f in findings if f.severity in (FindingSeverity.LOW, FindingSeverity.MEDIUM)]
 
-        # Validate syntax of all suggested fixes to eliminate hallucinated/broken code
+        # Validate syntax of suggested fixes (skip Python-only validation for unrelated languages? FixValidator dispatches by language)
         validator = FixValidator()
         findings = validator.validate_and_sanitize_findings(findings, language)
 
         latency_ms = (time.time() - start_time) * 1000
 
-        result = ReviewAnalysisResult(
-            overall_score=overall_score,
-            summary=summary,
-            verdict=verdict,
-            verdict_rationale=verdict_rationale,
+        pre_filter = ReviewAnalysisResult(
+            overall_score=100,
+            summary="Pending filtering",
             category_scores=scores,
             findings=findings,
             growth_tips=growth_tips,
-            quick_wins=quick_wins,
-            key_risks=key_risks,
-            effort_estimate=effort_estimate,
             model_used="mock-engine",
             evaluation_latency_ms=round(latency_ms, 2),
         )
-
-        # Apply intelligent noise reduction and nitpick consolidation
         noise_filter = NoiseFilter()
-        result = noise_filter.filter_and_consolidate(result, min_severity=min_severity)
+        result = noise_filter.filter_and_consolidate(pre_filter, min_severity=min_severity)
+
+        # Compute score/verdict/risks AFTER NoiseFilter so filtered-out findings don't depress scores
+        if not result.findings:
+            result.summary = "Code looks clean, well-structured, and meets engineering standards."
+            result.overall_score = 95
+            result.verdict = "APPROVE"
+            result.verdict_rationale = "Code adheres to best practices with zero blocking issues."
+            result.quick_wins = []
+            result.key_risks = []
+            result.effort_estimate = "0 minutes"
+        else:
+            result.overall_score = max(30, int(sum(scores.values()) / len(scores)))
+            result.summary = (
+                f"Identified {len(result.findings)} potential areas for improvement, "
+                "including security or correctness concerns."
+            )
+            result.verdict = None  # canonicalize_review_result assigns authoritative verdict/caps/rationale
+            result.key_risks = [
+                f.title for f in result.findings if f.severity in (FindingSeverity.CRITICAL, FindingSeverity.HIGH)
+            ]
+            result.quick_wins = [
+                f.title for f in result.findings if f.severity in (FindingSeverity.LOW, FindingSeverity.MEDIUM)
+            ]
+
         return canonicalize_review_result(result)
 
 
@@ -520,12 +659,20 @@ class GeminiReviewEngine(BaseReviewEngine):
         self._client = None
         self.cache = _global_review_cache
         self._discovered_working_model: Optional[str] = None
-        self._unavailable_models: set = set()
+        self._unavailable_models: Dict[str, float] = {}
+
+    def _is_model_unavailable(self, model: str) -> bool:
+        expiry = self._unavailable_models.get(model)
+        if expiry is None:
+            return False
+        if time.monotonic() >= expiry:
+            self._unavailable_models.pop(model, None)
+            return False
+        return True
 
     def _get_client(self):
         if self._client is None:
             try:
-                import os
                 from google import genai
 
                 raw_setting_key = self.settings.gemini_api_key
@@ -533,7 +680,7 @@ class GeminiReviewEngine(BaseReviewEngine):
                     raw_setting_key.get_secret_value()
                     if hasattr(raw_setting_key, "get_secret_value")
                     else raw_setting_key
-                ) or os.environ.get("GEMINI_API_KEY")
+                )
                 if api_key:
                     logger.info("Initializing Google GenAI Client with direct GEMINI_API_KEY")
                     self._client = genai.Client(api_key=api_key)
@@ -545,28 +692,34 @@ class GeminiReviewEngine(BaseReviewEngine):
                         location=self.settings.gcp_location,
                     )
             except Exception as e:
-                logger.warning(f"Could not initialize Google GenAI Client: {e}. Falling back to mock engine.")
+                logger.warning("Could not initialize Google GenAI Client (%s); falling back to mock engine.", type(e).__name__)
                 self._client = None
         return self._client
 
     async def _generate_content_async(self, client, model: str, contents: str, config):
-        """Invoke content generation asynchronously without blocking the event loop."""
+        """Invoke content generation asynchronously with explicit timeout protection."""
         if hasattr(client, "aio") and hasattr(client.aio, "models") and hasattr(client.aio.models, "generate_content"):
             import inspect
             if inspect.iscoroutinefunction(client.aio.models.generate_content):
-                return await client.aio.models.generate_content(
+                return await asyncio.wait_for(
+                    client.aio.models.generate_content(
+                        model=model,
+                        contents=contents,
+                        config=config,
+                    ),
+                    timeout=_PER_CALL_TIMEOUT_SECONDS,
+                )
+        loop = asyncio.get_running_loop()
+        return await asyncio.wait_for(
+            loop.run_in_executor(
+                None,
+                lambda: client.models.generate_content(
                     model=model,
                     contents=contents,
                     config=config,
-                )
-        loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(
-            None,
-            lambda: client.models.generate_content(
-                model=model,
-                contents=contents,
-                config=config,
+                ),
             ),
+            timeout=_PER_CALL_TIMEOUT_SECONDS,
         )
 
     async def analyze(
@@ -578,7 +731,7 @@ class GeminiReviewEngine(BaseReviewEngine):
         rules: Optional[List[str]] = None,
         min_severity: Optional[str] = "low",
     ) -> ReviewAnalysisResult:
-        # Deterministic cache check: guarantees identical code gets identical findings & scores
+        # Deterministic cache check: guarantees identical inputs yield identical findings & scores
         cache_key = None
         if self.settings.review_cache_enabled:
             cache_key = self.cache.compute_key(
@@ -589,30 +742,42 @@ class GeminiReviewEngine(BaseReviewEngine):
                 rules=rules,
                 min_severity=min_severity,
                 model=self.settings.gemini_model,
+                temperature=self.settings.gemini_temperature,
+                seed=self.settings.gemini_seed,
+                max_output_tokens=self.settings.gemini_max_output_tokens,
+                thinking_budget=self.settings.gemini_thinking_budget,
             )
             cached_res = self.cache.get(cache_key)
             if cached_res is not None:
-                logger.info(f"Serving deterministic cached review for key {cache_key[:12]}")
+                logger.info("Serving deterministic cached review for key %s", cache_key[:12])
                 return cached_res
 
         client = self._get_client()
         if client is None:
-            # Fall back to mock analyzer when credentials are unavailable
+            # Never poison deterministic cache with fallback mock output!
             fallback = MockReviewEngine()
             fallback_res = await fallback.analyze(code, language, filename, context, rules, min_severity=min_severity)
-            if self.settings.review_cache_enabled and cache_key:
-                self.cache.put(cache_key, fallback_res)
-            return fallback_res
+            fallback_res.is_fallback = True
+            fallback_res.summary = (
+                "[Fallback Review] Upstream AI client unavailable; deterministic local heuristic review generated."
+            )
+            return canonicalize_review_result(fallback_res)
 
         prompt = build_review_prompt(code, language, filename, context, rules)
         start_time = time.time()
 
-        from google.genai import types
+        try:
+            from google.genai import types
+        except Exception as e:
+            logger.error("google-genai types import failed: %s", type(e).__name__)
+            fallback = MockReviewEngine()
+            res = await fallback.analyze(code, language, filename, context, rules, min_severity=min_severity)
+            res.is_fallback = True
+            res.summary = "[Fallback Review] AI SDK unavailable; deterministic local heuristic review generated."
+            return canonicalize_review_result(res)
 
-        # Build prioritized list of models to try
-        # Fast path: If a working model was already discovered in this environment, try it first to eliminate 404 delays
         candidate_models = []
-        if self._discovered_working_model and self._discovered_working_model not in self._unavailable_models:
+        if self._discovered_working_model and not self._is_model_unavailable(self._discovered_working_model):
             candidate_models.append(self._discovered_working_model)
 
         primary_model = self.settings.gemini_model or "gemini-3.8-flash"
@@ -623,14 +788,13 @@ class GeminiReviewEngine(BaseReviewEngine):
             )
             primary_model = "gemini-3.8-flash"
 
-        if primary_model not in candidate_models and primary_model not in self._unavailable_models:
+        if primary_model not in candidate_models and not self._is_model_unavailable(primary_model):
             candidate_models.append(primary_model)
 
         for fallback_model in VALID_STABLE_GEMINI_MODELS:
-            if fallback_model not in candidate_models and fallback_model not in self._unavailable_models:
+            if fallback_model not in candidate_models and not self._is_model_unavailable(fallback_model):
                 candidate_models.append(fallback_model)
 
-        # Safeguard: if all known models were marked unavailable, reset cache and try all
         if not candidate_models:
             self._unavailable_models.clear()
             candidate_models = [primary_model] + [m for m in VALID_STABLE_GEMINI_MODELS if m != primary_model]
@@ -652,20 +816,22 @@ class GeminiReviewEngine(BaseReviewEngine):
                     config_kwargs = {
                         "system_instruction": SYSTEM_INSTRUCTION,
                         "response_mime_type": "application/json",
-                        "response_schema": ReviewAnalysisResult,
+                        "response_schema": LLMReviewOutput,
                         "temperature": self.settings.gemini_temperature,
                         "max_output_tokens": current_max_tokens,
                     }
                     if self.settings.gemini_seed is not None:
                         config_kwargs["seed"] = self.settings.gemini_seed
 
+                    thinking_enabled = False
                     if use_thinking and self.settings.gemini_thinking_budget is not None and hasattr(types, "ThinkingConfig"):
                         try:
                             config_kwargs["thinking_config"] = types.ThinkingConfig(
                                 thinking_budget=self.settings.gemini_thinking_budget
                             )
+                            thinking_enabled = True
                         except Exception as tc_err:
-                            logger.debug("Could not initialize ThinkingConfig: %s", tc_err)
+                            logger.debug("Could not initialize ThinkingConfig: %s", type(tc_err).__name__)
 
                     current_prompt = prompt
                     if attempt > 0:
@@ -681,15 +847,32 @@ class GeminiReviewEngine(BaseReviewEngine):
 
                     raw_text = response.text or ""
                     repaired_text, was_truncated = repair_truncated_json_with_status(raw_text)
-                    result = ReviewAnalysisResult.model_validate_json(repaired_text)
-                    result.evaluation_latency_ms = round(latency_ms, 2)
-                    result.model_used = model_to_try
-                    if was_truncated:
-                        result.is_truncated = True
-                        result.truncation_warning = (
+                    llm_out = LLMReviewOutput.model_validate_json(repaired_text)
+
+                    # Construct ReviewAnalysisResult strictly server-side (zero LLM control over internal flags/style_nits)
+                    result = ReviewAnalysisResult(
+                        overall_score=llm_out.overall_score,
+                        summary=llm_out.summary,
+                        verdict=llm_out.verdict.value if llm_out.verdict else None,
+                        verdict_rationale=llm_out.verdict_rationale,
+                        category_scores=llm_out.category_scores.model_dump(),
+                        findings=llm_out.findings,
+                        style_nits=[],
+                        growth_tips=llm_out.growth_tips,
+                        quick_wins=llm_out.quick_wins,
+                        key_risks=llm_out.key_risks,
+                        effort_estimate=llm_out.effort_estimate,
+                        model_used=model_to_try,
+                        evaluation_latency_ms=round(latency_ms, 2),
+                        is_truncated=was_truncated,
+                        is_fallback=False,
+                        truncation_warning=(
                             "Upstream model response reached the output token limit and was "
                             "partially recovered; review findings may be incomplete."
-                        )
+                            if was_truncated
+                            else None
+                        ),
+                    )
 
                     self._discovered_working_model = model_to_try
 
@@ -700,7 +883,12 @@ class GeminiReviewEngine(BaseReviewEngine):
                     result = noise_filter.filter_and_consolidate(result, min_severity=min_severity)
                     result = canonicalize_review_result(result)
 
-                    if self.settings.review_cache_enabled and cache_key and not result.is_truncated:
+                    if (
+                        self.settings.review_cache_enabled
+                        and cache_key
+                        and not result.is_truncated
+                        and model_to_try == primary_model
+                    ):
                         self.cache.put(cache_key, result)
 
                     return result
@@ -708,18 +896,25 @@ class GeminiReviewEngine(BaseReviewEngine):
                 except Exception as e:
                     last_exception = e
                     err_msg = str(e).lower()
+                    status_code = getattr(e, "code", None) or getattr(e, "status_code", None)
 
-                    if "thinking" in err_msg and use_thinking and not thinking_fallback_used:
+                    if (
+                        thinking_enabled
+                        and "thinking" in err_msg
+                        and use_thinking
+                        and not thinking_fallback_used
+                    ):
                         logger.warning("Model %s does not support thinking_config; retrying cleanly without it.", model_to_try)
                         use_thinking = False
                         thinking_fallback_used = True
-                        # Do NOT consume retry attempt or double token budget
                         continue
 
-                    if "404" in err_msg and ("not_found" in err_msg or "was not found" in err_msg or "not found" in err_msg):
-                        logger.warning("Model %s returned 404; marking unavailable and trying fallback.", model_to_try)
+                    if status_code == 404 or (
+                        "404" in err_msg and ("not_found" in err_msg or "was not found" in err_msg or "not found" in err_msg)
+                    ):
+                        logger.warning("Model %s returned 404; marking temporarily unavailable.", model_to_try)
                         model_not_found = True
-                        self._unavailable_models.add(model_to_try)
+                        self._unavailable_models[model_to_try] = time.monotonic() + _MODEL_UNAVAILABLE_TTL_SECONDS
                         if self._discovered_working_model == model_to_try:
                             self._discovered_working_model = None
                         break
@@ -735,22 +930,53 @@ class GeminiReviewEngine(BaseReviewEngine):
                         fallback = MockReviewEngine()
                         fallback_res = await fallback.analyze(code, language, filename, context, rules, min_severity=min_severity)
                         fallback_res.is_fallback = True
-                        return fallback_res
+                        fallback_res.summary = (
+                            "[Fallback Review] Upstream AI credentials unavailable; "
+                            "deterministic local heuristic review generated."
+                        )
+                        return canonicalize_review_result(fallback_res)
+
+                    if status_code in _NON_RETRYABLE_STATUS_CODES:
+                        logger.warning("Non-retryable upstream status %s on %s; aborting retries.", status_code, model_to_try)
+                        break
 
                     attempt += 1
-                    logger.warning("Gemini attempt %d with %s failed: %s", attempt, model_to_try, e)
+                    logger.warning(
+                        "Gemini attempt %d with %s failed (%s)",
+                        attempt,
+                        model_to_try,
+                        type(e).__name__,
+                    )
                     if attempt < max_retries:
                         backoff = (0.5 * (2 ** (attempt - 1))) + random.uniform(0.0, 0.25)
                         await asyncio.sleep(backoff)
 
             if not model_not_found and last_exception:
                 err_str = str(last_exception).lower()
-                if any(tok in err_str for tok in ("json", "eof", "validation error", "429", "503", "resourceexhausted", "unavailable", "timeout")):
+                if any(
+                    tok in err_str
+                    for tok in (
+                        "json",
+                        "eof",
+                        "validation error",
+                        "429",
+                        "500",
+                        "502",
+                        "503",
+                        "504",
+                        "internal",
+                        "deadline",
+                        "connection",
+                        "resourceexhausted",
+                        "unavailable",
+                        "timeout",
+                    )
+                ):
                     logger.warning("Model %s failed transiently/truncation; trying next candidate model.", model_to_try)
                     continue
                 break
 
-        logger.error("Gemini analysis failed across candidates: %s", last_exception)
+        logger.error("Gemini analysis failed across candidates (%s)", type(last_exception).__name__ if last_exception else "unknown")
         # Never leak raw internal exception details or poison the deterministic cache!
         fallback = MockReviewEngine()
         res = await fallback.analyze(code, language, filename, context, rules, min_severity=min_severity)
@@ -769,7 +995,7 @@ def get_review_engine() -> BaseReviewEngine:
     global _engine_instance
     if _engine_instance is None:
         settings = get_settings()
-        if settings.environment in ("test", "testing"):
+        if settings.environment.strip().lower() in ("test", "testing"):
             _engine_instance = MockReviewEngine()
         else:
             _engine_instance = GeminiReviewEngine()
