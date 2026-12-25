@@ -70,6 +70,31 @@ class _PythonASTSecurityVisitor(ast.NodeVisitor):
     def __init__(self, source_lines: List[str]) -> None:
         self.source_lines = source_lines
         self.findings: List[SASTFinding] = []
+        self._aliases: Dict[str, str] = {}
+
+    def visit_Import(self, node: ast.Import) -> None:
+        for alias in node.names:
+            bound = alias.asname or alias.name
+            self._aliases[bound] = alias.name
+        self.generic_visit(node)
+
+    def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
+        mod = node.module or ""
+        for alias in node.names:
+            if alias.name == "*":
+                continue
+            bound = alias.asname or alias.name
+            self._aliases[bound] = f"{mod}.{alias.name}" if mod else alias.name
+        self.generic_visit(node)
+
+    def _resolve_alias(self, call_name: str) -> str:
+        if call_name in self._aliases:
+            return self._aliases[call_name]
+        if "." in call_name:
+            head, tail = call_name.split(".", 1)
+            if head in self._aliases:
+                return f"{self._aliases[head]}.{tail}"
+        return call_name
 
     def _get_snippet(self, node: ast.AST) -> str:
         lineno = getattr(node, "lineno", 1)
@@ -78,7 +103,7 @@ class _PythonASTSecurityVisitor(ast.NodeVisitor):
         return ""
 
     def visit_Call(self, node: ast.Call) -> None:
-        func_name = self._get_call_name(node.func)
+        func_name = self._resolve_alias(self._get_call_name(node.func))
         snippet = self._get_snippet(node)
         lineno = getattr(node, "lineno", None)
 
@@ -137,26 +162,27 @@ class _PythonASTSecurityVisitor(ast.NodeVisitor):
                     )
 
         # 2. Command Injection / RCE
-        # subprocess.call, subprocess.run, subprocess.Popen with shell=True
         if func_name.startswith("subprocess."):
             for kw in node.keywords:
-                if kw.arg == "shell" and isinstance(kw.value, ast.Constant) and kw.value.value is True:
-                    self.findings.append(
-                        SASTFinding(
-                            rule_id="SEC-PY-CMD-001",
-                            cwe_id="CWE-78",
-                            owasp_category="A03:2021-Injection",
-                            severity=FindingSeverity.CRITICAL,
-                            title="OS Command Injection via subprocess with shell=True",
-                            description="subprocess invoked with shell=True allows shell meta-character exploitation and arbitrary command execution.",
-                            line_number=lineno,
-                            code_snippet=snippet,
-                            suggested_fix="Set shell=False and pass arguments as an explicit list: subprocess.run(['cmd', arg1, arg2], check=True)",
-                            remediation_guide="Never invoke subprocess with shell=True. Pass command and arguments as a sequence of strings.",
+                if kw.arg == "shell":
+                    is_explicit_false = isinstance(kw.value, ast.Constant) and kw.value.value is False
+                    if not is_explicit_false:
+                        self.findings.append(
+                            SASTFinding(
+                                rule_id="SEC-PY-CMD-001",
+                                cwe_id="CWE-78",
+                                owasp_category="A03:2021-Injection",
+                                severity=FindingSeverity.CRITICAL,
+                                title="OS Command Injection via subprocess with shell=True",
+                                description="subprocess invoked with shell=True or dynamic shell flag allows shell meta-character exploitation and arbitrary command execution.",
+                                line_number=lineno,
+                                code_snippet=snippet,
+                                suggested_fix="Set shell=False and pass arguments as an explicit list: subprocess.run(['cmd', arg1, arg2], check=True)",
+                                remediation_guide="Never invoke subprocess with shell=True. Pass command and arguments as a sequence of strings.",
+                            )
                         )
-                    )
         elif func_name in ("os.system", "os.popen", "pty.spawn", "posix.system"):
-            if node.args and not isinstance(node.args[0], ast.Constant):
+            if node.args:
                 self.findings.append(
                     SASTFinding(
                         rule_id="SEC-PY-CMD-002",
@@ -226,21 +252,21 @@ class _PythonASTSecurityVisitor(ast.NodeVisitor):
                 )
             )
 
-        # 4. Code Injection (eval, exec, __import__)
-        if func_name in ("eval", "exec", "__import__"):
-            if node.args and not isinstance(node.args[0], ast.Constant):
+        # 4. Code Injection (eval, exec, __import__) — flag even constant strings
+        if func_name in ("eval", "exec", "builtins.eval", "builtins.exec", "__import__"):
+            if node.args:
                 self.findings.append(
                     SASTFinding(
                         rule_id="SEC-PY-CODEINJ-001",
                         cwe_id="CWE-95",
                         owasp_category="A03:2021-Injection",
                         severity=FindingSeverity.CRITICAL,
-                        title=f"Arbitrary Code Execution via dynamic {func_name}",
-                        description=f"Invoking {func_name} on dynamic input allows arbitrary Python code execution.",
+                        title=f"Arbitrary Code Execution via {func_name}",
+                        description=f"Invoking {func_name} allows arbitrary Python code execution.",
                         line_number=lineno,
                         code_snippet=snippet,
                         suggested_fix="Use ast.literal_eval for parsing safe literals, or map inputs to safe dispatch dictionaries.",
-                        remediation_guide="Never pass dynamic or user-influenced strings to eval() or exec().",
+                        remediation_guide="Never pass strings or user-influenced input to eval() or exec().",
                     )
                 )
 
@@ -368,7 +394,7 @@ class SASTScanner:
             FindingSeverity.CRITICAL,
         ),
         (
-            re.compile(r"AIza[0-9A-Za-z\\-_]{35}"),
+            re.compile(r"AIza[0-9A-Za-z_-]{32,40}"),
             "Google API Key",
             "SEC-KEY-GCP-001",
             "CWE-798",
@@ -383,11 +409,11 @@ class SASTScanner:
         ),
     ]
 
-    # Multi-language regex patterns for non-Python or supplemental checks
+    # Multi-language bounded non-ReDoS regex patterns
     MULTI_LANG_PATTERNS = [
         # JavaScript / TypeScript Command Injection
         (
-            re.compile(r"""(?:child_process|execSync|exec)\s*\(\s*[`'"](?:\$\{.*\}|.*\+.*)""", re.IGNORECASE),
+            re.compile(r"""\b(?:child_process\.execSync|child_process\.exec|execSync|exec)\s*\(\s*(?:`[^`\n]{0,200}\$\{|["'][^"'\n]{0,200}["']\s*\+)""", re.IGNORECASE),
             ("javascript", "typescript", "js", "ts"),
             "OS Command Injection in child_process.exec",
             "SEC-JS-CMD-001",
@@ -398,7 +424,7 @@ class SASTScanner:
         ),
         # JavaScript / TypeScript SQL Injection
         (
-            re.compile(r"""(?:\.query|\.execute)\s*\(\s*`[^`]*\$\{.*?\}[^`]*`""", re.IGNORECASE),
+            re.compile(r"""(?:\.query|\.execute)\s*\(\s*`[^`\n]{0,250}\$\{[^}\n]{1,100}\}""", re.IGNORECASE),
             ("javascript", "typescript", "js", "ts"),
             "SQL Injection via Template Literal in Database Query",
             "SEC-JS-SQLI-001",
@@ -409,7 +435,7 @@ class SASTScanner:
         ),
         # JavaScript Dangerous InnerHTML / XSS
         (
-            re.compile(r"""(?:innerHTML|dangerouslySetInnerHTML)\s*=\s*""", re.IGNORECASE),
+            re.compile(r"""(?:innerHTML\s*[+]?=|dangerouslySetInnerHTML\s*[:=])""", re.IGNORECASE),
             ("javascript", "typescript", "js", "ts", "html"),
             "Cross-Site Scripting (XSS) via innerHTML",
             "SEC-JS-XSS-001",
@@ -442,7 +468,7 @@ class SASTScanner:
         ),
         # Java SQL Injection
         (
-            re.compile(r"""(?:executeQuery|executeUpdate)\s*\(\s*["'][^"']*["']\s*\+""", re.IGNORECASE),
+            re.compile(r"""(?:executeQuery|executeUpdate)\s*\(\s*["'][^"'\n]{0,200}["']\s*\+""", re.IGNORECASE),
             ("java", "kotlin"),
             "SQL Injection via String Concatenation in Statement Execution",
             "SEC-JAVA-SQLI-001",
@@ -451,9 +477,9 @@ class SASTScanner:
             FindingSeverity.CRITICAL,
             "Use PreparedStatement with setString/setInt binding parameters.",
         ),
-        # Path Traversal (Universal)
+        # Path Traversal (skip relative JS/TS module imports like import X from '../utils')
         (
-            re.compile(r"""\.\./|\.\.\\"""),
+            re.compile(r"""^(?!\s*(?:import|export)\b)(?!.*\brequire\s*\().*(?:\.\./|\.\.\\)"""),
             ("python", "javascript", "typescript", "go", "java", "ruby", "php"),
             "Potential Path Traversal Pattern ('../')",
             "SEC-GEN-PATH-001",
@@ -568,8 +594,8 @@ class SASTScanner:
         )
 
     def _normalize_language(self, language: str, filename: Optional[str]) -> str:
-        if filename:
-            ext = filename.lower().split(".")[-1]
+        if filename and "." in filename:
+            ext = filename.lower().rsplit(".", 1)[-1]
             ext_map = {
                 "py": "python",
                 "js": "javascript",

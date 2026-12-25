@@ -22,6 +22,7 @@ from app.reviewer.models import (
 )
 from app.reviewer.engine import BaseReviewEngine, get_review_engine
 from app.reviewer.diff_pruner import DiffPruner
+from app.security.prompt_guard import PromptGuard
 
 
 class FileDiffUnit(BaseModel):
@@ -77,38 +78,113 @@ class BatchReviewEngine:
         _, ext = os.path.splitext(filename.lower())
         return self.LANGUAGE_MAP.get(ext, "python")
 
+    SECURITY_SENSITIVE_PATHS = (
+        ".github/",
+        ".gitlab-ci",
+        "jenkinsfile",
+        "dockerfile",
+        "docker-compose",
+        "terraform/",
+        "k8s/",
+        "kubernetes/",
+        "helm/",
+        "auth/",
+        "security/",
+        "crypto/",
+        "billing/",
+        "payment",
+    )
+
+    RISK_KEYWORDS = (
+        "eval",
+        "exec",
+        "password",
+        "passwd",
+        "token",
+        "key",
+        "secret",
+        "auth",
+        "admin",
+        "delete",
+        "sql",
+        "select",
+        "insert",
+        "update",
+        "drop",
+        "query",
+        "cursor",
+        "subprocess",
+        "os.system",
+        "os.popen",
+        "pickle",
+        "yaml.load",
+        "marshal",
+        "chmod",
+        "chown",
+        "cors",
+        "verify=false",
+        "shell=true",
+        "innerhtml",
+        "dangerouslysetinnerhtml",
+        "redirect",
+        "ssrf",
+        "curl",
+        "wget",
+        "bash",
+        "sh -c",
+        "md5",
+        "sha1",
+        "random",
+        "mktemp",
+        "privileged",
+        "hostnetwork",
+        "run:",
+        "script:",
+        "permissions:",
+        "id-token",
+    )
+
     def classify_file_unit(self, filename: str, content: str) -> Tuple[bool, Optional[str]]:
-        """Determines if a file qualifies for sub-2s fast-path evaluation."""
-        _, ext = os.path.splitext(filename.lower())
+        """Determines if a file qualifies for fast-path evaluation without bypassing security review."""
+        fname_lower = filename.strip().replace("\\", "/").lower()
+        _, ext = os.path.splitext(fname_lower)
+
+        # Never fast-path CI/CD workflows, IaC, Dockerfiles, or security/auth/billing modules
+        if any(seg in fname_lower for seg in self.SECURITY_SENSITIVE_PATHS) or ext in (".tf", ".tfvars", ".hcl"):
+            return False, None
+
+        added_lines = [l for l in content.splitlines() if l.startswith("+") and not l.startswith("+++")]
+        raw_added_lower = " ".join(added_lines).lower()
+        if any(kw in raw_added_lower for kw in self.RISK_KEYWORDS):
+            return False, None
 
         # 1. Documentation fast-path
         if ext in self.DOC_EXTENSIONS:
             return True, f"Documentation file ({ext})"
 
-        # 2. Config & static markup fast-path
+        # 2. Non-sensitive config & static markup fast-path
         if ext in {".json", ".yaml", ".yml", ".toml", ".ini", ".env.example"}:
-            added_lines = [l for l in content.splitlines() if l.startswith("+") and not l.startswith("+++")]
             if len(added_lines) <= 20:
                 return True, f"Lightweight configuration edit ({len(added_lines)} lines)"
 
-        # 3. Micro patches (< 4 lines changed without control flow/keywords)
-        added_lines = [l for l in content.splitlines() if l.startswith("+") and not l.startswith("+++")]
+        # 3. Micro patches (<= 3 added lines with zero risk keywords)
         if len(added_lines) <= 3:
-            raw_text = " ".join(added_lines).lower()
-            risk_keywords = ["eval", "exec", "password", "token", "key", "secret", "auth", "admin", "delete"]
-            if not any(kw in raw_text for kw in risk_keywords):
-                return True, f"Micro patch ({len(added_lines)} added lines)"
+            return True, f"Micro patch ({len(added_lines)} added lines)"
 
         return False, None
 
-    def split_diff_into_units(self, raw_diff: str) -> List[FileDiffUnit]:
+    def split_diff_into_units(self, raw_diff: str, skip_pruning: bool = False) -> List[FileDiffUnit]:
         """Parses a multi-file unified git diff into individual FileDiffUnits."""
         if not raw_diff or not raw_diff.strip():
             return []
 
-        # First prune generated lockfiles and vendor blobs
-        prune_res = self.pruner.prune_diff(raw_diff)
-        clean_diff = prune_res.clean_diff if prune_res.clean_diff else raw_diff
+        if skip_pruning:
+            clean_diff = raw_diff
+        else:
+            prune_res = self.pruner.prune_diff(raw_diff)
+            clean_diff = prune_res.clean_diff if prune_res.pruned_files_count > 0 else raw_diff
+            if not clean_diff.strip():
+                return []
 
         lines = clean_diff.splitlines()
         chunks: List[Tuple[str, List[str]]] = []
@@ -217,8 +293,14 @@ class BatchReviewEngine:
             return await self._evaluate_fast_path(unit)
 
         async with semaphore:
-            res = await self.engine.analyze(
+            # Wrap EACH split file unit individually so PromptGuard boundaries stay intact
+            unit_guard = PromptGuard()
+            wrapped_unit = unit_guard.inspect_and_wrap(
                 code=unit.diff_content,
+                language=unit.language,
+            )
+            res = await self.engine.analyze(
+                code=wrapped_unit.secured_prompt,
                 language=unit.language,
                 filename=unit.filename,
                 rules=rules,
@@ -361,10 +443,11 @@ class BatchReviewEngine:
         raw_diff: str,
         rules: Optional[List[str]] = None,
         min_severity: Optional[str] = "low",
+        skip_pruning: bool = False,
     ) -> ReviewAnalysisResult:
-        """Main entrypoint: parses, triages, reviews in parallel, and aggregates results."""
+        """Main entrypoint: parses, triages, wraps per-file, reviews in parallel, and aggregates."""
         start_time = time.time()
-        units = self.split_diff_into_units(raw_diff)
+        units = self.split_diff_into_units(raw_diff, skip_pruning=skip_pruning)
 
         if not units:
             return ReviewAnalysisResult(

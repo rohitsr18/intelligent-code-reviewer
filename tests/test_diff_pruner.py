@@ -178,3 +178,41 @@ diff --git a/poetry.lock b/poetry.lock
     assert data["pruning_summary"]["pruned_files_count"] == 1
     assert data["pruning_summary"]["reviewed_files_count"] == 1
     assert data["pruning_summary"]["tokens_saved_estimate"] > 0
+
+
+def test_segment_boundary_prevents_build_dist_target_evasion(pruner: DiffPruner):
+    assert pruner.should_prune_file("app/services/rebuild/auth.py")[0] is False
+    assert pruner.should_prune_file("app/services/re_dist/pay.py")[0] is False
+    assert pruner.should_prune_file("src/my_target/sec.py")[0] is False
+    assert pruner.should_prune_file("app/build/bundle.js")[0] is True
+    assert pruner.should_prune_file("dist/app.js")[0] is True
+
+
+def test_lockfile_supply_chain_url_warning(pruner: DiffPruner):
+    diff = """diff --git a/package-lock.json b/package-lock.json
+--- a/package-lock.json
++++ b/package-lock.json
+@@ -1,2 +1,3 @@
++  "resolved": "http://evil.registry.example/pkg.tgz"
+"""
+    res = pruner.prune_diff(diff)
+    assert res.pruned_files_count == 1
+    assert res.clean_diff == ""
+    assert len(res.supply_chain_warnings) == 1
+
+
+def test_all_pruned_diff_does_not_leak_lockfile_to_llm(client: TestClient):
+    diff = """diff --git a/package-lock.json b/package-lock.json
+--- a/package-lock.json
++++ b/package-lock.json
+@@ -1,2 +1,3 @@
++  "resolved": "http://evil.registry.example/pkg.tgz"
+"""
+    resp = client.post(
+        "/api/v1/review/submit",
+        json={"code": diff, "language": "auto", "filename": "pr.diff"},
+    )
+    assert resp.status_code == 201
+    data = resp.json()
+    assert data["analysis"]["model_used"] == "diff-pruner-fast-path"
+    assert data["analysis"]["verdict"] == "REQUEST_CHANGES"
