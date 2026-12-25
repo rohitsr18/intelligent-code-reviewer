@@ -163,3 +163,21 @@ def test_submit_code_integrates_architecture_lint(client):
     assert detail["architecture_lint_summary"] is not None
     assert detail["architecture_lint_summary"]["is_compliant"] is False
 
+
+def test_arch_linter_self_lint_annassign_and_three_node_cycle(linter):
+    with open("app/core/rate_limiter.py", "r", encoding="utf-8") as f:
+        res_rl = linter.lint(f.read(), filename="app/core/rate_limiter.py")
+    assert res_rl.is_compliant is True
+
+    ann_code = "from typing import Dict\n_cache: Dict[str, str] = {}\ndef put(k, v):\n    _cache.update({k: v})\n"
+    res_ann = linter.lint(ann_code, filename="app/services/cache.py")
+    assert any(f.rule_id == "ARCH-SHARED-MUTABLE-STATE-001" for f in res_ann.findings)
+
+    diff_3cycle = (
+        "diff --git a/app/a.py b/app/a.py\n@@ -1 +1 @@\n+from app.b import x\n"
+        "diff --git a/app/b.py b/app/b.py\n@@ -1 +1 @@\n+from app.c import y\n"
+        "diff --git a/app/c.py b/app/c.py\n@@ -1 +1 @@\n+from app.a import z\n"
+    )
+    res_cyc = linter.lint(diff_3cycle)
+    assert res_cyc.circular_deps_count >= 1
+

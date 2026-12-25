@@ -57,7 +57,9 @@ class SASTScanResult(BaseModel):
                     severity=f.severity,
                     title=f"[{f.cwe_id}] {f.title}",
                     description=f"{f.description}\n\n**OWASP**: {f.owasp_category} | **CWE**: {f.cwe_id}\n\n**Remediation**: {f.remediation_guide or 'Review code logic'}",
-                    line_number=f.line_number,
+                    line_start=f.line_number,
+                    line_end=f.line_number,
+                    rule_id=f.rule_id,
                     suggested_fix=f.suggested_fix,
                 )
             )

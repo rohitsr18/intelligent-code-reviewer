@@ -191,3 +191,11 @@ def test_submit_code_integrates_contract_drift(client):
     assert detail["contract_drift_summary"] is not None
     assert detail["contract_drift_summary"]["has_breaking_changes"] is True
 
+
+def test_unindented_diff_and_non_optional_substring_regression(detector):
+    diff = "diff --git a/app/api/m.py b/app/api/m.py\n@@ -1 +1 @@\n-user_id: str\n+user_id: int\n+token: NonEmptyString\n"
+    report = detector.detect_drift(diff, filename="app/api/m.py")
+    rule_ids = {f.rule_id for f in report.findings}
+    assert "DRIFT-API-TYPE-MUTATION-001" in rule_ids
+    assert "DRIFT-API-REQUIRED-FIELD-NO-DEFAULT-001" in rule_ids
+

@@ -14,6 +14,9 @@ def test_detect_from_extension():
     assert ld.detect("class App {}", filename="Main.java").detected_language == "java"
     assert ld.detect("int main() {}", filename="main.cpp").detected_language == "cpp"
     assert ld.detect("FROM python:3.9", filename="Dockerfile").detected_language == "dockerfile"
+    assert ld.detect("FROM python:3.11", filename="Dockerfile.prod").detected_language == "dockerfile"
+    assert ld.detect("body { color: red; }\n@media (min-width: 600px) { .a { display: flex; } }").detected_language == "css"
+    assert ld.detect("---\nname: ci\non: push\njobs:\n  - build\n").detected_language == "yaml"
 
 
 def test_detect_from_diff_header():

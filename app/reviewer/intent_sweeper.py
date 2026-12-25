@@ -162,7 +162,7 @@ class _PythonASTArtifactVisitor(ast.NodeVisitor):
 class IntentArtifactSweeper:
     """Enterprise PR Intent Verifier & Leftover Artifact Sweeper."""
 
-    # Universal Artifact Regexes
+    # Universal & language-scoped Artifact Regexes: (pattern, rule_id, sev, title, desc, fix, langs)
     ARTIFACT_PATTERNS = [
         # Git merge conflict markers
         (
@@ -172,6 +172,7 @@ class IntentArtifactSweeper:
             "Unresolved Git Merge Conflict Marker",
             "Unresolved conflict delimiter detected; file contains unmerged code.",
             "Resolve the git merge conflict and remove conflict markers.",
+            {"all"},
         ),
         # Temporary development tags
         (
@@ -184,6 +185,7 @@ class IntentArtifactSweeper:
             "Unresolved Temporary Dev Tag ('TODO: remove' / 'TEMP: debug')",
             "Developer tag indicates code was intended as a temporary scratch fix.",
             "Remove the temporary code or finalize implementation before merging.",
+            {"all"},
         ),
         # JavaScript/TypeScript console.log / console.debug / debugger
         (
@@ -193,14 +195,16 @@ class IntentArtifactSweeper:
             "Leftover console.log Statement in Production Code",
             "console.log calls clutter browser/server logs and may inadvertently leak internal state.",
             "Remove console.log or use a structured logging utility.",
+            {"javascript", "typescript", "js", "ts", "html"},
         ),
         (
-            re.compile(r"""^\s*debugger\s*;?"""),
+            re.compile(r"""^\s*debugger\s*(?:;|$)"""),
             "ART-JS-DEBUGGER-001",
             FindingSeverity.CRITICAL,
             "Active debugger; Statement in JavaScript Code",
             "debugger statement suspends JavaScript execution if developer tools are open.",
             "Remove 'debugger;' statement.",
+            {"javascript", "typescript", "js", "ts", "html"},
         ),
         # Java System.out.println / printStackTrace
         (
@@ -210,6 +214,7 @@ class IntentArtifactSweeper:
             "System.out.println in Java Production Code",
             "System.out.println bypasses enterprise logging frameworks (SLF4J/Logback).",
             "Replace with logger.debug(...) or logger.info(...).",
+            {"java", "kotlin"},
         ),
         (
             re.compile(r"""\b\.printStackTrace\s*\(\s*\)"""),
@@ -218,6 +223,7 @@ class IntentArtifactSweeper:
             "Raw e.printStackTrace() Call in Java Code",
             "printStackTrace prints directly to stderr, masking exceptions from logging aggregators.",
             "Use logger.error('Context error message', e) to log exceptions safely.",
+            {"java", "kotlin"},
         ),
         # Go fmt.Println in non-main packages
         (
@@ -227,6 +233,7 @@ class IntentArtifactSweeper:
             "fmt.Println in Go Package Code",
             "Direct fmt.Println calls in libraries and services bypass structured loggers (zap/zerolog).",
             "Use a configured structured logger instead of fmt.Println.",
+            {"go", "golang"},
         ),
     ]
 
@@ -248,29 +255,48 @@ class IntentArtifactSweeper:
         language: str = "auto",
         filename: Optional[str] = None,
     ) -> List[ArtifactFinding]:
-        """Scan code for leftover debugging and development artifacts."""
+        """Scan code (or added/context lines of diffs) for leftover debugging artifacts."""
         if not code or not code.strip():
             return []
 
-        source_lines = code.splitlines()
+        is_diff = "diff --git a/" in code or "\n@@ " in code
+        if is_diff:
+            cleaned_lines = [
+                ln[1:] if (ln.startswith("+") and not ln.startswith("+++")) else ln
+                for ln in code.splitlines()
+                if not (ln.startswith("-") and not ln.startswith("---"))
+                and not ln.startswith(("diff --git ", "index ", "--- ", "+++ ", "@@ "))
+            ]
+            scan_code = "\n".join(cleaned_lines)
+        else:
+            scan_code = code
+
+        source_lines = scan_code.splitlines()
         findings: List[ArtifactFinding] = []
+        lang = language.lower()
+        fname_lower = (filename or "").lower()
+        has_conflict_delims = ("<<<<<<<" in scan_code and ">>>>>>>" in scan_code)
 
         # 1. Python AST Deep Scan
-        lang = language.lower()
         if lang in ("python", "py", "auto"):
             try:
-                tree = ast.parse(code)
+                tree = ast.parse(scan_code)
                 visitor = _PythonASTArtifactVisitor(source_lines, filename=filename)
                 visitor.visit(tree)
                 findings.extend(visitor.findings)
             except SyntaxError:
                 pass
 
-        # 2. Universal & Multi-language Regex Sweeper
+        # 2. Language-scoped Regex Sweeper
         for lineno, line in enumerate(source_lines, 1):
-            for pattern, rule_id, sev, title, desc, fix in self.ARTIFACT_PATTERNS:
+            for pattern, rule_id, sev, title, desc, fix, langs in self.ARTIFACT_PATTERNS:
+                if "all" not in langs and lang != "auto" and lang not in langs:
+                    continue
+                # Avoid flagging Markdown headings '=======' unless real conflict markers are present
+                if rule_id == "ART-GIT-CONFLICT-001" and line.strip().startswith("==="):
+                    if not has_conflict_delims or fname_lower.endswith((".md", ".rst")):
+                        continue
                 if pattern.search(line):
-                    # Avoid duplicate if AST already flagged print in python
                     if rule_id == "ART-DEBUG-PRINT-001" and any(
                         f.rule_id == rule_id and f.line_number == lineno for f in findings
                     ):
@@ -332,13 +358,11 @@ class IntentArtifactSweeper:
             if any(kw in context_lower for kw in keywords):
                 context_domains.add(domain)
 
-        # Detect files from diff or filename
+        # Detect target (b/) files from diff headers or filename
         modified_files = []
         if "diff --git a/" in code_or_diff:
-            for chunk in code_or_diff.split("diff --git a/")[1:]:
-                header = chunk.splitlines()[0]
-                path = header.split(" ")[0].strip()
-                modified_files.append(path)
+            for m in re.finditer(r"^diff --git a/(.*?) b/(.*)$", code_or_diff, re.MULTILINE):
+                modified_files.append(m.group(2).strip())
         elif filename:
             modified_files.append(filename)
 
@@ -359,15 +383,16 @@ class IntentArtifactSweeper:
             if w not in ("with", "from", "that", "this", "have", "make", "need", "into", "some", "only")
         ]
         code_lower = code_or_diff.lower()
-        for term in significant_terms[:4]:
+        for term in significant_terms[:10]:
             if term not in code_lower:
                 missing_items.append(term)
 
-        # Calculate alignment score
+        # Calculate alignment score using missing-term ratio (scales properly with context length)
         score = 100.0
         if unintended_files:
             score -= min(50.0, len(unintended_files) * 30.0)
-        if len(missing_items) >= 3:
+        checked_terms = len(significant_terms[:10])
+        if checked_terms >= 3 and (len(missing_items) / checked_terms) >= 0.75 and len(missing_items) >= 3:
             score -= 25.0
             drift_reasons.append(
                 f"Key keywords from PR context ({', '.join(missing_items[:3])}) were not found in the code changes."

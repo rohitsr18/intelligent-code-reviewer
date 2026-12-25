@@ -93,26 +93,35 @@ class DependencyAuditResult(BaseModel):
         return results
 
 
-def _parse_version_tuple(v_str: str) -> Tuple[int, ...]:
-    """Extract integer version components for safe semver ordering (e.g. 'v4.17.15' -> (4, 17, 15))."""
+def _parse_version_tuple(v_str: str) -> Optional[Tuple[int, ...]]:
+    """Extract integer version components, returning None for non-numeric specs like 'latest' or '*'."""
     if not v_str:
-        return (0, 0, 0)
-    cleaned = re.sub(r"^[^\d]+", "", v_str.strip())
+        return None
+    stripped = v_str.strip()
+    if stripped.lower() in ("latest", "*", "main", "master", "head") or stripped.startswith(("git+", "http://", "https://", "file:")):
+        return None
+    cleaned = re.sub(r"^[^\d]+", "", stripped)
+    if not cleaned or not cleaned[0].isdigit():
+        return None
     parts = []
     for chunk in re.split(r"[.\-+]", cleaned):
         if chunk.isdigit():
             parts.append(int(chunk))
         else:
             break
+    if not parts:
+        return None
     while len(parts) < 3:
         parts.append(0)
     return tuple(parts[:3])
 
 
 def _is_version_vulnerable(installed: str, vulnerable_below: str) -> bool:
-    """Return True if installed version is strictly less than vulnerable_below."""
+    """Return True only when both versions are parseable and installed < vulnerable_below."""
     inst_tuple = _parse_version_tuple(installed)
     target_tuple = _parse_version_tuple(vulnerable_below)
+    if inst_tuple is None or target_tuple is None:
+        return False
     return inst_tuple < target_tuple
 
 
@@ -407,19 +416,18 @@ class DependencyAuditor:
         return None
 
     def _parse_pip_dependencies(self, content: str) -> List[DiscoveredDependency]:
-        """Extract Python dependencies from requirements.txt or pip diff lines."""
+        """Extract Python dependencies from requirements.txt, pyproject.toml, or pip diff lines."""
         results: List[DiscoveredDependency] = []
         for idx, line in enumerate(content.splitlines(), start=1):
             raw = line.strip()
-            # Handle diff additions
             if raw.startswith("+") and not raw.startswith("+++"):
                 raw = raw[1:].strip()
-
             if not raw or raw.startswith("#") or raw.startswith("-"):
                 continue
 
-            # e.g., requests==2.20.0 or urllib3>=1.26.0,<2.0.0
-            m = re.match(r"^([a-zA-Z0-9_\-\.]+)\s*([=><~]=?)\s*([0-9\.\w\-]+)", raw)
+            # Support quoted pyproject.toml entries like "requests>=2.20.0",
+            candidate = raw.rstrip(",").strip().strip('"').strip("'")
+            m = re.match(r"^([a-zA-Z0-9_\-\.]+)\s*([=><~]=?)\s*([0-9\.\w\-]+)", candidate)
             if m:
                 pkg_name = m.group(1).lower()
                 op = m.group(2)
@@ -515,22 +523,28 @@ class DependencyAuditor:
         return results
 
     def _parse_maven_dependencies(self, content: str) -> List[DiscoveredDependency]:
-        """Extract Maven dependencies from pom.xml."""
+        """Extract Maven dependencies from pom.xml, ignoring deleted diff lines."""
         results: List[DiscoveredDependency] = []
+        cleaned_lines = [
+            ln[1:] if (ln.startswith("+") and not ln.startswith("+++")) else ln
+            for ln in content.splitlines()
+            if not (ln.startswith("-") and not ln.startswith("---"))
+        ]
+        cleaned = "\n".join(cleaned_lines)
         dep_blocks = re.findall(
-            r"<dependency>(.*?)</dependency>", content, re.DOTALL | re.IGNORECASE
+            r"<dependency>(.*?)</dependency>", cleaned, re.DOTALL | re.IGNORECASE
         )
         for block in dep_blocks:
             art = re.search(r"<artifactId>(.*?)</artifactId>", block, re.IGNORECASE)
             ver = re.search(r"<version>(.*?)</version>", block, re.IGNORECASE)
             if art:
                 pkg = art.group(1).strip()
-                v_str = ver.group(1).strip() if ver else "0.0.0"
+                v_str = ver.group(1).strip() if ver else ""
                 results.append(
                     DiscoveredDependency(
                         name=pkg.lower(),
-                        version_spec=v_str,
-                        parsed_version=v_str,
+                        version_spec=v_str or "unspecified",
+                        parsed_version=v_str or None,
                         ecosystem="maven",
                         raw_line=block.strip(),
                     )
@@ -595,11 +609,10 @@ class DependencyAuditor:
 
         findings: List[DependencyFinding] = []
 
-        # 1. Audit against CVE Security Advisories
+        # 1. Audit against CVE Security Advisories (strict ecosystem + package match)
         for dep in discovered:
             for adv in KNOWN_ADVISORIES:
-                if adv.package.lower() == dep.name.lower():
-                    # Check version
+                if adv.ecosystem == dep.ecosystem and adv.package.lower() == dep.name.lower():
                     if dep.parsed_version and _is_version_vulnerable(dep.parsed_version, adv.vulnerable_below):
                         findings.append(
                             DependencyFinding(
@@ -609,13 +622,13 @@ class DependencyAuditor:
                                 cve_id=adv.cve_id,
                                 severity=adv.severity,
                                 title=f"[{adv.cve_id}] {adv.title}",
-                                description=f"Installed {dep.name} ({dep.version_spec}) is vulnerable to {adv.cve_id}: {adv.description}",
+                                description=f"Installed {dep.name} ({dep.version_spec}) matches offline advisory baseline for {adv.cve_id}: {adv.description}",
                                 remediation=f"Upgrade {dep.name} to {adv.fixed_version} or higher immediately.",
                                 line_number=dep.line_number,
                             )
                         )
 
-        # 2. Audit against Restrictive Copyleft Licenses
+        # 2. Audit against Restrictive Copyleft Licenses (informational — not legal advice)
         for dep in discovered:
             if dep.name.lower() in KNOWN_COPYLEFT_PACKAGES:
                 lic_adv = KNOWN_COPYLEFT_PACKAGES[dep.name.lower()]
@@ -627,19 +640,30 @@ class DependencyAuditor:
                         cve_id=None,
                         severity=lic_adv.risk_level,
                         title=f"[License Risk: {lic_adv.license_spdx}] Restrictive Copyleft Dependency: {dep.name}",
-                        description=f"Package '{dep.name}' is distributed under {lic_adv.license_spdx}. {lic_adv.description}",
+                        description=f"Package '{dep.name}' is associated with {lic_adv.license_spdx}. {lic_adv.description} (Automated indicator — not legal advice; verify with counsel.)",
                         remediation=lic_adv.remediation,
                         line_number=dep.line_number,
                     )
                 )
 
-        # Check explicit license fields inside package.json
+        # Check explicit license field via JSON parsing first; exact SPDX token boundary match (avoid LGPL matching GPL)
         if m_type in ("node_package_json", "python_pyproject"):
-            lic_match = re.search(r'"license"\s*:\s*"([^"]+)"', code_or_diff, re.IGNORECASE)
-            if lic_match:
-                lic_name = lic_match.group(1).upper()
+            lic_name = None
+            if m_type == "node_package_json":
+                try:
+                    parsed_pkg = json.loads(code_or_diff)
+                    if isinstance(parsed_pkg, dict) and isinstance(parsed_pkg.get("license"), str):
+                        lic_name = parsed_pkg["license"].upper()
+                except Exception:
+                    pass
+            if lic_name is None:
+                lic_match = re.search(r'"license"\s*:\s*"([^"]+)"', code_or_diff, re.IGNORECASE)
+                if lic_match:
+                    lic_name = lic_match.group(1).upper()
+
+            if lic_name:
                 for bad_lic in RESTRICTIVE_LICENSES:
-                    if bad_lic in lic_name:
+                    if re.search(rf"(?<![A-Za-z0-9-]){re.escape(bad_lic)}(?![A-Za-z0-9-])", lic_name):
                         findings.append(
                             DependencyFinding(
                                 package="project_manifest",
@@ -648,8 +672,8 @@ class DependencyAuditor:
                                 cve_id=None,
                                 severity=FindingSeverity.HIGH,
                                 title=f"[License Policy Violation] Restrictive License Declared: {lic_name}",
-                                description=f"Manifest declares '{lic_name}'. Viral copyleft licenses are disallowed in proprietary commercial codebases.",
-                                remediation="Switch project license to a permissive standard such as MIT or Apache-2.0.",
+                                description=f"Manifest declares '{lic_name}'. Confirm compatibility with organizational licensing policy (automated indicator — not legal advice).",
+                                remediation="Consult legal counsel or consider a permissive license such as MIT or Apache-2.0.",
                                 line_number=None,
                             )
                         )

@@ -160,34 +160,42 @@ class RepoArchitecturalLinter:
         """Split a unified diff into a map of filename -> modified/added content."""
         files: Dict[str, List[str]] = {}
         current_file = None
+        diff_hdr_re = re.compile(r"^diff --git a/(.*?) b/(.*)$")
 
         for line in diff_text.splitlines():
-            if line.startswith("diff --git a/"):
-                parts = line.split(" ")
-                if len(parts) >= 4:
-                    current_file = parts[3].replace("b/", "", 1).strip()
-                    files[current_file] = []
+            m = diff_hdr_re.match(line)
+            if m:
+                current_file = m.group(2).strip()
+                files[current_file] = []
             elif line.startswith("+++ b/"):
                 current_file = line[6:].strip()
-                if current_file not in files:
-                    files[current_file] = []
+                files.setdefault(current_file, [])
             elif current_file:
                 if line.startswith("+") and not line.startswith("+++"):
                     files[current_file].append(line[1:])
                 elif line.startswith(" "):
                     files[current_file].append(line[1:])
-                elif not line.startswith("-") and not line.startswith("@@"):
+                elif not line.startswith(("-", "@@", "---", "index ")):
                     files[current_file].append(line)
 
         return {k: "\n".join(v) for k, v in files.items() if v}
 
-    def _lint_single_file(self, code: str, filename: Optional[str] = None) -> List[ArchFinding]:
-        """Lint an individual file for boundary violations, leaks, and anti-patterns."""
-        findings: List[ArchFinding] = []
-        fname = (filename or "").lower()
+    _CORE_INFRA_ALLOWLIST = {"config.py", "logging.py", "rate_limiter.py", "settings.py", "telemetry.py"}
 
-        # 1. Layer Boundary Violations: Core/Domain layer importing outer layers
-        is_core_layer = any(p in fname for p in ("core/", "domain/", "/domain/", "/core/", "entities/"))
+    def _lint_single_file(self, code: str, filename: Optional[str] = None) -> List[ArchFinding]:
+        """Lint an individual Python file for boundary violations, leaks, and anti-patterns."""
+        findings: List[ArchFinding] = []
+        fname = (filename or "").replace("\\", "/").lower()
+        basename = fname.rsplit("/", 1)[-1]
+
+        # Skip Python AST/import rules for explicitly non-Python files
+        if "." in basename and not basename.endswith(".py"):
+            return findings
+
+        is_core_layer = (
+            any(p in fname for p in ("core/", "domain/", "/domain/", "/core/", "entities/"))
+            and basename not in self._CORE_INFRA_ALLOWLIST
+        )
         is_service_layer = any(p in fname for p in ("services/", "service/", "use_cases/", "/service/"))
         is_controller_layer = any(p in fname for p in ("api/", "routers/", "controllers/", "routes/"))
 
@@ -260,15 +268,19 @@ class RepoArchitecturalLinter:
                             )
                         )
 
-            # 3. Check for Unsynchronized Module-Level Mutable State
+            # 3. Check for Unsynchronized Module-Level Mutable State (Assign AND AnnAssign)
             module_mutables: Set[str] = set()
             for stmt in tree.body:
-                if isinstance(stmt, ast.Assign):
+                if isinstance(stmt, ast.Assign) and isinstance(stmt.value, (ast.Dict, ast.List, ast.Set)):
                     for target in stmt.targets:
                         if isinstance(target, ast.Name):
-                            # Target is a module-level variable
-                            if isinstance(stmt.value, (ast.Dict, ast.List, ast.Set)):
-                                module_mutables.add(target.id)
+                            module_mutables.add(target.id)
+                elif (
+                    isinstance(stmt, ast.AnnAssign)
+                    and isinstance(stmt.target, ast.Name)
+                    and isinstance(stmt.value, (ast.Dict, ast.List, ast.Set))
+                ):
+                    module_mutables.add(stmt.target.id)
 
             if module_mutables:
                 # Check if any function mutates these globals without a lock
@@ -373,30 +385,50 @@ class RepoArchitecturalLinter:
                 for m in re.finditer(r"""(?:from|import)\s+([a-zA-Z0-9_\.]+)""", content):
                     import_graph[f_norm].add(self._normalize_mod_name(m.group(1)))
 
-        # Find 2-node or 3-node cycles
-        checked_pairs = set()
-        for mod_a, deps_a in import_graph.items():
-            for mod_b in deps_a:
-                if mod_b in import_graph and mod_b != mod_a:
-                    pair_key = tuple(sorted([mod_a, mod_b]))
-                    if pair_key in checked_pairs:
-                        continue
+        # Find cycles of ANY length (2-node, 3-node, N-node) using canonical DFS
+        seen_cycles: Set[Tuple[str, ...]] = set()
 
-                    # Check direct cycle A -> B and B -> A
-                    if mod_a in import_graph.get(mod_b, set()):
-                        checked_pairs.add(pair_key)
-                        findings.append(
-                            ArchFinding(
-                                rule_id="ARCH-CIRCULAR-IMPORT-001",
-                                severity=FindingSeverity.CRITICAL,
-                                title=f"Circular Import Cycle: '{mod_a}' <-> '{mod_b}'",
-                                description=f"Module '{mod_a}' imports '{mod_b}', which circularly imports '{mod_a}'. This causes runtime ImportError / NoneType initialization crashes in production.",
-                                line_number=1,
-                                file_path=mod_a,
-                                code_snippet=f"{mod_a} imports {mod_b} and {mod_b} imports {mod_a}",
-                                suggested_fix=f"Break the circular dependency: extract shared models/interfaces into a common module or use local imports inside functions.",
+        def _canonical_cycle(cycle: List[str]) -> Tuple[str, ...]:
+            min_idx = min(range(len(cycle)), key=lambda i: cycle[i])
+            rotated = cycle[min_idx:] + cycle[:min_idx]
+            return tuple(rotated)
+
+        def _dfs(node: str, path: List[str], in_path: Set[str]) -> None:
+            for dep in sorted(import_graph.get(node, set())):
+                if dep not in import_graph:
+                    continue
+                if dep in in_path:
+                    start = path.index(dep)
+                    cyc = path[start:]
+                    if len(cyc) >= 2:
+                        canon = _canonical_cycle(cyc)
+                        if canon not in seen_cycles:
+                            seen_cycles.add(canon)
+                            chain = " -> ".join(list(canon) + [canon[0]])
+                            findings.append(
+                                ArchFinding(
+                                    rule_id="ARCH-CIRCULAR-IMPORT-001",
+                                    severity=FindingSeverity.CRITICAL,
+                                    title=f"Circular Import Cycle: '{chain}'",
+                                    description=(
+                                        f"Detected circular import dependency chain ({chain}). "
+                                        "This causes runtime ImportError or partial initialization failures."
+                                    ),
+                                    line_number=1,
+                                    file_path=canon[0],
+                                    code_snippet=chain,
+                                    suggested_fix="Break the circular dependency by extracting shared models/interfaces into a separate module.",
+                                )
                             )
-                        )
+                else:
+                    in_path.add(dep)
+                    path.append(dep)
+                    _dfs(dep, path, in_path)
+                    path.pop()
+                    in_path.remove(dep)
+
+        for start_mod in sorted(import_graph.keys()):
+            _dfs(start_mod, [start_mod], {start_mod})
 
         return findings
 

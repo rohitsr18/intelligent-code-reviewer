@@ -4,9 +4,10 @@ from httpx import AsyncClient
 
 @pytest.mark.asyncio
 async def test_liveness_probe(async_client: AsyncClient):
-    res = await async_client.get("/health/live")
-    assert res.status_code == 200
-    assert res.json() == {"status": "alive"}
+    for path in ("/health", "/health/live"):
+        res = await async_client.get(path)
+        assert res.status_code == 200
+        assert res.json() == {"status": "alive"}
 
 
 @pytest.mark.asyncio

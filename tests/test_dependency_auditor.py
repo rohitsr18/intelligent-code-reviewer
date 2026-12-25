@@ -230,3 +230,18 @@ def test_submit_code_for_review_integrates_dependency_findings(client: TestClien
     cve_findings = [f for f in findings if "CVE-2023-32681" in f["title"]]
     assert len(cve_findings) >= 1
     assert cve_findings[0]["category"] == "security"
+
+
+def test_dependency_auditor_ecosystem_version_and_lgpl_accuracy():
+    auditor = DependencyAuditor()
+    assert _parse_version_tuple("latest") is None
+    assert _is_version_vulnerable("latest", "2.0.0") is False
+    assert _is_version_vulnerable("*", "2.0.0") is False
+
+    # npm 'requests' must NOT collide with PyPI requests CVE
+    npm_res = auditor.audit_dependencies('{"dependencies":{"requests":"1.0.0"}}', filename="package.json")
+    assert npm_res.vulnerable_packages_count == 0
+
+    # LGPL-3.0 must NOT be falsely flagged as GPL-3.0
+    lgpl_res = auditor.audit_dependencies('{"name":"x","license":"LGPL-3.0"}', filename="package.json")
+    assert lgpl_res.license_violations_count == 0

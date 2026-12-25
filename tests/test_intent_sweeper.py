@@ -209,3 +209,10 @@ def transfer_funds(account_from, account_to, amount):
     detail = get_resp.json()
     assert detail["intent_audit_summary"] is not None
     assert detail["intent_audit_summary"]["total_artifacts_count"] >= 2
+
+
+def test_intent_sweeper_ignores_markdown_headings_and_wrong_lang_rules(sweeper):
+    md = "Title\n=======\n\nconsole.log('example')\n"
+    assert sweeper.sweep_artifacts(md, language="markdown", filename="README.md") == []
+    py = "debugger = False\n"
+    assert sweeper.sweep_artifacts(py, language="python", filename="settings.py") == []
