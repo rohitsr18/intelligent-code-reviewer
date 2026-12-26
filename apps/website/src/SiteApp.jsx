@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { apiRequest, setUserCsrfToken } from "./shared/api.js";
-import { detectClientDevice } from "./shared/device.js";
+import { detectClientDevice, detectDeviceCountry } from "./shared/device.js";
 import AccountDownloadsPanel from "./components/AccountDownloadsPanel.jsx";
 import { CodeClapMark, CodeClapWordmark } from "./components/CodeClapLogo.jsx";
 import CheckoutModal from "./components/CheckoutModal.jsx";
@@ -20,6 +20,8 @@ export default function SiteApp() {
   const [catalog, setCatalog] = useState(null);
   const [catalogErr, setCatalogErr] = useState("");
   const [activeCountry, setActiveCountry] = useState("US");
+  const [deviceCountryMeta, setDeviceCountryMeta] = useState(null);
+  const manualCountryRef = useRef(false);
   const [activeCycle, setActiveCycle] = useState("monthly");
   const [activePlatform, setActivePlatform] = useState(device.os);
 
@@ -34,13 +36,37 @@ export default function SiteApp() {
   const [checkoutPlanId, setCheckoutPlanId] = useState(null);
   const lastTriggerRef = useRef(null);
 
-  const loadCatalog = useCallback(async (countryCode) => {
+  const loadCatalog = useCallback(async (countryCode, { userInitiated = false } = {}) => {
+    if (userInitiated) manualCountryRef.current = true;
     try {
       const qs = countryCode ? `?country=${encodeURIComponent(countryCode)}` : "";
       const res = await apiRequest(`/api/v1/public/catalog${qs}`);
       if (!res.ok || !res.data) throw new Error(`HTTP ${res.status}`);
-      setCatalog(res.data);
-      setActiveCountry(res.data.active_country.country_code);
+      let nextData = res.data;
+      if (!countryCode && !manualCountryRef.current && !res.data?.detected_country?.detected) {
+        const hint = detectDeviceCountry();
+        const available = new Set((res.data.countries || []).map((c) => c.country_code));
+        if (hint.detected && available.has(hint.countryCode)) {
+          const match = (res.data.countries || []).find(
+            (c) => c.country_code === hint.countryCode
+          );
+          if (match) {
+            setDeviceCountryMeta({
+              country_code: match.country_code,
+              country_name: match.country_name,
+              source: hint.source,
+            });
+          }
+          if (hint.countryCode !== res.data.active_country.country_code) {
+            const devRes = await apiRequest(
+              `/api/v1/public/catalog?country=${encodeURIComponent(hint.countryCode)}`
+            );
+            if (devRes.ok && devRes.data) nextData = devRes.data;
+          }
+        }
+      }
+      setCatalog(nextData);
+      setActiveCountry(nextData.active_country.country_code);
       setCatalogErr("");
     } catch {
       setCatalogErr("Unable to load live pricing catalog. Refresh to retry.");
@@ -430,7 +456,7 @@ export default function SiteApp() {
             <select
               id="footer-country"
               value={activeCountry}
-              onChange={(e) => loadCatalog(e.target.value)}
+              onChange={(e) => loadCatalog(e.target.value, { userInitiated: true })}
             >
               {(catalog?.countries || []).map((c) => (
                 <option key={c.country_code} value={c.country_code}>
@@ -441,7 +467,9 @@ export default function SiteApp() {
             <span className="geo-status">
               {catalog?.detected_country?.detected
                 ? `Detected: ${catalog.detected_country.country_name} (${catalog.detected_country.country_code})`
-                : "Default region shown — verified at checkout"}
+                : deviceCountryMeta
+                  ? `Detected from device: ${deviceCountryMeta.country_name} (${deviceCountryMeta.country_code})`
+                  : "Default region shown — verified at checkout"}
             </span>
           </div>
         </div>

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import { detectDeviceCountry } from "../../apps/website/src/shared/device.js";
 import {
   fmtMoney,
   makeIdemKey,
@@ -70,6 +71,25 @@ test("apps/website and apps/admin are strictly isolated with zero unsafe DOM API
   assert.equal(webBundle.includes("pricing-country"), false, "Country selector moved to footer!");
   assert.equal(webBundle.includes("footer-country"), true, "Footer country selector must exist!");
   assert.equal(webBundle.includes("co-country"), true, "Checkout billing country selector must exist!");
+});
+
+test("device country auto-detection resolves timezone then locale offline without external URLs", () => {
+  assert.deepEqual(detectDeviceCountry({ timeZone: "Asia/Kolkata", locales: ["en-US"] }), {
+    countryCode: "IN",
+    source: "device_timezone",
+    detected: true,
+  });
+  assert.equal(detectDeviceCountry({ timeZone: "Asia/Calcutta" }).countryCode, "IN");
+  assert.equal(detectDeviceCountry({ timeZone: "Asia/Singapore" }).countryCode, "SG");
+  assert.equal(detectDeviceCountry({ timeZone: "Asia/Dubai" }).countryCode, "AE");
+  assert.equal(detectDeviceCountry({ timeZone: "Europe/Paris" }).countryCode, "FR");
+  assert.equal(detectDeviceCountry({ timeZone: "Australia/Sydney" }).countryCode, "AU");
+  assert.deepEqual(detectDeviceCountry({ timeZone: "UTC", locales: ["en-GB"] }), {
+    countryCode: "GB",
+    source: "device_locale",
+    detected: true,
+  });
+  assert.equal(detectDeviceCountry({ timeZone: "UTC", locales: [] }).detected, false);
 });
 
 test("both isolated React Vite bundles are CSP-strict and reference only local assets", () => {
