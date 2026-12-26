@@ -256,6 +256,7 @@ class Settings(BaseSettings):
     payments_enabled: bool = Field(default=False, alias="PAYMENTS_ENABLED")
     live_fx_enabled: bool = Field(default=True, alias="LIVE_FX_ENABLED")
     fx_cache_ttl_seconds: int = Field(default=3600, ge=60, le=86400, alias="FX_CACHE_TTL_SECONDS")
+    fx_last_known_path: str = Field(default="data/fx_last_known.json", alias="FX_LAST_KNOWN_PATH")
     stripe_webhook_secret: Optional[SecretStr] = Field(default=None, alias="STRIPE_WEBHOOK_SECRET")
     smtp_host: Optional[str] = Field(default=None, alias="SMTP_HOST")
     smtp_port: int = Field(default=587, ge=1, le=65535, alias="SMTP_PORT")

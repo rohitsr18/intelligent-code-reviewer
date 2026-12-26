@@ -91,7 +91,8 @@ FX_RATES_FROM_USD: Dict[str, str] = {
 
 FX_DISCLAIMER = (
     "Local-currency prices convert USD baselines using live market exchange rates "
-    "(falling back to baseline FX if offline). Final statutory taxes are confirmed at checkout."
+    "(reusing the last recorded live rate if the feed is temporarily unavailable). "
+    "Final statutory taxes are confirmed at checkout."
 )
 
 PLATFORM_CATALOG: Dict[str, Dict[str, Any]] = {

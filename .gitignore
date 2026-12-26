@@ -83,4 +83,8 @@ htmlcov/
 apps/*/node_modules/
 frontend/node_modules/
 
+# Runtime persisted FX snapshot
+data/fx_last_known.json
+data/*.tmp
+
 
