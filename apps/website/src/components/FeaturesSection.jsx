@@ -205,7 +205,6 @@ export default function FeaturesSection() {
   const [activeNum, setActiveNum] = useState("01");
   const [direction, setDirection] = useState("next");
   const progressRef = useRef(null);
-  const stageRef = useRef(null);
 
   const visibleFeatures = useMemo(
     () =>
@@ -238,19 +237,10 @@ export default function FeaturesSection() {
     }
   };
 
-  const selectFeature = (num, { scroll = false } = {}) => {
+  const selectFeature = (num) => {
     const targetIdx = visibleFeatures.findIndex((item) => item.num === num);
-    if (targetIdx === -1) {
-      setActiveCategory("all");
-      setDirection("next");
-      setActiveNum(num);
-    } else {
-      setDirection(targetIdx >= activeIndex ? "next" : "prev");
-      setActiveNum(num);
-    }
-    if (scroll && stageRef.current) {
-      stageRef.current.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    }
+    setDirection(targetIdx >= activeIndex ? "next" : "prev");
+    setActiveNum(num);
   };
 
   const stepFeature = (delta) => {
@@ -306,7 +296,7 @@ export default function FeaturesSection() {
           </div>
         </div>
 
-        <div ref={stageRef} className="cap-stage reveal reveal-delay-1">
+        <div className="cap-stage reveal reveal-delay-1">
           <div
             className="cap-rail"
             role="tablist"
@@ -399,33 +389,6 @@ export default function FeaturesSection() {
               </ul>
             </article>
           </div>
-        </div>
-
-        <div className="cap-index-grid reveal reveal-delay-2" aria-label="All capabilities">
-          {FEATURES.map((item) => {
-            const isSelected = item.num === current.num;
-            const inFilter = activeCategory === "all" || item.category === activeCategory;
-            return (
-              <button
-                key={item.num}
-                type="button"
-                aria-pressed={isSelected}
-                className={`cap-index-card${isSelected ? " is-active" : ""}${
-                  !inFilter ? " is-dimmed" : ""
-                }`}
-                onClick={() => selectFeature(item.num, { scroll: true })}
-              >
-                <div className="cap-index-head">
-                  <span className="cap-index-icon">
-                    <CategoryIcon category={item.category} />
-                  </span>
-                  <span className="mono cap-index-num">{item.num}</span>
-                </div>
-                <strong>{item.title}</strong>
-                <span>{item.tagline}</span>
-              </button>
-            );
-          })}
         </div>
       </div>
     </section>
