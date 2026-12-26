@@ -71,6 +71,8 @@ test("apps/website and apps/admin are strictly isolated with zero unsafe DOM API
   assert.equal(webBundle.includes("pricing-country"), false, "Country selector moved to footer!");
   assert.equal(webBundle.includes("footer-country"), true, "Footer country selector must exist!");
   assert.equal(webBundle.includes("co-country"), true, "Checkout billing country selector must exist!");
+  assert.equal(webBundle.includes("My Account & Software Downloads"), false, "Use concise 'My Account' label!");
+  assert.equal(webBundle.includes("My Account"), true, "My Account label must exist!");
 });
 
 test("device country auto-detection resolves timezone then locale offline without external URLs", () => {

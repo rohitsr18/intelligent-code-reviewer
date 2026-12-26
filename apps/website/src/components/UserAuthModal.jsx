@@ -52,6 +52,9 @@ export function PasswordField({
   ariaInvalid,
   ariaDescribedBy,
   inputRef,
+  onKeyDown,
+  onKeyUp,
+  onBlur,
   toggleLabel = "password",
 }) {
   const actionLabel = visible ? `Hide ${toggleLabel}` : `Show ${toggleLabel}`;
@@ -70,6 +73,9 @@ export function PasswordField({
         aria-describedby={ariaDescribedBy || undefined}
         value={value}
         onChange={onChange}
+        onKeyDown={onKeyDown}
+        onKeyUp={onKeyUp}
+        onBlur={onBlur}
       />
       <button
         type="button"
