@@ -175,6 +175,9 @@ Python, JavaScript, TypeScript, Go, Rust, Java, C++, C, C#, Kotlin, Swift, PHP, 
 | `POST` | `/api/v1/public/auth/login` | Sign in to customer account via email or phone number with lockout protection. |
 | `POST` | `/api/v1/public/auth/device-token` | Issue a short-lived Bearer token for downloaded macOS/Windows/CLI CodeClap launchers (rate-limited, lockout-protected). |
 | `POST` | `/api/v1/public/auth/change-password` | Change (or initially set for OAuth-only accounts) the signed-in customer password, revoking other active sessions and rotating the current session/CSRF tokens. |
+| `PUT` | `/api/v1/public/auth/phone` | Add or update the signed-in customer's unique E.164 phone number (rejects duplicates with `409`; rejects extra fields such as `email`). |
+| `DELETE` | `/api/v1/public/auth/phone` | Remove the signed-in customer's phone number so it can be used on another account (blocked with `409` if phone is the sole sign-in identifier). |
+| `PUT` | `/api/v1/public/auth/email` | Always returns `403` — account email addresses are immutable. |
 | `GET` | `/api/v1/public/auth/providers` | List customer OAuth providers (`github`, `google`, `apple`) and server configuration status (no secrets). |
 | `GET` | `/api/v1/public/auth/oauth/{provider}/start` | Initiate PKCE (`S256`) + `nonce` + single-use `state` OAuth flow bound to `mode=login` or `mode=signup` (fail-closed if unconfigured). |
 | `GET` | `/api/v1/public/auth/oauth/{provider}/callback` | Complete GitHub / Google OAuth callback; `login` requires an existing account, `signup` creates one with verified email. |
