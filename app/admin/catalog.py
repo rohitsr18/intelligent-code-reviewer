@@ -14,6 +14,7 @@ from app.admin.geo import GEO_DISCLAIMER
 from app.admin.tax import COUNTRY_TAX_PROFILES, calculate_tax, get_country_tax_profile
 from app.core.pricing import (
     BUSINESS_INCLUDED_MEMBERS,
+    BUSINESS_TOTAL_USERS_PER_SUB,
     CARD_BRAND_LABELS,
     PLAN_CATALOG,
     TRIAL_DAYS,
@@ -28,10 +29,10 @@ logger = logging.getLogger(__name__)
 REGIONAL_PRICE_USD_CENTS: Dict[str, Dict[str, int]] = {}
 
 # Base monthly price per subscription unit (in USD cents) — 7-day free trial included.
-# `individual`: 1 user only. `business`: 1 Business Admin + up to 10 added users per subscription.
+# `individual`: 1 user only. `business`: $150/mo for 10 total users (1 admin + 9 added users).
 PLAN_BASE_PRICE_USD_CENTS: Dict[str, int] = {
     "individual": 1900,  # $19.00 / month baseline (1 user)
-    "business": 4900,  # $49.00 / month baseline per subscription (admin + 10 users)
+    "business": 15000,  # $150.00 / month baseline per subscription (10 users incl. admin)
 }
 
 PLAN_MIN_SEATS: Dict[str, int] = {
@@ -47,6 +48,11 @@ PLAN_MAX_SEATS: Dict[str, int] = {
 PLAN_INCLUDED_MEMBERS: Dict[str, int] = {
     "individual": 0,
     "business": BUSINESS_INCLUDED_MEMBERS,
+}
+
+PLAN_TOTAL_USERS_PER_SUB: Dict[str, int] = {
+    "individual": 1,
+    "business": BUSINESS_TOTAL_USERS_PER_SUB,
 }
 
 # Annual billing discount in basis points (1500 bps = 15% off 12-month subtotal)
@@ -349,7 +355,9 @@ def build_public_quote(
     max_seats = PLAN_MAX_SEATS[plan_tier]
     safe_seats = max(min_seats, min(int(seats), max_seats))
     included_per_sub = PLAN_INCLUDED_MEMBERS[plan_tier]
-    max_member_users = included_per_sub * safe_seats
+    total_users_per_sub = PLAN_TOTAL_USERS_PER_SUB[plan_tier]
+    total_users = total_users_per_sub * safe_seats
+    max_member_users = max(0, total_users - 1) if plan_tier == "business" else 0
     unit_monthly_minor, pricing_cc, price_floor_applied, geo_mismatch = (
         resolve_unit_price_with_geo_floor(
             plan_tier,
@@ -420,6 +428,8 @@ def build_public_quote(
         "min_seats": min_seats,
         "max_seats": max_seats,
         "included_members_per_sub": included_per_sub,
+        "total_users_per_sub": total_users_per_sub,
+        "total_users": total_users,
         "max_member_users": max_member_users,
         "unit_monthly_minor": unit_monthly_minor,
         "trial_days": eff_trial_days,
@@ -508,6 +518,7 @@ def build_public_catalog(
                 "min_seats": PLAN_MIN_SEATS[tier_id],
                 "max_seats": PLAN_MAX_SEATS[tier_id],
                 "included_members_per_sub": PLAN_INCLUDED_MEMBERS[tier_id],
+                "total_users_per_sub": PLAN_TOTAL_USERS_PER_SUB[tier_id],
                 "unit_monthly_minor": unit_minor,
                 "pricing_country_code": plan_pricing_cc,
                 "price_floor_applied": floored,

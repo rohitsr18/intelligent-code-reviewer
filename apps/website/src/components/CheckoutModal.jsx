@@ -299,7 +299,7 @@ export default function CheckoutModal({
               <div className="field">
                 <label htmlFor="co-seats">
                   {plan.id === "business"
-                    ? "Business Subscriptions (10 users each)"
+                    ? "Business Subscriptions (10 users each, incl. admin)"
                     : "Users Included"}
                 </label>
                 {plan.id === "individual" ? (
@@ -317,7 +317,12 @@ export default function CheckoutModal({
                 )}
                 <span className="fine-print left">
                   {plan.id === "business"
-                    ? `Includes 1 Business Admin + up to ${(plan.included_members_per_sub || 10) * Math.max(1, parseInt(seats, 10) || 1)} added users.`
+                    ? (() => {
+                        const total =
+                          (plan.total_users_per_sub || 10) *
+                          Math.max(1, parseInt(seats, 10) || 1);
+                        return `Includes ${total} total users (1 Business Admin + up to ${Math.max(0, total - 1)} added users).`;
+                      })()
                     : "Individual plan covers 1 user across macOS, Windows, and CI."}
                 </span>
               </div>
@@ -537,7 +542,7 @@ export default function CheckoutModal({
                   ? [
                       [
                         "Team Access",
-                        `1 Admin + up to ${receipt.max_member_users || 10 * (receipt.seats || 1)} users`,
+                        `10 total users (1 Admin + 9 added)`
                       ],
                     ]
                   : [["License", "1 user (Individual)"]]),

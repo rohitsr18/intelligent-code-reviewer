@@ -183,7 +183,7 @@ Python, JavaScript, TypeScript, Go, Rust, Java, C++, C, C#, Kotlin, Swift, PHP, 
 | `POST` | `/api/v1/public/subscribe` | Start a PCI-safe, idempotent 7-day free trial (tokenized global credit card brand, no free tier, checkout-country tax, anti-bypass geo price floor; requires signed-in customer + CSRF). |
 | `POST` | `/api/v1/public/subscriptions/{subscription_id}/cancel` | Owner-scoped self-serve cancellation (cancels trial immediately before day-8 auto-charge or stops period renewal). |
 | `GET` | `/api/v1/public/subscriptions/{subscription_id}/members` | List users added under a Business subscription (strictly admin/owner-only). |
-| `POST` | `/api/v1/public/subscriptions/{subscription_id}/members` | Add a user email under a Business subscription (capped at 10 added users per subscription). |
+| `POST` | `/api/v1/public/subscriptions/{subscription_id}/members` | Add a user email under a Business subscription (capped at 10 total users including admin: max 9 added per subscription). |
 | `DELETE` | `/api/v1/public/subscriptions/{subscription_id}/members/{member_id}` | Remove a user from a Business subscription immediately revoking their download entitlement. |
 | `GET` | `/api/v1/public/downloads/{platform}` | Download SHA-256-checksummed `macos` or `windows` bootstrap launcher ZIP (active/trial owners and Business team members unlock both platforms). |
 | `POST` | `/api/v1/review/scan-iac` | Scan Terraform, Kubernetes YAML, JSON IAM, and Dockerfiles for AWS/GCP/Azure/container misconfigurations. |

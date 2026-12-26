@@ -5,7 +5,7 @@ import { CardBrandLogo } from "./CardBrandLogo.jsx";
 
 function BusinessMembersManager({ subscription, onUpdated }) {
   const [members, setMembers] = useState([]);
-  const [maxUsers, setMaxUsers] = useState(subscription.max_member_users || 10);
+  const [maxUsers, setMaxUsers] = useState(subscription.max_member_users || 9);
   const [loading, setLoading] = useState(false);
   const [memberEmail, setMemberEmail] = useState("");
   const [memberName, setMemberName] = useState("");
@@ -66,7 +66,9 @@ function BusinessMembersManager({ subscription, onUpdated }) {
       }
       setMemberEmail("");
       setMemberName("");
-      setMsg(`Added ${res.data.member.email} (${res.data.members_count}/${res.data.max_member_users} users).`);
+      setMsg(
+        `Added ${res.data.member.email} (${res.data.members_count + 1}/${res.data.max_member_users + 1} total users incl. admin).`
+      );
       await loadMembers();
       if (onUpdated) await onUpdated();
     } catch (e2) {
@@ -105,12 +107,13 @@ function BusinessMembersManager({ subscription, onUpdated }) {
         <div>
           <span className="section-kicker">Business Admin · Team Access</span>
           <p className="muted">
-            Add up to {maxUsers} users under this subscription. Added users inherit macOS &amp;
-            Windows downloads when signed in with their matching email.
+            Up to {maxUsers + 1} total users including you as Admin (add up to {maxUsers} team
+            members). Added users inherit macOS &amp; Windows downloads when signed in with their
+            matching email.
           </p>
         </div>
         <span className={`status-badge mono ${isFull ? "status-trialing" : "status-active"}`}>
-          {members.length} / {maxUsers} users
+          {members.length + 1} / {maxUsers + 1} users
         </span>
       </div>
 

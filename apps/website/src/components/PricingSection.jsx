@@ -118,7 +118,7 @@ export default function PricingSection({
                   {plan.id === "business" ? (
                     <>
                       per subscription / month{activeCycle === "annual" ? " (billed annually)" : ""} ·
-                      1 Admin + up to {plan.included_members_per_sub || 10} users +{" "}
+                      {plan.total_users_per_sub || 10} users incl. admin +{" "}
                       {countryMeta?.tax_name || "tax"} ·{" "}
                       <strong>{trialDays}-day free trial</strong>
                     </>

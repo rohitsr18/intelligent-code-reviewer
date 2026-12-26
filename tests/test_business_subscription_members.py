@@ -95,7 +95,7 @@ async def test_individual_locks_one_user_and_business_caps_ten_added_users(monke
             )
         ).status_code == 422
 
-        # Business Admin subscribes to 1 Business subscription (admin + up to 10 added users)
+        # Business Admin subscribes to 1 Business subscription ($150, 10 total users = 1 admin + 9 added)
         csrf_admin = await _register(admin_client, "Biz Admin", "biz-admin@acme.test")
         r_biz = await admin_client.post(
             "/api/v1/public/subscribe",
@@ -117,10 +117,10 @@ async def test_individual_locks_one_user_and_business_caps_ten_added_users(monke
         )
         assert r_biz.status_code == 201
         biz_sub_id = r_biz.json()["subscription_id"]
-        assert r_biz.json()["max_member_users"] == 10
-        assert r_biz.json()["total_minor"] == 4900  # US default 0% tax override -> flat $49.00
+        assert r_biz.json()["max_member_users"] == 9
+        assert r_biz.json()["total_minor"] == 15000  # US default 0% tax override -> flat $150.00
 
-        # Admin cannot consume a seat with their own email (422)
+        # Admin cannot consume an added-member slot with their own email (422)
         assert (
             await admin_client.post(
                 f"/api/v1/public/subscriptions/{biz_sub_id}/members",
@@ -129,9 +129,9 @@ async def test_individual_locks_one_user_and_business_caps_ten_added_users(monke
             )
         ).status_code == 422
 
-        # Add exactly 10 users (user1..user10) -> all 201
+        # Add exactly 9 users (user1..user9; +1 admin = 10 total) -> all 201
         member_ids = []
-        for idx in range(1, 11):
+        for idx in range(1, 10):
             r_add = await admin_client.post(
                 f"/api/v1/public/subscriptions/{biz_sub_id}/members",
                 json={"email": f"dev{idx}@acme.test", "display_name": f"Dev {idx}"},
@@ -139,10 +139,10 @@ async def test_individual_locks_one_user_and_business_caps_ten_added_users(monke
             )
             assert r_add.status_code == 201, r_add.text
             assert r_add.json()["members_count"] == idx
-            assert r_add.json()["max_member_users"] == 10
+            assert r_add.json()["max_member_users"] == 9
             member_ids.append(r_add.json()["member"]["member_id"])
 
-        # Duplicate rejected (409) & 11th user strictly rejected (409)
+        # Duplicate rejected (409) & 10th added user (11th total incl. admin) rejected (409)
         assert (
             await admin_client.post(
                 f"/api/v1/public/subscriptions/{biz_sub_id}/members",
@@ -150,13 +150,13 @@ async def test_individual_locks_one_user_and_business_caps_ten_added_users(monke
                 headers={USER_CSRF_HEADER: csrf_admin},
             )
         ).status_code == 409
-        r_11 = await admin_client.post(
+        r_10 = await admin_client.post(
             f"/api/v1/public/subscriptions/{biz_sub_id}/members",
-            json={"email": "dev11@acme.test"},
+            json={"email": "dev10@acme.test"},
             headers={USER_CSRF_HEADER: csrf_admin},
         )
-        assert r_11.status_code == 409
-        assert "10" in r_11.json()["detail"]
+        assert r_10.status_code == 409
+        assert "10 total users" in r_10.json()["detail"]
 
         # Outsider IDOR checks: cannot list, add, or remove members on admin's subscription
         csrf_out = await _register(outsider_client, "Outsider", "outsider@other.test")
@@ -208,17 +208,17 @@ async def test_individual_locks_one_user_and_business_caps_ten_added_users(monke
             headers={USER_CSRF_HEADER: csrf_admin},
         )
         assert r_del.status_code == 200
-        assert r_del.json()["members_count"] == 9
+        assert r_del.json()["members_count"] == 8
         assert (await member_client.get("/api/v1/public/downloads/macos")).status_code == 402
 
-        # Slot is reusable now for dev11@acme.test
-        r_11_ok = await admin_client.post(
+        # Slot is reusable now for dev10@acme.test
+        r_10_ok = await admin_client.post(
             f"/api/v1/public/subscriptions/{biz_sub_id}/members",
-            json={"email": "dev11@acme.test"},
+            json={"email": "dev10@acme.test"},
             headers={USER_CSRF_HEADER: csrf_admin},
         )
-        assert r_11_ok.status_code == 201
-        assert r_11_ok.json()["members_count"] == 10
+        assert r_10_ok.status_code == 201
+        assert r_10_ok.json()["members_count"] == 9
 
 
 @pytest.mark.asyncio
@@ -262,7 +262,7 @@ async def test_business_members_across_split_microservices(monkeypatch):
                 "contact_email": "madmin@meshbiz.test",
                 "plan_tier": "business",
                 "country_code": "US",
-                "seats": 2,  # 2 Business subscriptions -> 20 user slots
+                "seats": 2,  # 2 Business subscriptions -> 20 total users (1 admin + 19 added)
                 "billing_cycle": "monthly",
                 "platform": "both",
                 "card_brand": "visa",
@@ -273,7 +273,7 @@ async def test_business_members_across_split_microservices(monkeypatch):
         )
         assert r_sub.status_code == 201
         sub_id = r_sub.json()["subscription_id"]
-        assert r_sub.json()["max_member_users"] == 20
+        assert r_sub.json()["max_member_users"] == 19
 
         r_add = await admin_c.post(
             f"/api/v1/public/subscriptions/{sub_id}/members",
