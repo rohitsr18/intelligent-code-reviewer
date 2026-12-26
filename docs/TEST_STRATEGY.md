@@ -1,6 +1,6 @@
 # Test Strategy & SDET Execution Matrix
 
-codeClap follows a layered test matrix separating fast commit gates from nightly, pre-release, and canary rollout checks.
+CodeClap follows a layered test matrix separating fast commit gates from nightly, pre-release, and canary rollout checks.
 
 | Test Type | Suites / Tooling | Run Command | When to Run |
 | :--- | :--- | :--- | :--- |

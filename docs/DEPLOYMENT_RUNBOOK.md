@@ -1,6 +1,6 @@
 # Production Deployment Runbook
 
-This runbook outlines infrastructure provisioning, CI/CD configuration, container verification, and rollback procedures for **codeClap** (`intelligent-code-reviewer`) on Google Cloud Platform.
+This runbook outlines infrastructure provisioning, CI/CD configuration, container verification, and rollback procedures for **CodeClap** (`intelligent-code-reviewer`) on Google Cloud Platform.
 
 ---
 

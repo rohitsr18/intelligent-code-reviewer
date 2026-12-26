@@ -1,6 +1,6 @@
 # Microservices Architecture Guide
 
-codeClap supports both:
+CodeClap supports both:
 - **Modular monolith mode** (`app.main:app`) for lightweight local development and existing single-service deployments.
 - **Fault-isolated 13-service microservices mode** (`services/*/main.py`) so a crash, hang, traffic spike, quota exhaustion, or credential compromise in one service cannot hamper any other service.
 - **Separated ReactJS Frontend Folders**:

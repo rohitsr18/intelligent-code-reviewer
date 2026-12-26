@@ -16,7 +16,7 @@ class CodeClapApiClient(private val baseUrl: String, private val token: String) 
         val uri = URI.create(baseUrl)
         val isLocal = uri.host == "127.0.0.1" || uri.host == "localhost"
         require(uri.scheme == "https" || (uri.scheme == "http" && isLocal)) {
-            "codeClap requires HTTPS outside localhost."
+            "CodeClap requires HTTPS outside localhost."
         }
     }
 
@@ -29,7 +29,7 @@ class CodeClapApiClient(private val baseUrl: String, private val token: String) 
             .POST(HttpRequest.BodyPublishers.ofString(jsonPayload))
             .build()
         val resp = client.send(req, HttpResponse.BodyHandlers.ofString())
-        check(resp.statusCode() in 200..299) { "codeClap HTTP ${resp.statusCode()}" }
+        check(resp.statusCode() in 200..299) { "CodeClap HTTP ${resp.statusCode()}" }
         return resp.body()
     }
 }

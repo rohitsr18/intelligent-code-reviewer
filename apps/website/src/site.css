@@ -1,4 +1,4 @@
-/* codeClap — Global Product Website
+/* CodeClap — Global Product Website
  * Precision-engineering visual system harmonized with the aurora < ✦ > brand mark.
  * Crisp luminous canvas + deep midnight-obsidian showcase bands + subtle ambient glow.
  * Zero external CDNs, fonts, or inline styles.
@@ -25,7 +25,7 @@
   --dark-text: #f1f5f9;
   --dark-muted: #94a3b8;
 
-  /* Signature codeClap accent & aurora gradient (WCAG AA compliant) */
+  /* Signature CodeClap accent & aurora gradient (WCAG AA compliant) */
   --accent: #0f766e;
   --accent-hover: #0d625c;
   --accent-soft: rgba(13, 148, 136, 0.09);
@@ -115,42 +115,50 @@ body {
   gap: 1rem; min-height: 68px; padding: 0.55rem 0;
 }
 .brand {
-  display: inline-flex; align-items: center; gap: 0.65rem;
+  display: inline-flex; align-items: center; gap: 0.72rem;
   text-decoration: none; color: var(--ink);
 }
 .brand-svg {
-  width: 34px; height: 34px; display: block; flex-shrink: 0; border-radius: 9px;
+  width: 40px; height: 40px; display: block; flex-shrink: 0;
   transition: transform 0.24s var(--ease-spring), filter 0.24s ease;
 }
+.site-footer .brand-svg { width: 44px; height: 44px; }
 .brand:hover .brand-svg {
-  transform: scale(1.08) rotate(-3deg);
-  filter: drop-shadow(0 6px 14px rgba(14, 165, 233, 0.34));
+  transform: scale(1.09) translateY(-1px);
+  filter: drop-shadow(0 5px 12px rgba(14, 165, 233, 0.34));
 }
 .brand-name {
-  font-size: 1.24rem; letter-spacing: -0.048em; line-height: 1;
-  display: inline-flex; align-items: baseline; gap: 0.01em;
+  font-size: 1.62rem; letter-spacing: -0.048em; line-height: 1;
+  display: inline-flex; align-items: baseline; gap: 0;
 }
-.site-footer .brand-name { font-size: 1.38rem; }
-.brand-word-code { font-weight: 600; color: #0f172a; }
+.site-footer .brand-name { font-size: 1.82rem; }
+.brand-word-code {
+  font-weight: 700; color: #0a101d;
+  transition: color 0.2s ease;
+}
 .brand-word-clap {
   position: relative; font-weight: 800;
-  background: linear-gradient(110deg, #0d9488 0%, #0ea5e9 52%, #4f46e5 100%);
-  background-size: 170% 100%;
+  background: linear-gradient(112deg, #0d9488 0%, #0284c7 46%, #4f46e5 100%);
+  background-size: 180% 100%;
   background-position: 0% 50%;
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  transition: background-position 0.35s var(--ease-out-expo);
+  filter: drop-shadow(0 2px 10px rgba(14, 165, 233, 0.16));
+  transition: background-position 0.38s var(--ease-out-expo), filter 0.25s ease;
 }
 .brand-word-clap::after {
-  content: ""; display: inline-block; width: 5px; height: 5px; margin-left: 2px;
+  content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 2.5px;
   border-radius: 999px; vertical-align: super;
   background: linear-gradient(135deg, #2dd4bf, #4f46e5);
-  box-shadow: 0 0 8px rgba(14, 165, 233, 0.55);
+  box-shadow: 0 0 10px rgba(14, 165, 233, 0.62);
   transition: transform 0.25s var(--ease-spring);
 }
-.brand:hover .brand-word-clap { background-position: 100% 50%; }
-.brand:hover .brand-word-clap::after { transform: scale(1.35) translateY(-1px); }
+.brand:hover .brand-word-clap {
+  background-position: 100% 50%;
+  filter: drop-shadow(0 3px 14px rgba(14, 165, 233, 0.28));
+}
+.brand:hover .brand-word-clap::after { transform: scale(1.38) translateY(-1.5px); }
 .site-nav { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; }
 .site-nav a {
   color: var(--ink-muted); text-decoration: none; font-size: 0.85rem; font-weight: 500;

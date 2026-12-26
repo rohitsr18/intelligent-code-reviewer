@@ -431,7 +431,7 @@ async def export_audit_report(
     for f in findings[:120]:
         lines.append(f"- [{f.severity.upper()}] {f.rule_id} ({f.status}) {f.repo}: {f.title}")
     data, sha = export_audit_pdf(
-        title=f"codeClap {scope.title()} Audit Report",
+        title=f"CodeClap {scope.title()} Audit Report",
         subtitle="Advisory security, quality, and compliance snapshot — generated server-side",
         lines=lines,
     )

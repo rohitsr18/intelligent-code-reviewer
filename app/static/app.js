@@ -1,4 +1,4 @@
-/* codeClap — Production Client Controller (CSP strict, XSS-safe DOM rendering) */
+/* CodeClap — Production Client Controller (CSP strict, XSS-safe DOM rendering) */
 "use strict";
 
 const MAX_UPLOAD_BYTES = 500000;
@@ -687,7 +687,7 @@ function exportReportMarkdown() {
   if (!data) return;
   const a = data.analysis || {};
   const lines = [
-    "# codeClap Review Report",
+    "# CodeClap Review Report",
     "",
     `- **Review ID:** ${escapeMdLine(data.review_id || "n/a")}`,
     `- **Filename:** ${escapeMdLine(data.filename || "snippet")}`,

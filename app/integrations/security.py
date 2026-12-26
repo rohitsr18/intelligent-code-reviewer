@@ -281,7 +281,7 @@ def format_inline_comment_body(finding: ReviewFinding) -> str:
         parts.extend(["", f"**Impact:** {_escape_md_text(finding.impact)}"])
     if finding.suggested_fix:
         parts.extend(["", f"*{_fix_label(finding)}:*", _safe_code_fence(finding.suggested_fix)])
-    parts.extend(["", "*Advisory automated comment by codeClap — human review required.*"])
+    parts.extend(["", "*Advisory automated comment by CodeClap — human review required.*"])
     body = "\n".join(parts)
     if len(body) > _MAX_INLINE_BODY_CHARS:
         body = (
@@ -302,7 +302,7 @@ def format_summary_body(
     score = max(0, min(100, int(result.overall_score)))
     verdict = _single_line(result.verdict or "COMMENT")
     lines = [
-        "## codeClap Automated Review",
+        "## CodeClap Automated Review",
         "",
         f"**Score:** `{score}/100` | **Advisory Verdict:** `{verdict}` | **Engine:** `{_single_line(result.model_used)}`",
         "",
@@ -347,7 +347,7 @@ def format_summary_body(
         [
             "",
             "---",
-            "*Automated advisory feedback only — codeClap never auto-approves or auto-merges PRs.*",
+            "*Automated advisory feedback only — CodeClap never auto-approves or auto-merges PRs.*",
         ]
     )
     body = "\n".join(lines)

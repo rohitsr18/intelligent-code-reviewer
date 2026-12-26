@@ -99,7 +99,7 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
     reg = registry or ServiceRegistry()
     admin_app = create_service_app(
         "admin-portal",
-        title="codeClap — Admin Operations Console Microservice",
+        title="CodeClap — Admin Operations Console Microservice",
         registry=reg,
     )
     admin_app.include_router(auth_router, prefix="/api/v1")

@@ -308,7 +308,7 @@ export default function UserAuthModal({
         <div className="modal-header">
           <div>
             <h2 id="user-auth-title">
-              {mode === "login" ? "Sign in to codeClap" : "Create your account"}
+              {mode === "login" ? "Sign in to CodeClap" : "Create your account"}
             </h2>
             <p className="muted">
               {reasonText || "Sign in before subscribing or downloading macOS / Windows software."}

@@ -1,6 +1,6 @@
 # Looker Studio Analytics & Dashboard Setup Guide
 
-This guide explains how to connect **Google Looker Studio** to the BigQuery analytical views provisioned for **codeClap** (`code_reviewer_analytics`).
+This guide explains how to connect **Google Looker Studio** to the BigQuery analytical views provisioned for **CodeClap** (`code_reviewer_analytics`).
 
 > **Privacy & Employee Monitoring Notice:** Start with **team-aggregated dashboards** (`vw_code_quality_trends`, `vw_recurring_anti_patterns`) by default. Before exposing individual-level metrics (`vw_developer_scorecard`, which groups strictly on pseudonymous `user_id` — sourced from IAP `sub`, falling back to email only if `sub` is absent — with no raw `user_email`), review applicability of GDPR, Works Council consultation requirements, and internal engineering-culture guidelines. Do not use automated review scores as punitive HR performance rankings. See [docs/PRIVACY.md](PRIVACY.md).
 

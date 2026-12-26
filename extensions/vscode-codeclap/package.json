@@ -1,6 +1,6 @@
 {
   "name": "codeclap",
-  "displayName": "codeClap — Automated Code Review",
+  "displayName": "CodeClap — Automated Code Review",
   "description": "Real-time security, architecture, and AI-assisted code review feedback directly inside VS Code and Google Cloud Shell Editor.",
   "version": "1.0.0",
   "publisher": "codeclap",
@@ -29,32 +29,32 @@
     "commands": [
       {
         "command": "codecodeClap.reviewFile",
-        "title": "codeClap: Review Active File"
+        "title": "CodeClap: Review Active File"
       },
       {
         "command": "codecodeClap.reviewSelection",
-        "title": "codeClap: Review Selection"
+        "title": "CodeClap: Review Selection"
       },
       {
         "command": "codecodeClap.planAutoFix",
-        "title": "codeClap: Plan Verified Auto-PR Fixes"
+        "title": "CodeClap: Plan Verified Auto-PR Fixes"
       },
       {
         "command": "codecodeClap.configureAuth",
-        "title": "codeClap: Set API / IAP Bearer Token"
+        "title": "CodeClap: Set API / IAP Bearer Token"
       },
       {
         "command": "codecodeClap.clearAuth",
-        "title": "codeClap: Clear Stored Token"
+        "title": "CodeClap: Clear Stored Token"
       }
     ],
     "configuration": {
-      "title": "codeClap",
+      "title": "CodeClap",
       "properties": {
         "codecodeClap.serverUrl": {
           "type": "string",
           "default": "http://127.0.0.1:8080",
-          "description": "codeClap backend URL. Remote hosts must use https:// (plain http:// is allowed only for localhost/127.0.0.1)."
+          "description": "CodeClap backend URL. Remote hosts must use https:// (plain http:// is allowed only for localhost/127.0.0.1)."
         },
         "codecodeClap.enableRealTime": {
           "type": "boolean",
@@ -64,7 +64,7 @@
         "codecodeClap.reviewOnSave": {
           "type": "boolean",
           "default": true,
-          "description": "Run full codeClap review (server-side DLP + static analyzers + AI) when saving a file."
+          "description": "Run full CodeClap review (server-side DLP + static analyzers + AI) when saving a file."
         },
         "codecodeClap.debounceMs": {
           "type": "number",

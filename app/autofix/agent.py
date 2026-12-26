@@ -24,11 +24,11 @@ logger = logging.getLogger(__name__)
 
 def _build_pr_body(plan: AutoPRPlan, review_id: str) -> str:
     lines = [
-        "## codeClap Verified Auto-Fix (Draft)",
+        "## CodeClap Verified Auto-Fix (Draft)",
         "",
         f"Generated from review `{review_id}` (plan `{plan.plan_id}`).",
         "",
-        "> **Human Review Required:** This pull request was opened in **Draft** mode by codeClap and is **never auto-merged**. Review all diffs and run full CI tests before merging.",
+        "> **Human Review Required:** This pull request was opened in **Draft** mode by CodeClap and is **never auto-merged**. Review all diffs and run full CI tests before merging.",
         "",
         "### Verification Gates Passed",
     ]
@@ -155,7 +155,7 @@ class AutoPRAgent:
             or f"fix(codeclap): apply verified fixes from review {review.review_id[:8]}"
         )
         pr_body = _build_pr_body(plan, review.review_id)
-        commit_msg = f"fix: apply codeClap verified patch plan {plan.plan_id}"
+        commit_msg = f"fix: apply CodeClap verified patch plan {plan.plan_id}"
 
         if request.provider == SCMProvider.GITHUB:
             if not is_repo_allowlisted(safe_repo, self.settings.github_allowed_repos):

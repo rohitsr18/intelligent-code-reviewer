@@ -352,7 +352,7 @@ def test_batch_autofix_repo_scan_and_csv_pdf_exports():
     assert hashlib.sha256(csv_bytes).hexdigest() == csv_sha
 
     pdf_bytes, pdf_sha = export_audit_pdf(
-        title="codeClap Audit", subtitle="Test", lines=["Line " + ("x" * 110), "Second line"]
+        title="CodeClap Audit", subtitle="Test", lines=["Line " + ("x" * 110), "Second line"]
     )
     assert pdf_bytes.startswith(b"%PDF-1.4\n") and b"%%EOF" in pdf_bytes
     assert hashlib.sha256(pdf_bytes).hexdigest() == pdf_sha

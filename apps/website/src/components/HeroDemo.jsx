@@ -172,7 +172,7 @@ export default function HeroDemo() {
           <div className="thread-head">
             <span className={`sev-tag sev-${current.sevTone}`}>{current.severity}</span>
             <span className="thread-cite mono">{current.cite}</span>
-            <span className="thread-bot">codeClap</span>
+            <span className="thread-bot">CodeClap</span>
           </div>
           <p className="thread-body">{current.comment}</p>
         </div>

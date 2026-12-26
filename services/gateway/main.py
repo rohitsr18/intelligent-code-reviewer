@@ -1,4 +1,4 @@
-"""API Gateway & Web BFF Microservice — single public entry point for codeClap.
+"""API Gateway & Web BFF Microservice — single public entry point for CodeClap.
 
 Owns static Web UI, IAP JWT auth verification, CORS, CSP/security headers, request-size limits,
 rate limiting, aggregated health checks, and circuit-broken proxying to all 8 internal services.
@@ -199,7 +199,7 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
     reg = registry or ServiceRegistry()
     gateway_app = create_service_app(
         "gateway",
-        title="codeClap — API Gateway & Web BFF",
+        title="CodeClap — API Gateway & Web BFF",
         registry=reg,
     )
 

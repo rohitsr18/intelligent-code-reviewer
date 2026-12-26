@@ -86,7 +86,7 @@ def create_app(*, store: Optional[AdminOperationsStore] = None) -> FastAPI:
     ops_store = store or get_admin_store()
     billing_app = create_service_app(
         "billing-tax",
-        title="codeClap — Billing, Multi-Currency & Tax Microservice",
+        title="CodeClap — Billing, Multi-Currency & Tax Microservice",
     )
 
     @billing_app.get(

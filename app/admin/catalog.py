@@ -145,7 +145,7 @@ PLATFORM_CATALOG: Dict[str, Dict[str, Any]] = {
         "launch_command": "uvicorn app.main:app --host 127.0.0.1 --port 8080",
         "highlights": [
             "Shared repository rules and postmortem memory across Mac, Windows, and CI",
-            "Single flat subscription covers both OS builds with no codeClap re-review fees (BYOK billed by provider)",
+            "Single flat subscription covers both OS builds with no CodeClap re-review fees (BYOK billed by provider)",
             "GitHub and GitLab PR review bot with evidence-gated quiet mode",
             "Country-aware tax quoting and server-verified pricing floors at checkout",
         ],

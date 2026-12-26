@@ -1,4 +1,4 @@
-# codeClap — VS Code & Google Cloud Shell Editor Extension
+# CodeClap — VS Code & Google Cloud Shell Editor Extension
 
 Real-time static security checks as you type (`scan-sast`) plus full server-side DLP, static analyzers, AI-assisted code review (`submit`), syntax-verified Quick Fixes, and Auto-PR plan preview directly inside **VS Code** and **Google Cloud Shell Editor** (Open VSX compatible).
 
@@ -23,5 +23,5 @@ npx @vscode/vsce package
 ### Google Cloud Shell Editor
 1. Open Cloud Shell Editor → **Extensions** → `...` → **Install from VSIX...**
 2. Select `codeclap-1.0.0.vsix`.
-3. Run `codeClap: Set API / IAP Bearer Token` from the Command Palette (`Ctrl/Cmd + Shift + P`).
+3. Run `CodeClap: Set API / IAP Bearer Token` from the Command Palette (`Ctrl/Cmd + Shift + P`).
 4. Set `codecodeClap.serverUrl` to your IAP-protected HTTPS endpoint.

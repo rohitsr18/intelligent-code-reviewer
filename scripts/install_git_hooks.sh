@@ -11,15 +11,15 @@ if [ -f "${HOOK_FILE}" ]; then
     echo "ℹ️ Backed up existing pre-push hook to ${BACKUP}"
 fi
 
-echo "Installing pre-push codeClap hook..."
+echo "Installing pre-push CodeClap hook..."
 
 cat << 'EOF' > "${HOOK_FILE}"
 #!/usr/bin/env bash
-# codeClap Pre-Push Hook (scans outgoing unpushed commits)
+# CodeClap Pre-Push Hook (scans outgoing unpushed commits)
 set -euo pipefail
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
-echo "🔍 Running codeClap pre-push security & quality scan..."
+echo "🔍 Running CodeClap pre-push security & quality scan..."
 
 if [ -x "${REPO_ROOT}/.venv/bin/python" ]; then
     PYTHON_BIN="${REPO_ROOT}/.venv/bin/python"
@@ -28,7 +28,7 @@ elif command -v python3 >/dev/null 2>&1; then
 elif command -v python >/dev/null 2>&1; then
     PYTHON_BIN="python"
 else
-    echo "❌ Error: python3 is required to run the codeClap pre-push security scan." >&2
+    echo "❌ Error: python3 is required to run the CodeClap pre-push security scan." >&2
     exit 1
 fi
 
