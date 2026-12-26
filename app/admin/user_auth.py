@@ -5,6 +5,7 @@ in-memory user/session maps so a customer token can NEVER grant access to `/api/
 """
 
 import hashlib
+import hmac
 import secrets
 import threading
 import time
@@ -12,7 +13,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Dict, List, Optional, Tuple
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.admin.auth import (
     _DUMMY_HASH,
@@ -62,6 +63,7 @@ class CustomerRegisterRequest(BaseModel):
     email: Optional[str] = Field(default=None, max_length=160)
     phone: Optional[str] = Field(default=None, max_length=24)
     password: str = Field(..., min_length=12, max_length=128)
+    confirm_password: Optional[str] = Field(default=None, max_length=128)
     accepted_terms: bool = Field(...)
     captcha_token: Optional[str] = Field(default=None, max_length=4096)
 
@@ -93,6 +95,14 @@ class CustomerRegisterRequest(BaseModel):
         if not v:
             raise ValueError("Please accept the terms and privacy notice.")
         return v
+
+    @model_validator(mode="after")
+    def check_confirm_password(self) -> "CustomerRegisterRequest":
+        if self.confirm_password is not None and not hmac.compare_digest(
+            self.password, self.confirm_password
+        ):
+            raise ValueError("Passwords do not match.")
+        return self
 
 
 class CustomerLoginRequest(BaseModel):

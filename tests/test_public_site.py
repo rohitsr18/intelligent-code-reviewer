@@ -345,6 +345,20 @@ async def test_trial_card_validation_expired_trial_and_session_lifecycle(monkeyp
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://localhost:8080"
     ) as client:
+        # Mismatched confirm_password rejected (422)
+        assert (
+            await client.post(
+                "/api/v1/public/auth/register",
+                json={
+                    "display_name": "Mismatch User",
+                    "email": "mismatch@example.com",
+                    "password": "Edge!Password123",
+                    "confirm_password": "Edge!Password999",
+                    "accepted_terms": True,
+                },
+            )
+        ).status_code == 422
+
         # Register, inspect /auth/me, sign out, and confirm unauthenticated /auth/me fails closed
         r_reg = await client.post(
             "/api/v1/public/auth/register",
@@ -352,6 +366,7 @@ async def test_trial_card_validation_expired_trial_and_session_lifecycle(monkeyp
                 "display_name": "Trial Validator",
                 "email": "trial-edge@example.com",
                 "password": "Edge!Password123",
+                "confirm_password": "Edge!Password123",
                 "accepted_terms": True,
             },
         )

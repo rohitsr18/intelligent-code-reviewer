@@ -1,5 +1,89 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { apiRequest, setUserCsrfToken } from "../shared/api.js";
+
+function EyeIcon({ visible }) {
+  if (visible) {
+    return (
+      <svg
+        className="pw-icon"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M17.94 17.94A10.94 10.94 0 0 1 12 20c-7 0-11-8-11-8a21.77 21.77 0 0 1 5.06-5.94" />
+        <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a21.8 21.8 0 0 1-2.16 3.19" />
+        <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24" />
+        <line x1="1" y1="1" x2="23" y2="23" />
+      </svg>
+    );
+  }
+  return (
+    <svg
+      className="pw-icon"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.75"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8Z" />
+      <circle cx="12" cy="12" r="3" />
+    </svg>
+  );
+}
+
+function PasswordField({
+  id,
+  value,
+  onChange,
+  visible,
+  onToggleVisible,
+  autoComplete,
+  minLength,
+  maxLength = 128,
+  required = true,
+  placeholder,
+  ariaInvalid,
+  ariaDescribedBy,
+  inputRef,
+  toggleLabel = "password",
+}) {
+  const actionLabel = visible ? `Hide ${toggleLabel}` : `Show ${toggleLabel}`;
+  return (
+    <div className="pw-field">
+      <input
+        ref={inputRef}
+        id={id}
+        type={visible ? "text" : "password"}
+        autoComplete={autoComplete}
+        required={required}
+        minLength={minLength}
+        maxLength={maxLength}
+        placeholder={placeholder}
+        aria-invalid={ariaInvalid || undefined}
+        aria-describedby={ariaDescribedBy || undefined}
+        value={value}
+        onChange={onChange}
+      />
+      <button
+        type="button"
+        className="pw-toggle-btn"
+        aria-label={actionLabel}
+        title={actionLabel}
+        aria-pressed={visible}
+        onClick={onToggleVisible}
+      >
+        <EyeIcon visible={visible} />
+      </button>
+    </div>
+  );
+}
 
 function scorePw(pw) {
   let s = 0;
@@ -75,13 +159,32 @@ export default function UserAuthModal({
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [showPw, setShowPw] = useState(false);
+  const [showConfirmPw, setShowConfirmPw] = useState(false);
+  const confirmRef = useRef(null);
   const [terms, setTerms] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(initialError);
 
+  const resetPasswords = () => {
+    setPassword("");
+    setConfirmPassword("");
+    setShowPw(false);
+    setShowConfirmPw(false);
+  };
+
+  const switchMode = (nextMode) => {
+    setMode(nextMode);
+    setError("");
+    resetPasswords();
+  };
+
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      resetPasswords();
+      return undefined;
+    }
     setMode(initialMode);
     setError(initialError || "");
     let active = true;
@@ -109,6 +212,9 @@ export default function UserAuthModal({
   if (!open) return null;
 
   const strength = scorePw(password);
+  const hasConfirmInput = confirmPassword.length > 0;
+  const passwordsMatch = hasConfirmInput && password === confirmPassword;
+  const passwordsMismatch = hasConfirmInput && password !== confirmPassword;
   const anyUnconfigured = providers.some((p) => !p.configured);
 
   const startSocialAuth = (prov) => {
@@ -149,6 +255,11 @@ export default function UserAuthModal({
   const handleRegister = async (e) => {
     e.preventDefault();
     setError("");
+    if (password !== confirmPassword) {
+      setError("Passwords do not match. Please re-enter your confirmation password.");
+      confirmRef.current?.focus();
+      return;
+    }
     setBusy(true);
     try {
       const res = await apiRequest("/api/v1/public/auth/register", {
@@ -159,6 +270,7 @@ export default function UserAuthModal({
           email: email.trim() || null,
           phone: phone.trim() || null,
           password,
+          confirm_password: confirmPassword,
           accepted_terms: terms,
         }),
       });
@@ -213,10 +325,7 @@ export default function UserAuthModal({
             role="tab"
             aria-selected={mode === "login"}
             className={`seg-tab${mode === "login" ? " is-active" : ""}`}
-            onClick={() => {
-              setMode("login");
-              setError("");
-            }}
+            onClick={() => switchMode("login")}
           >
             Sign In
           </button>
@@ -225,10 +334,7 @@ export default function UserAuthModal({
             role="tab"
             aria-selected={mode === "register"}
             className={`seg-tab${mode === "register" ? " is-active" : ""}`}
-            onClick={() => {
-              setMode("register");
-              setError("");
-            }}
+            onClick={() => switchMode("register")}
           >
             Create Account
           </button>
@@ -256,19 +362,14 @@ export default function UserAuthModal({
             </div>
             <div className="field">
               <label htmlFor="u-login-pw">Password</label>
-              <div className="pw-inline">
-                <input
-                  id="u-login-pw"
-                  type={showPw ? "text" : "password"}
-                  autoComplete="current-password"
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                />
-                <button type="button" className="btn-chip" onClick={() => setShowPw((v) => !v)}>
-                  {showPw ? "Hide" : "Show"}
-                </button>
-              </div>
+              <PasswordField
+                id="u-login-pw"
+                autoComplete="current-password"
+                value={password}
+                visible={showPw}
+                onToggleVisible={() => setShowPw((v) => !v)}
+                onChange={(e) => setPassword(e.target.value)}
+              />
             </div>
             <button type="submit" className="btn btn-primary btn-lg" disabled={busy}>
               {busy ? "Signing in…" : "Sign In & Continue"}
@@ -314,18 +415,45 @@ export default function UserAuthModal({
             </div>
             <div className="field">
               <label htmlFor="u-reg-pw">Password (12+ chars, 3+ character types)</label>
-              <input
+              <PasswordField
                 id="u-reg-pw"
-                type={showPw ? "text" : "password"}
                 autoComplete="new-password"
-                required
                 minLength={12}
                 value={password}
+                visible={showPw}
+                onToggleVisible={() => setShowPw((v) => !v)}
                 onChange={(e) => setPassword(e.target.value)}
+                ariaDescribedBy="u-reg-pw-strength"
               />
-              <span className="fine-print left">
+              <span id="u-reg-pw-strength" className="fine-print left" aria-live="polite">
                 Strength: {strength >= 5 ? "Strong" : strength >= 4 ? "Good" : strength >= 3 ? "Fair" : "Weak"} ({strength}/5)
               </span>
+            </div>
+            <div className="field">
+              <label htmlFor="u-reg-pw-confirm">Confirm Password</label>
+              <PasswordField
+                inputRef={confirmRef}
+                id="u-reg-pw-confirm"
+                autoComplete="new-password"
+                minLength={12}
+                value={confirmPassword}
+                visible={showConfirmPw}
+                onToggleVisible={() => setShowConfirmPw((v) => !v)}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                ariaInvalid={passwordsMismatch}
+                ariaDescribedBy={hasConfirmInput ? "u-reg-pw-match" : undefined}
+                toggleLabel="confirm password"
+              />
+              {hasConfirmInput ? (
+                <span
+                  id="u-reg-pw-match"
+                  className={`pw-match-hint ${passwordsMatch ? "pw-match-ok" : "pw-match-err"}`}
+                  role="status"
+                  aria-live="polite"
+                >
+                  {passwordsMatch ? "Passwords match." : "Passwords do not match."}
+                </span>
+              ) : null}
             </div>
             <label className="checkbox-row" htmlFor="u-reg-terms">
               <input
