@@ -82,9 +82,7 @@ class SubscriptionCreateRequest(BaseModel):
     owner_user_id: Optional[str] = Field(default=None, max_length=64)
     external_subscription_id: Optional[str] = Field(default=None, max_length=128)
     masked_payment_method: Optional[str] = Field(default=None, max_length=64)
-    card_brand: Optional[str] = Field(
-        default=None, pattern=r"^(visa|mastercard|amex|discover|jcb|unionpay|diners)$"
-    )
+    card_brand: Optional[str] = Field(default=None, pattern=r"^(visa|mastercard|amex|jcb|diners)$")
     card_last4: Optional[str] = Field(default=None, pattern=r"^\d{4}$")
     trial_days: int = Field(default=0, ge=0, le=30)
     trial_start_at: Optional[datetime] = None

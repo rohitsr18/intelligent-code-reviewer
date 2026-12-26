@@ -11,9 +11,7 @@ SUPPORTED_CARD_BRANDS: List[Dict[str, str]] = [
     {"id": "visa", "label": "Visa"},
     {"id": "mastercard", "label": "Mastercard"},
     {"id": "amex", "label": "American Express"},
-    {"id": "discover", "label": "Discover"},
     {"id": "jcb", "label": "JCB"},
-    {"id": "unionpay", "label": "UnionPay"},
     {"id": "diners", "label": "Diners Club"},
 ]
 

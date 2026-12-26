@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { apiRequest } from "../shared/api.js";
 import { fmtMoney } from "../shared/format.js";
+import { CardBrandLogo } from "./CardBrandLogo.jsx";
 
 export default function AccountDownloadsPanel({
   user,
@@ -196,16 +197,19 @@ export default function AccountDownloadsPanel({
                     <strong>
                       {s.org_name} ({s.plan_tier})
                     </strong>
-                    <div className="muted">
-                      {s.subscription_id} • {s.billing_cycle} • {s.country_code} / {s.currency}
-                      {s.card_brand
-                        ? ` • ${String(s.card_brand).toUpperCase()}${
-                            s.card_last4 ? ` •••• ${s.card_last4}` : ""
-                          }`
-                        : ""}
-                      {s.status === "trialing" && s.trial_ends_at
-                        ? ` • Trial ends ${String(s.trial_ends_at).slice(0, 10)}`
-                        : ""}
+                    <div className="muted sub-meta-row">
+                      <span>
+                        {s.subscription_id} • {s.billing_cycle} • {s.country_code} / {s.currency}
+                      </span>
+                      {s.card_brand ? (
+                        <span className="sub-card-inline">
+                          <CardBrandLogo id={s.card_brand} size="sm" />
+                          {s.card_last4 ? <span>•••• {s.card_last4}</span> : null}
+                        </span>
+                      ) : null}
+                      {s.status === "trialing" && s.trial_ends_at ? (
+                        <span>• Trial ends {String(s.trial_ends_at).slice(0, 10)}</span>
+                      ) : null}
                     </div>
                   </div>
                   <div className="sub-row-right">

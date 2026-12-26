@@ -395,6 +395,20 @@ async def test_trial_card_validation_expired_trial_and_session_lifecycle(monkeyp
         assert (
             await client.post(
                 "/api/v1/public/subscribe",
+                json=dict(base_sub, card_brand="discover"),
+                headers={USER_CSRF_HEADER: csrf},
+            )
+        ).status_code == 422
+        assert (
+            await client.post(
+                "/api/v1/public/subscribe",
+                json=dict(base_sub, card_brand="unionpay"),
+                headers={USER_CSRF_HEADER: csrf},
+            )
+        ).status_code == 422
+        assert (
+            await client.post(
+                "/api/v1/public/subscribe",
                 json=dict(base_sub, card_brand="unknown_net"),
                 headers={USER_CSRF_HEADER: csrf},
             )

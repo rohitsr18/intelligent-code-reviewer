@@ -365,7 +365,7 @@ export default function SiteApp() {
                 <h3>PCI-Safe &amp; Privacy Ready</h3>
                 <p>
                   Leading global credit cards supported via tokenized checkout (Visa, Mastercard,
-                  Amex, Discover, JCB, UnionPay, Diners Club). Zero raw card numbers stored,
+                  Amex, JCB, Diners Club). Zero raw card numbers stored,
                   PBKDF2-SHA256 auth, strict zero-CDN CSP, and GDPR Art. 15/17/20 endpoints.
                 </p>
               </div>
