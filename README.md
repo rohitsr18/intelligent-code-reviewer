@@ -78,10 +78,11 @@ An automated code review workbench built for **Google Cloud Platform**. Code Sar
 - Four tabs: **Review Studio**, **History & Privacy** (with filters, pagination, and past-review viewer), **Growth Profile** (including weaknesses and score history), and **Team Rules** (role-gated CSV import with validation error display).
 - Designed with WCAG 2.1 AA contrast targets, skip link, roving `tabindex` keyboard navigation, focused `aria-live` announcements, print stylesheet, Markdown/JSON report download, and drag-and-drop file upload (500 KB/binary guard). *(No formal third-party accessibility audit has been completed yet.)*
 
-### 6. ReactJS Product Website & Admin Console (`frontend/`)
-- **Public Product & Pricing Website (`GET /site`, `GET /pricing`)**: Built in React 19 + Vite (`frontend/src/site/`) and compiled to `app/static/react-app/` (strict CSP, zero CDNs, zero inline scripts/styles, zero `dangerouslySetInnerHTML`). Features animated review preview simulator, macOS/Windows workflow switcher, 34-country currency & indicative indirect tax quoting, and live `/admin` sync.
-- **Admin Operations Console (`GET /admin`)**: Built in React 19 + Vite (`frontend/src/admin/`) and compiled to `app/static/react-app/`. Strictly `Role.ADMIN`-protected dashboard for 24×7 performance telemetry, multi-currency billing, subscriptions, payments, alerts, and audit logs.
-- **Build / Dev**: `npm --prefix frontend install && npm --prefix frontend run build` (local Vite dev server with API proxy: `npm --prefix frontend run dev`).
+### 6. Separated ReactJS Websites & 13-Microservice Architecture
+- **Application & Product Website (`apps/website/` → `services/public_site/static/`, `GET /site`, `GET /pricing`)**: Standalone React 19 + Vite app (zero admin code in bundle, strict CSP, zero CDNs). Features animated review simulator, macOS/Windows workflow switcher, 34-country currency & indicative indirect tax quoting, and live checkout sync.
+- **Admin Operations Console (`apps/admin/` → `services/admin_portal/static/`, `GET /admin`)**: Standalone React 19 + Vite app (strictly `Role.ADMIN`-gated). Tracks 24×7 performance telemetry, multi-currency billing, subscriptions, payments, alerts, and audit logs.
+- **13 Fault-Isolated Microservices (`services/`)**: `gateway`, `security-dlp`, `static-analysis`, `analytics-rules`, `storage-privacy`, `review-orchestrator`, `integrations`, `autofix`, `tuning-adapters`, `billing-tax`, `monitoring-alerts`, `public-site`, and `admin-portal` (monolith `app/main.py` also remains supported for single-process runs).
+- **Build / Dev**: `npm --prefix apps/website run build` and `npm --prefix apps/admin run build` (dev servers on `:5173` and `:5174` with API proxy).
 
 ---
 

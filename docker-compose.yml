@@ -1,4 +1,4 @@
-# Local fault-isolated 9-service deployment for Code Sarathi.
+# Local fault-isolated 13-service deployment for Code Sarathi.
 # Run with: INTERNAL_SERVICE_TOKEN=$(openssl rand -hex 24) docker compose up --build
 
 x-common-service: &common-service
@@ -126,6 +126,68 @@ services:
           cpus: "1.0"
           memory: 512M
 
+  billing-tax:
+    <<: *common-service
+    environment:
+      <<: *common-env
+      SERVICE_NAME: billing-tax
+      APP_MODULE: services.billing_tax.main:app
+      BILLING_SELLER_COUNTRY: ${BILLING_SELLER_COUNTRY:-US}
+      PAYMENTS_ENABLED: ${PAYMENTS_ENABLED:-false}
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+
+  monitoring-alerts:
+    <<: *common-service
+    environment:
+      <<: *common-env
+      SERVICE_NAME: monitoring-alerts
+      APP_MODULE: services.monitoring_alerts.main:app
+      BILLING_TAX_URL: http://billing-tax:8080
+      ADMIN_MONITOR_ENABLED: "true"
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+
+  public-site:
+    <<: *common-service
+    depends_on:
+      - billing-tax
+      - monitoring-alerts
+    environment:
+      <<: *common-env
+      SERVICE_NAME: public-site
+      APP_MODULE: services.public_site.main:app
+      BILLING_TAX_URL: http://billing-tax:8080
+      MONITORING_ALERTS_URL: http://monitoring-alerts:8080
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+
+  admin-portal:
+    <<: *common-service
+    depends_on:
+      - billing-tax
+      - monitoring-alerts
+    environment:
+      <<: *common-env
+      SERVICE_NAME: admin-portal
+      APP_MODULE: services.admin_portal.main:app
+      BILLING_TAX_URL: http://billing-tax:8080
+      MONITORING_ALERTS_URL: http://monitoring-alerts:8080
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+
   gateway:
     <<: *common-service
     ports:
@@ -139,6 +201,10 @@ services:
       - integrations
       - autofix
       - tuning-adapters
+      - billing-tax
+      - monitoring-alerts
+      - public-site
+      - admin-portal
     environment:
       <<: *common-env
       SERVICE_NAME: gateway
@@ -151,6 +217,10 @@ services:
       INTEGRATIONS_URL: http://integrations:8080
       AUTOFIX_URL: http://autofix:8080
       TUNING_ADAPTERS_URL: http://tuning-adapters:8080
+      BILLING_TAX_URL: http://billing-tax:8080
+      MONITORING_ALERTS_URL: http://monitoring-alerts:8080
+      PUBLIC_SITE_URL: http://public-site:8080
+      ADMIN_PORTAL_URL: http://admin-portal:8080
     deploy:
       resources:
         limits:

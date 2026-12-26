@@ -81,6 +81,18 @@ jobs:
           - service: tuning-adapters
             module: services.tuning_adapters.main:app
             ingress: internal
+          - service: billing-tax
+            module: services.billing_tax.main:app
+            ingress: internal-and-cloud-load-balancing
+          - service: monitoring-alerts
+            module: services.monitoring_alerts.main:app
+            ingress: internal
+          - service: public-site
+            module: services.public_site.main:app
+            ingress: internal-and-cloud-load-balancing
+          - service: admin-portal
+            module: services.admin_portal.main:app
+            ingress: internal-and-cloud-load-balancing
           - service: gateway
             module: services.gateway.main:app
             ingress: internal-and-cloud-load-balancing

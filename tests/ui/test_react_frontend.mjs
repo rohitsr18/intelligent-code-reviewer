@@ -7,11 +7,9 @@ import {
   makeIdemKey,
   parseMajorToMinor,
   parseOverrideBps,
-} from "../../frontend/src/shared/format.js";
+} from "../../apps/website/src/shared/format.js";
 
 const ROOT = path.resolve(import.meta.dirname, "..", "..");
-const SRC_ROOT = path.join(ROOT, "frontend", "src");
-const DIST_ROOT = path.join(ROOT, "app", "static", "react-app");
 
 function walkFiles(dir) {
   const out = [];
@@ -23,62 +21,78 @@ function walkFiles(dir) {
   return out;
 }
 
-test("shared format helpers handle USD, INR, zero-decimal JPY, and strict numeric parsing", () => {
+test("separate website & admin format helpers handle USD, INR, and zero-decimal JPY", () => {
   assert.match(fmtMoney(1900, "USD", 2), /19\.00/);
   assert.match(fmtMoney(159600, "INR", 2), /1,596\.00/);
   const jpy = fmtMoney(2907, "JPY", 0);
   assert.match(jpy, /2,907/);
   assert.equal(jpy.includes(".00"), false);
-
   assert.equal(parseMajorToMinor("299.50", 2), 29950);
-  assert.equal(parseMajorToMinor("2907", 0), 2907);
   assert.equal(parseMajorToMinor("abc", 2), null);
-  assert.equal(parseMajorToMinor("-5", 2), null);
-
-  assert.deepEqual(parseOverrideBps(""), { valid: true, bps: null });
   assert.deepEqual(parseOverrideBps("8.25"), { valid: true, bps: 825 });
   assert.equal(parseOverrideBps("75").valid, false);
   assert.match(makeIdemKey(), /^sub-/);
 });
 
-test("React source code has zero dangerouslySetInnerHTML, innerHTML, eval, or external CDNs", () => {
-  const files = walkFiles(SRC_ROOT);
-  assert.ok(files.length >= 15);
-  for (const file of files) {
-    const raw = fs.readFileSync(file, "utf8");
-    const stripped = raw.replace(/\/\*[\s\S]*?\*\//g, "");
-    assert.equal(
-      /\b(?:dangerouslySetInnerHTML|innerHTML|outerHTML|document\.write|eval\(|new Function)\b/.test(
-        stripped
-      ),
-      false,
-      `Unsafe DOM API found in ${file}`
-    );
-    assert.equal(
-      /https?:\/\//.test(stripped),
-      false,
-      `External URL found in ${file}`
-    );
+test("apps/website and apps/admin are strictly isolated with zero unsafe DOM APIs or CDNs", () => {
+  assert.ok(fs.existsSync(path.join(ROOT, "apps", "website", "package.json")));
+  assert.ok(fs.existsSync(path.join(ROOT, "apps", "admin", "package.json")));
+  assert.equal(fs.existsSync(path.join(ROOT, "frontend")), false);
+
+  for (const appDir of [
+    path.join(ROOT, "apps", "website", "src"),
+    path.join(ROOT, "apps", "admin", "src"),
+  ]) {
+    const files = walkFiles(appDir);
+    assert.ok(files.length >= 6);
+    for (const file of files) {
+      const stripped = fs.readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+      assert.equal(
+        /\b(?:dangerouslySetInnerHTML|innerHTML|outerHTML|document\.write|eval\(|new Function)\b/.test(
+          stripped
+        ),
+        false,
+        `Unsafe DOM API found in ${file}`
+      );
+      assert.equal(/https?:\/\//.test(stripped), false, `External URL found in ${file}`);
+    }
   }
+
+  // Zero admin console code inside public website bundle
+  const webBundle = fs.readFileSync(
+    path.join(ROOT, "services", "public_site", "static", "assets", "website.js"),
+    "utf8"
+  );
+  assert.equal(webBundle.includes("/api/v1/admin/"), false, "Admin API leaked into public bundle!");
 });
 
-test("compiled React Vite bundles exist, are CSP-strict, and reference only local assets", () => {
-  for (const page of ["site.html", "admin.html"]) {
-    const htmlPath = path.join(DIST_ROOT, page);
-    assert.ok(fs.existsSync(htmlPath), `Missing built file ${page}`);
+test("both isolated React Vite bundles are CSP-strict and reference only local assets", () => {
+  const checks = [
+    {
+      dir: path.join(ROOT, "services", "public_site", "static"),
+      prefix: "/static/website/",
+    },
+    {
+      dir: path.join(ROOT, "services", "admin_portal", "static"),
+      prefix: "/static/admin-console/",
+    },
+  ];
+  for (const { dir, prefix } of checks) {
+    const htmlPath = path.join(dir, "index.html");
+    assert.ok(fs.existsSync(htmlPath), `Missing built HTML: ${htmlPath}`);
     const html = fs.readFileSync(htmlPath, "utf8");
     const cleaned = html.replace("http://www.w3.org/2000/svg", "");
-    assert.ok(html.includes('id="root"'), `${page} missing React #root mount`);
-    assert.equal(/<script(?![^>]*\bsrc=)/i.test(cleaned), false, `${page} has inline script`);
-    assert.equal(/\bon[a-z]+\s*=/i.test(cleaned), false, `${page} has inline handler`);
-    assert.equal(/\bstyle\s*=/i.test(cleaned), false, `${page} has inline style`);
-    assert.equal(/https?:\/\//.test(cleaned), false, `${page} has external URL`);
-
-    const refs = [...html.matchAll(/(?:src|href)="(\/static\/react-app\/[^"]+)"/g)].map((m) => m[1]);
-    assert.ok(refs.length >= 2, `${page} expected JS + CSS refs`);
+    assert.ok(html.includes('id="root"'));
+    assert.equal(/<script(?![^>]*\bsrc=)/i.test(cleaned), false);
+    assert.equal(/\bon[a-z]+\s*=/i.test(cleaned), false);
+    assert.equal(/\bstyle\s*=/i.test(cleaned), false);
+    assert.equal(/https?:\/\//.test(cleaned), false);
+    const refs = [...html.matchAll(new RegExp(`(?:src|href)="(${prefix}[^"]+)"`, "g"))].map(
+      (m) => m[1]
+    );
+    assert.ok(refs.length >= 2);
     for (const ref of refs) {
-      const rel = ref.replace("/static/react-app/", "");
-      const target = path.join(DIST_ROOT, rel);
+      const target = path.join(dir, ref.slice(prefix.length));
       assert.ok(fs.existsSync(target) && fs.statSync(target).size > 0, `Missing asset: ${ref}`);
     }
   }

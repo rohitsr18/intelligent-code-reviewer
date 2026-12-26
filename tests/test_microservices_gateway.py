@@ -15,10 +15,14 @@ from app.microservices import MicroservicesSettings, ServiceClient, ServiceRegis
 from app.reviewer.engine import MockReviewEngine
 from app.storage.firestore import InMemoryFirestoreBackend
 from app.storage.service import StorageService
+from services.admin_portal.main import create_app as create_admin_app
 from services.analytics_rules.main import create_app as create_analytics_app
 from services.autofix.main import create_app as create_autofix_app
+from services.billing_tax.main import create_app as create_billing_app
 from services.gateway.main import create_app as create_gateway_app
 from services.integrations.main import create_app as create_integrations_app
+from services.monitoring_alerts.main import create_app as create_monitoring_app
+from services.public_site.main import create_app as create_public_site_app
 from services.review_orchestrator.main import create_app as create_orchestrator_app
 from services.security_dlp.main import create_app as create_dlp_app
 from services.static_analysis.main import create_app as create_static_app
@@ -80,6 +84,10 @@ def _build_full_9_service_mesh():
     autofix_app = create_autofix_app(registry=afx_reg)
     integrations_app = create_integrations_app()
     tuning_app = create_tuning_app()
+    billing_app = create_billing_app()
+    monitoring_app = create_monitoring_app()
+    public_site_app = create_public_site_app()
+    admin_portal_app = create_admin_app()
 
     gw_reg = ServiceRegistry(settings=cfg)
     for name, app_obj in (
@@ -91,6 +99,10 @@ def _build_full_9_service_mesh():
         ("integrations", integrations_app),
         ("autofix", autofix_app),
         ("tuning-adapters", tuning_app),
+        ("billing-tax", billing_app),
+        ("monitoring-alerts", monitoring_app),
+        ("public-site", public_site_app),
+        ("admin-portal", admin_portal_app),
     ):
         gw_reg.register(
             ServiceClient(

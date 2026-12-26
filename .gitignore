@@ -79,6 +79,7 @@ htmlcov/
 .DS_Store
 
 # Frontend dependencies
+apps/*/node_modules/
 frontend/node_modules/
 
 

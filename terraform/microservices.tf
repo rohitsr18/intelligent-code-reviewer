@@ -1,4 +1,4 @@
-# Optional 9-service fault-isolated Cloud Run architecture (enabled via deploy_microservices = true).
+# Optional 13-service fault-isolated Cloud Run architecture (enabled via deploy_microservices = true).
 # Each service owns a dedicated least-privilege service account, scaling profile, timeout, and ingress.
 
 locals {
@@ -73,6 +73,42 @@ locals {
       memory      = "1Gi"
       concurrency = 10
       timeout     = "45s"
+      max_scale   = 4
+    }
+    billing-tax = {
+      app_module  = "services.billing_tax.main:app"
+      ingress     = "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER"
+      cpu         = "1"
+      memory      = "512Mi"
+      concurrency = 40
+      timeout     = "15s"
+      max_scale   = 6
+    }
+    monitoring-alerts = {
+      app_module  = "services.monitoring_alerts.main:app"
+      ingress     = "INGRESS_TRAFFIC_INTERNAL_ONLY"
+      cpu         = "1"
+      memory      = "512Mi"
+      concurrency = 40
+      timeout     = "15s"
+      max_scale   = 4
+    }
+    public-site = {
+      app_module  = "services.public_site.main:app"
+      ingress     = "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER"
+      cpu         = "1"
+      memory      = "512Mi"
+      concurrency = 80
+      timeout     = "15s"
+      max_scale   = 10
+    }
+    admin-portal = {
+      app_module  = "services.admin_portal.main:app"
+      ingress     = "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER"
+      cpu         = "1"
+      memory      = "512Mi"
+      concurrency = 40
+      timeout     = "20s"
       max_scale   = 4
     }
     gateway = {
@@ -235,6 +271,10 @@ resource "google_cloud_run_v2_service_iam_member" "gateway_invokers" {
     "integrations",
     "autofix",
     "tuning-adapters",
+    "billing-tax",
+    "monitoring-alerts",
+    "public-site",
+    "admin-portal",
   ]) : toset([])
   project  = var.project_id
   location = var.region
@@ -273,4 +313,31 @@ resource "google_cloud_run_v2_service_iam_member" "autofix_to_storage" {
   name     = google_cloud_run_v2_service.microservice["storage-privacy"].name
   role     = "roles/run.invoker"
   member   = "serviceAccount:${google_service_account.ms_sa["autofix"].email}"
+}
+
+resource "google_cloud_run_v2_service_iam_member" "public_site_invokers" {
+  for_each = var.deploy_microservices ? toset(["billing-tax", "monitoring-alerts"]) : toset([])
+  project  = var.project_id
+  location = var.region
+  name     = google_cloud_run_v2_service.microservice[each.key].name
+  role     = "roles/run.invoker"
+  member   = "serviceAccount:${google_service_account.ms_sa["public-site"].email}"
+}
+
+resource "google_cloud_run_v2_service_iam_member" "admin_portal_invokers" {
+  for_each = var.deploy_microservices ? toset(["billing-tax", "monitoring-alerts"]) : toset([])
+  project  = var.project_id
+  location = var.region
+  name     = google_cloud_run_v2_service.microservice[each.key].name
+  role     = "roles/run.invoker"
+  member   = "serviceAccount:${google_service_account.ms_sa["admin-portal"].email}"
+}
+
+resource "google_cloud_run_v2_service_iam_member" "monitoring_to_billing" {
+  count    = var.deploy_microservices ? 1 : 0
+  project  = var.project_id
+  location = var.region
+  name     = google_cloud_run_v2_service.microservice["billing-tax"].name
+  role     = "roles/run.invoker"
+  member   = "serviceAccount:${google_service_account.ms_sa["monitoring-alerts"].email}"
 }
