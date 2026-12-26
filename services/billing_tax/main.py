@@ -115,6 +115,7 @@ def create_app(*, store: Optional[AdminOperationsStore] = None) -> FastAPI:
         req: PublicSubscribeRequest,
         response: Response,
         idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
+        owner_user_id: Optional[str] = Header(default=None, alias="X-Customer-User-Id"),
     ) -> Dict[str, Any]:
         safe_idem: Optional[str] = None
         if idempotency_key:
@@ -174,6 +175,7 @@ def create_app(*, store: Optional[AdminOperationsStore] = None) -> FastAPI:
                 provider=provider,
                 platform=req.platform,
                 billing_cycle=req.billing_cycle,
+                owner_user_id=owner_user_id,
                 masked_payment_method=payment_label[:64],
                 current_period_end=datetime.now(timezone.utc) + timedelta(days=period_days),
             ),

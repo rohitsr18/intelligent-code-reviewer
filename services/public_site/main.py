@@ -1,17 +1,35 @@
-"""Public Website Microservice — isolated React SPA (`apps/website`) and checkout BFF.
+"""Public Website Microservice — isolated React SPA (`apps/website`), customer auth & downloads.
 
 Owns zero admin code, zero admin secrets, zero database credentials, and zero LLM credentials.
-Proxies catalog, quote, and subscribe calls strictly via circuit-broken client to `billing-tax`.
+Requires signed-in customer session (`cs_user_session`) before subscribing or downloading software.
 """
 
 import os
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response, status
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.staticfiles import StaticFiles
 
-from app.api.v1.public_site import PublicQuoteRequest, PublicSubscribeRequest
+from app.admin.downloads import build_platform_package
+from app.admin.user_auth import (
+    USER_SESSION_COOKIE,
+    CustomerAuthError,
+    CustomerAuthStore,
+    CustomerLoginRequest,
+    CustomerPublic,
+    CustomerRegisterRequest,
+    allowed_download_platforms,
+    get_customer_auth_store,
+)
+from app.api.v1.public_site import (
+    PublicQuoteRequest,
+    PublicSubscribeRequest,
+    _extract_bearer,
+    _set_user_cookie,
+    require_customer_user,
+)
+from app.core.config import get_settings
 from app.core.rate_limiter import check_api_rate_limit
 from app.microservices import (
     CircuitOpenError,
@@ -35,11 +53,50 @@ def _require_client(reg: ServiceRegistry, name: str):
     return client
 
 
+async def _fetch_entitlement(reg: ServiceRegistry, user_id: str) -> Dict[str, Any]:
+    billing = _require_client(reg, "billing-tax")
+    resp = await billing.get_json("/internal/v1/subscriptions")
+    if resp.status_code != 200:
+        raise HTTPException(status_code=resp.status_code, detail=resp.text)
+    mine: List[Dict[str, Any]] = [s for s in resp.json() if s.get("owner_user_id") == user_id]
+    active = [s for s in mine if s.get("status") == "active"]
+    allowed_set = set()
+    for sub in active:
+        allowed_set.update(allowed_download_platforms(str(sub.get("platform") or "web")))
+    return {
+        "has_active_subscription": bool(active),
+        "allowed_platforms": sorted(allowed_set),
+        "subscriptions": [
+            {
+                "subscription_id": s.get("subscription_id"),
+                "org_id": s.get("org_id"),
+                "org_name": s.get("org_name"),
+                "plan_tier": s.get("plan_tier"),
+                "platform": s.get("platform"),
+                "billing_cycle": s.get("billing_cycle"),
+                "status": s.get("status"),
+                "country_code": s.get("country_code"),
+                "currency": s.get("currency"),
+                "minor_unit_exponent": s.get("minor_unit_exponent", 2),
+                "total_with_tax_minor": s.get("total_with_tax_minor", 0),
+                "seats": s.get("seats", 1),
+                "allowed_downloads": (
+                    allowed_download_platforms(str(s.get("platform") or "web"))
+                    if s.get("status") == "active"
+                    else []
+                ),
+            }
+            for s in mine
+        ],
+        "_active_raw": active,
+    }
+
+
 def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
     reg = registry or ServiceRegistry()
     site_app = create_service_app(
         "public-site",
-        title="Code Sarathi — Public Website & Pricing Microservice",
+        title="Code Sarathi — Public Website, Auth & Pricing Microservice",
         registry=reg,
     )
 
@@ -89,6 +146,81 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
         return upstream.json()
 
     @site_app.post(
+        "/api/v1/public/auth/register",
+        status_code=status.HTTP_201_CREATED,
+        dependencies=[Depends(check_api_rate_limit)],
+    )
+    async def register(
+        req: CustomerRegisterRequest,
+        response: Response,
+        auth_store: CustomerAuthStore = Depends(get_customer_auth_store),
+    ) -> Dict[str, Any]:
+        response.headers["Cache-Control"] = "no-store"
+        try:
+            tok, csrf, user = auth_store.register(req)
+        except CustomerAuthError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+        _set_user_cookie(response, tok)
+        return {"user": user.model_dump(mode="json"), "csrf_token": csrf}
+
+    @site_app.post("/api/v1/public/auth/login", dependencies=[Depends(check_api_rate_limit)])
+    async def login(
+        req: CustomerLoginRequest,
+        response: Response,
+        auth_store: CustomerAuthStore = Depends(get_customer_auth_store),
+    ) -> Dict[str, Any]:
+        response.headers["Cache-Control"] = "no-store"
+        try:
+            tok, csrf, user = auth_store.authenticate(req.identifier, req.password)
+        except CustomerAuthError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+        _set_user_cookie(response, tok)
+        return {"user": user.model_dump(mode="json"), "csrf_token": csrf}
+
+    @site_app.post("/api/v1/public/auth/logout", dependencies=[Depends(check_api_rate_limit)])
+    async def logout(
+        request: Request,
+        response: Response,
+        auth_store: CustomerAuthStore = Depends(get_customer_auth_store),
+    ) -> Dict[str, str]:
+        response.headers["Cache-Control"] = "no-store"
+        tok = request.cookies.get(USER_SESSION_COOKIE, "") or _extract_bearer(request)
+        if tok:
+            auth_store.revoke_session(tok)
+        response.delete_cookie(key=USER_SESSION_COOKIE, path="/")
+        return {"status": "signed_out"}
+
+    @site_app.get("/api/v1/public/auth/me", dependencies=[Depends(check_api_rate_limit)])
+    async def me(
+        request: Request,
+        response: Response,
+        user: CustomerPublic = Depends(require_customer_user),
+        auth_store: CustomerAuthStore = Depends(get_customer_auth_store),
+    ) -> Dict[str, Any]:
+        response.headers["Cache-Control"] = "no-store"
+        tok = request.cookies.get(USER_SESSION_COOKIE, "") or _extract_bearer(request)
+        sess = auth_store.get_session(tok)
+        ent = await _fetch_entitlement(reg, user.user_id)
+        ent.pop("_active_raw", None)
+        return {
+            "user": user.model_dump(mode="json"),
+            "csrf_token": sess[1] if sess else None,
+            "entitlement": ent,
+        }
+
+    @site_app.get(
+        "/api/v1/public/account/entitlement", dependencies=[Depends(check_api_rate_limit)]
+    )
+    async def entitlement(
+        response: Response,
+        user: CustomerPublic = Depends(require_customer_user),
+    ) -> Dict[str, Any]:
+        response.headers["Cache-Control"] = "no-store"
+        ent = await _fetch_entitlement(reg, user.user_id)
+        ent.pop("_active_raw", None)
+        return ent
+
+    @site_app.post(
         "/api/v1/public/subscribe",
         status_code=status.HTTP_201_CREATED,
         dependencies=[Depends(check_api_rate_limit)],
@@ -97,9 +229,12 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
         req: PublicSubscribeRequest,
         response: Response,
         idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
+        user: CustomerPublic = Depends(require_customer_user),
     ) -> Dict[str, Any]:
         billing = _require_client(reg, "billing-tax")
-        fwd_headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
+        fwd_headers: Dict[str, str] = {"X-Customer-User-Id": user.user_id}
+        if idempotency_key:
+            fwd_headers["Idempotency-Key"] = idempotency_key
         try:
             upstream = await billing.post_json(
                 "/internal/v1/subscribe",
@@ -115,7 +250,6 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
         response.status_code = upstream.status_code
         response.headers["Cache-Control"] = "no-store"
 
-        # Best-effort alert evaluation; never fail checkout if monitoring-alerts is down
         mon = reg.get("monitoring-alerts")
         if mon is not None:
             try:
@@ -123,6 +257,48 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
             except Exception:
                 pass
         return upstream.json()
+
+    @site_app.get(
+        "/api/v1/public/downloads/{platform}", dependencies=[Depends(check_api_rate_limit)]
+    )
+    async def downloads(
+        platform: str,
+        user: CustomerPublic = Depends(require_customer_user),
+    ) -> Response:
+        plat = platform.strip().lower()
+        if plat not in ("macos", "windows"):
+            raise HTTPException(status_code=400, detail="Platform must be 'macos' or 'windows'.")
+        ent = await _fetch_entitlement(reg, user.user_id)
+        active = ent.get("_active_raw") or []
+        if not active:
+            raise HTTPException(
+                status_code=status.HTTP_402_PAYMENT_REQUIRED,
+                detail="An active subscription is required to download Code Sarathi.",
+            )
+        matching = next(
+            (s for s in active if plat in allowed_download_platforms(str(s.get("platform") or ""))),
+            None,
+        )
+        if matching is None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Your active subscription does not include {plat} downloads.",
+            )
+        zip_bytes, filename, sha256_hex = build_platform_package(
+            platform=plat,
+            app_version=get_settings().app_version,
+            subscription_id=str(matching.get("subscription_id") or "sub"),
+            plan_tier=str(matching.get("plan_tier") or "team_flat"),
+        )
+        return Response(
+            content=zip_bytes,
+            media_type="application/zip",
+            headers={
+                "Content-Disposition": f'attachment; filename="{filename}"',
+                "X-Content-SHA256": sha256_hex,
+                "Cache-Control": "no-store",
+            },
+        )
 
     return site_app
 
