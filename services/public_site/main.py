@@ -55,6 +55,7 @@ from app.api.v1.public_site import (
 from app.core.config import get_settings
 from app.core.pricing import TRIAL_DAYS
 from app.core.rate_limiter import check_auth_rate_limit, check_public_rate_limit, get_client_ip
+from app.evals.nightly_scores import get_latest_quality_scores
 from app.microservices import (
     CircuitOpenError,
     ServiceCallError,
@@ -338,6 +339,11 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
             INTERNAL_GEO_COUNTRY_HEADER: geo.country_code,
             INTERNAL_GEO_SOURCE_HEADER: geo.source,
         }
+
+    @site_app.get("/api/v1/public/quality-scores", dependencies=[Depends(check_public_rate_limit)])
+    async def public_quality_scores(response: Response) -> Dict[str, Any]:
+        response.headers["Cache-Control"] = "no-store"
+        return get_latest_quality_scores()
 
     @site_app.get("/api/v1/public/geo", dependencies=[Depends(check_public_rate_limit)])
     async def public_geo(request: Request, response: Response) -> Dict[str, Any]:

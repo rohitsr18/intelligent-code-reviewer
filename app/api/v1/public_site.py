@@ -75,6 +75,7 @@ from app.core.pricing import (
     is_payment_method_allowed_for_country,
 )
 from app.core.rate_limiter import check_auth_rate_limit, check_public_rate_limit, get_client_ip
+from app.evals.nightly_scores import get_latest_quality_scores
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/public", tags=["Public Website, Auth & Checkout"])
@@ -394,6 +395,13 @@ _VARY_GEO_HEADER = (
     "CF-IPCountry, X-Client-Geo-Country, X-AppEngine-Country, "
     "CloudFront-Viewer-Country, X-Vercel-IP-Country"
 )
+
+
+@router.get("/quality-scores", dependencies=[Depends(check_public_rate_limit)])
+async def public_quality_scores(response: Response) -> Dict[str, Any]:
+    """Returns the latest nightly live F1 & Recall scores for Security, Logging, and Testing."""
+    _set_no_store(response)
+    return get_latest_quality_scores()
 
 
 @router.get("/geo", dependencies=[Depends(check_public_rate_limit)])
