@@ -133,7 +133,9 @@ Python, JavaScript, TypeScript, Go, Rust, Java, C++, C, C#, Kotlin, Swift, PHP, 
 | `POST` | `/api/v1/adapters/{adapter_id}/evaluate` | Record adapter evaluation metrics against promotion gate thresholds (admin only). |
 | `POST` | `/api/v1/adapters/{adapter_id}/promote` | Promote an eval-passed enterprise adapter to active routing (admin only). |
 | `POST` | `/api/v1/adapters/{adapter_id}/rollback` | Roll back an active adapter to previous approved version or base model (admin only). |
-| `GET` | `/api/v1/admin/overview` | 24×7 admin operations overview combining performance SLA, billing summary, active alerts, and audit log (admin only). |
+| `GET` | `/api/v1/admin/overview` | 24×7 admin operations overview combining performance SLA, multi-currency billing summary, active alerts, and audit log (admin only). |
+| `GET` | `/api/v1/admin/tax-profiles` | List supported ISO country-to-currency and indirect tax profiles (admin only). |
+| `POST` | `/api/v1/admin/tax-quote` | Calculate indicative country tax, B2B reverse charge, and total using exact decimal arithmetic (admin only). |
 | `GET` | `/api/v1/admin/performance` | Rolling latency percentiles (`p50`/`p95`/`p99`), error rate, availability, and slowest endpoints (admin only). |
 | `GET` | `/api/v1/admin/subscriptions` | List customer subscriptions with optional status filter (admin only). |
 | `POST` | `/api/v1/admin/subscriptions` | Create a PCI-safe subscription record (admin only, audited). |

@@ -195,6 +195,9 @@ class Settings(BaseSettings):
     )
 
     # Admin Portal, Billing & 24x7 Alerting (PCI-safe metadata only; fail-closed webhooks)
+    billing_seller_country: str = Field(
+        default="US", min_length=2, max_length=2, alias="BILLING_SELLER_COUNTRY"
+    )
     payments_enabled: bool = Field(default=False, alias="PAYMENTS_ENABLED")
     stripe_webhook_secret: Optional[SecretStr] = Field(default=None, alias="STRIPE_WEBHOOK_SECRET")
     admin_alert_webhook_url: Optional[SecretStr] = Field(

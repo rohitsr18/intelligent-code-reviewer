@@ -1,11 +1,13 @@
-"""PCI-safe Pydantic models for admin billing, subscriptions, alerts, and audit logs."""
+"""PCI-safe Pydantic models for admin billing, country-based taxes, alerts, and audit logs."""
 
 import re
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Dict, Optional
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+from app.admin.tax import get_country_tax_profile, normalize_country_code, validate_tax_id
 
 # Reject any string containing a 13-19 digit sequence (potential raw card PAN)
 _RAW_PAN_RE = re.compile(r"(?:\d[ -]?){13,19}")
@@ -44,6 +46,24 @@ class AlertStatus(str, Enum):
     RESOLVED = "resolved"
 
 
+class TaxQuoteRequest(BaseModel):
+    country_code: str = Field(..., min_length=2, max_length=2)
+    subtotal_minor: int = Field(..., ge=0, le=100_000_000)
+    customer_tax_id: Optional[str] = Field(default=None, max_length=32)
+    is_b2b: bool = False
+    tax_rate_override_bps: Optional[int] = Field(default=None, ge=0, le=5000)
+
+    @field_validator("country_code")
+    @classmethod
+    def check_country(cls, v: str) -> str:
+        return normalize_country_code(v)
+
+    @field_validator("customer_tax_id")
+    @classmethod
+    def check_tax_id(cls, v: Optional[str]) -> Optional[str]:
+        return validate_tax_id(v)
+
+
 class SubscriptionCreateRequest(BaseModel):
     org_id: str = Field(..., min_length=1, max_length=64, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
     org_name: str = Field(..., min_length=1, max_length=120)
@@ -51,18 +71,44 @@ class SubscriptionCreateRequest(BaseModel):
         default="team_flat", pattern=r"^(community_byok|team_flat|enterprise_vpc)$"
     )
     status: SubscriptionStatus = SubscriptionStatus.ACTIVE
+    country_code: str = Field(default="US", min_length=2, max_length=2)
     monthly_amount_cents: int = Field(default=0, ge=0, le=100_000_000)
-    currency: str = Field(default="USD", min_length=3, max_length=3, pattern=r"^[A-Z]{3}$")
+    currency: Optional[str] = Field(default=None, min_length=3, max_length=3, pattern=r"^[A-Z]{3}$")
+    customer_tax_id: Optional[str] = Field(default=None, max_length=32)
+    is_b2b: bool = False
+    tax_rate_override_bps: Optional[int] = Field(default=None, ge=0, le=5000)
     seats: int = Field(default=5, ge=1, le=100_000)
     provider: str = Field(default="manual", pattern=r"^(stripe|razorpay|manual)$")
     external_subscription_id: Optional[str] = Field(default=None, max_length=128)
     masked_payment_method: Optional[str] = Field(default=None, max_length=64)
     current_period_end: Optional[datetime] = None
 
+    @field_validator("country_code")
+    @classmethod
+    def check_country(cls, v: str) -> str:
+        return normalize_country_code(v)
+
     @field_validator("masked_payment_method")
     @classmethod
     def check_masked_pm(cls, v: Optional[str]) -> Optional[str]:
         return _reject_raw_pan(v)
+
+    @field_validator("customer_tax_id")
+    @classmethod
+    def check_tax_id(cls, v: Optional[str]) -> Optional[str]:
+        return validate_tax_id(v)
+
+    @model_validator(mode="after")
+    def sync_country_currency(self) -> "SubscriptionCreateRequest":
+        profile = get_country_tax_profile(self.country_code)
+        if self.currency is None:
+            self.currency = profile.currency
+        elif self.currency.upper() != profile.currency:
+            raise ValueError(
+                f"Currency '{self.currency}' does not match country '{self.country_code}' "
+                f"(expected '{profile.currency}')."
+            )
+        return self
 
 
 class SubscriptionRecord(BaseModel):
@@ -71,8 +117,20 @@ class SubscriptionRecord(BaseModel):
     org_name: str
     plan_tier: str
     status: SubscriptionStatus
+    country_code: str = "US"
     monthly_amount_cents: int
+    subtotal_minor: int = 0
     currency: str = "USD"
+    minor_unit_exponent: int = 2
+    tax_name: str = "Sales Tax"
+    tax_rate_bps: int = 0
+    tax_rate_pct: float = 0.0
+    tax_amount_minor: int = 0
+    total_with_tax_minor: int = 0
+    reverse_charge_applied: bool = False
+    customer_tax_id: Optional[str] = None
+    is_b2b: bool = False
+    tax_note: Optional[str] = None
     seats: int = 5
     provider: str = "manual"
     external_subscription_id: Optional[str] = None
@@ -90,8 +148,14 @@ class SubscriptionStatusUpdateRequest(BaseModel):
 class PaymentCreateRequest(BaseModel):
     subscription_id: Optional[str] = Field(default=None, max_length=64)
     org_id: str = Field(..., min_length=1, max_length=64, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+    country_code: str = Field(default="US", min_length=2, max_length=2)
     amount_cents: int = Field(..., ge=0, le=100_000_000)
-    currency: str = Field(default="USD", min_length=3, max_length=3, pattern=r"^[A-Z]{3}$")
+    currency: Optional[str] = Field(default=None, min_length=3, max_length=3, pattern=r"^[A-Z]{3}$")
+    customer_tax_id: Optional[str] = Field(default=None, max_length=32)
+    is_b2b: bool = False
+    tax_rate_override_bps: Optional[int] = Field(default=None, ge=0, le=5000)
+    tax_inclusive: bool = False
+    override_tax_amount_minor: Optional[int] = Field(default=None, ge=0, le=100_000_000)
     status: PaymentStatus
     provider: str = Field(default="manual", pattern=r"^(stripe|razorpay|manual)$")
     external_invoice_id: Optional[str] = Field(default=None, max_length=128)
@@ -99,18 +163,51 @@ class PaymentCreateRequest(BaseModel):
     masked_payment_method: Optional[str] = Field(default=None, max_length=64)
     failure_reason: Optional[str] = Field(default=None, max_length=300)
 
+    @field_validator("country_code")
+    @classmethod
+    def check_country(cls, v: str) -> str:
+        return normalize_country_code(v)
+
     @field_validator("masked_payment_method", "failure_reason")
     @classmethod
     def check_no_pan(cls, v: Optional[str]) -> Optional[str]:
         return _reject_raw_pan(v)
+
+    @field_validator("customer_tax_id")
+    @classmethod
+    def check_tax_id(cls, v: Optional[str]) -> Optional[str]:
+        return validate_tax_id(v)
+
+    @model_validator(mode="after")
+    def sync_country_currency(self) -> "PaymentCreateRequest":
+        profile = get_country_tax_profile(self.country_code)
+        if self.currency is None:
+            self.currency = profile.currency
+        elif self.currency.upper() != profile.currency:
+            raise ValueError(
+                f"Currency '{self.currency}' does not match country '{self.country_code}' "
+                f"(expected '{profile.currency}')."
+            )
+        return self
 
 
 class PaymentRecord(BaseModel):
     payment_id: str
     subscription_id: Optional[str] = None
     org_id: str
+    country_code: str = "US"
     amount_cents: int
+    subtotal_minor: int = 0
     currency: str = "USD"
+    minor_unit_exponent: int = 2
+    tax_name: str = "Sales Tax"
+    tax_rate_bps: int = 0
+    tax_rate_pct: float = 0.0
+    tax_amount_minor: int = 0
+    total_minor: int = 0
+    reverse_charge_applied: bool = False
+    customer_tax_id: Optional[str] = None
+    tax_note: Optional[str] = None
     status: PaymentStatus
     provider: str = "manual"
     external_invoice_id: Optional[str] = None

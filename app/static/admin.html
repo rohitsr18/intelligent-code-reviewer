@@ -18,7 +18,7 @@
             <h1 class="brand-title">Admin Operations Console</h1>
             <span class="badge badge-version">RBAC: Admin Only</span>
           </div>
-          <p class="brand-subtitle">24×7 Performance Monitoring, Subscriptions, Payments &amp; Alerting</p>
+          <p class="brand-subtitle">24×7 Performance Monitoring, Multi-Currency Billing, Country Taxes &amp; Alerting</p>
         </div>
       </div>
       <div class="header-status-group">
@@ -87,12 +87,17 @@
           <span id="payments-mode-badge" class="badge">PCI-Safe Metadata Only</span>
         </div>
         <div id="billing-kpis" class="kpi-grid"></div>
+        <div id="currency-breakdown" class="kpi-grid"></div>
+        <p id="tax-disclaimer-note" class="privacy-note">
+          Indicative calculation based on configured country tax table. Confirm nexus, exemptions, and statutory filing obligations with a qualified tax advisor or certified tax provider.
+        </p>
       </section>
 
       <!-- Subscriptions Management -->
       <section class="panel" aria-label="Subscriptions">
         <div class="panel-header">
-          <h2 class="panel-title">Subscriptions</h2>
+          <h2 class="panel-title">Subscriptions (Country Currency &amp; Tax)</h2>
+          <span id="sub-currency-badge" class="badge">Currency: USD</span>
         </div>
         <form id="create-sub-form" class="form-grid form-grid-2">
           <div class="field">
@@ -104,6 +109,10 @@
             <input type="text" id="sub-org-name" required maxlength="120" placeholder="Acme Corp">
           </div>
           <div class="field">
+            <label for="sub-country-code">Customer Country</label>
+            <select id="sub-country-code" aria-label="Subscription country"></select>
+          </div>
+          <div class="field">
             <label for="sub-plan-tier">Plan Tier</label>
             <select id="sub-plan-tier">
               <option value="community_byok">Community / BYOK</option>
@@ -112,16 +121,30 @@
             </select>
           </div>
           <div class="field">
-            <label for="sub-amount-usd">Monthly Amount (USD)</label>
-            <input type="text" id="sub-amount-usd" inputmode="decimal" placeholder="299.00" value="299.00">
+            <label for="sub-amount-major" id="sub-amount-label">Monthly Subtotal (USD, Pre-Tax)</label>
+            <input type="text" id="sub-amount-major" inputmode="decimal" placeholder="299.00" value="299.00">
           </div>
           <div class="field">
             <label for="sub-seats">Seats</label>
             <input type="text" id="sub-seats" inputmode="numeric" value="10">
           </div>
           <div class="field">
+            <label for="sub-tax-id" id="sub-tax-id-label">Customer Tax ID (optional)</label>
+            <input type="text" id="sub-tax-id" maxlength="32" placeholder="GSTIN / VAT ID / ABN">
+          </div>
+          <div class="field">
+            <label for="sub-tax-override">Tax Rate Override % (optional)</label>
+            <input type="text" id="sub-tax-override" inputmode="decimal" placeholder="e.g. 8.25 for US state tax">
+          </div>
+          <div class="field">
             <label for="sub-masked-pm">Masked Payment Method (never PAN)</label>
             <input type="text" id="sub-masked-pm" maxlength="64" placeholder="Invoice / Visa last4 4242">
+          </div>
+          <div class="field">
+            <label class="badge" for="sub-is-b2b">
+              <input type="checkbox" id="sub-is-b2b"> B2B Customer (reverse charge if eligible)
+            </label>
+            <div id="sub-tax-preview" class="hint-text" aria-live="polite"></div>
           </div>
           <div class="action-row">
             <button type="submit" id="create-sub-btn" class="btn btn-sm btn-primary">Add Subscription</button>
@@ -134,9 +157,12 @@
               <tr>
                 <th scope="col">ID</th>
                 <th scope="col">Organization</th>
+                <th scope="col">Country</th>
                 <th scope="col">Tier</th>
                 <th scope="col">Status</th>
-                <th scope="col">Monthly</th>
+                <th scope="col">Subtotal</th>
+                <th scope="col">Tax</th>
+                <th scope="col">Total</th>
                 <th scope="col">Seats</th>
                 <th scope="col">Action</th>
               </tr>
@@ -150,6 +176,7 @@
       <section class="panel" aria-label="Payments ledger">
         <div class="panel-header">
           <h2 class="panel-title">Payments Ledger</h2>
+          <span id="pay-currency-badge" class="badge">Currency: USD</span>
         </div>
         <form id="record-pay-form" class="form-grid form-grid-2">
           <div class="field">
@@ -157,8 +184,12 @@
             <input type="text" id="pay-org-id" required maxlength="64" placeholder="acme-corp">
           </div>
           <div class="field">
-            <label for="pay-amount-usd">Amount (USD)</label>
-            <input type="text" id="pay-amount-usd" inputmode="decimal" placeholder="299.00" value="299.00">
+            <label for="pay-country-code">Customer Country</label>
+            <select id="pay-country-code" aria-label="Payment country"></select>
+          </div>
+          <div class="field">
+            <label for="pay-amount-major" id="pay-amount-label">Subtotal Amount (USD, Pre-Tax)</label>
+            <input type="text" id="pay-amount-major" inputmode="decimal" placeholder="299.00" value="299.00">
           </div>
           <div class="field">
             <label for="pay-status">Status</label>
@@ -170,8 +201,22 @@
             </select>
           </div>
           <div class="field">
+            <label for="pay-tax-id" id="pay-tax-id-label">Customer Tax ID (optional)</label>
+            <input type="text" id="pay-tax-id" maxlength="32" placeholder="GSTIN / VAT ID / ABN">
+          </div>
+          <div class="field">
+            <label for="pay-tax-override">Tax Rate Override % (optional)</label>
+            <input type="text" id="pay-tax-override" inputmode="decimal" placeholder="e.g. 13 for ON HST">
+          </div>
+          <div class="field">
             <label for="pay-invoice-id">External Invoice ID (optional)</label>
             <input type="text" id="pay-invoice-id" maxlength="128" placeholder="inv_2026_001">
+          </div>
+          <div class="field">
+            <label class="badge" for="pay-is-b2b">
+              <input type="checkbox" id="pay-is-b2b"> B2B Customer (reverse charge if eligible)
+            </label>
+            <div id="pay-tax-preview" class="hint-text" aria-live="polite"></div>
           </div>
           <div class="action-row">
             <button type="submit" id="record-pay-btn" class="btn btn-sm btn-primary">Record Payment</button>
@@ -184,7 +229,10 @@
               <tr>
                 <th scope="col">Payment ID</th>
                 <th scope="col">Org</th>
-                <th scope="col">Amount</th>
+                <th scope="col">Country</th>
+                <th scope="col">Subtotal</th>
+                <th scope="col">Tax</th>
+                <th scope="col">Total</th>
                 <th scope="col">Status</th>
                 <th scope="col">Provider</th>
                 <th scope="col">Recorded</th>

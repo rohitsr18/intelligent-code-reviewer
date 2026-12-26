@@ -1,10 +1,10 @@
-"""Thread-safe PCI-safe store for subscriptions, payments, and admin audit logs."""
+"""Thread-safe PCI-safe store for subscriptions, payments, country taxes, and admin audit logs."""
 
 import threading
 import uuid
 from collections import deque
 from datetime import datetime, timedelta, timezone
-from typing import Any, Deque, Dict, List, Optional, Set
+from typing import Any, Deque, Dict, List, Optional, Set, Tuple
 
 from app.admin.models import (
     AdminAuditEntry,
@@ -15,6 +15,7 @@ from app.admin.models import (
     SubscriptionRecord,
     SubscriptionStatus,
 )
+from app.admin.tax import calculate_tax, get_country_tax_profile
 from app.security.sanitizer import get_cached_sanitizer
 
 
@@ -28,18 +29,40 @@ class AdminOperationsStore:
         self._seen_event_ids: Set[str] = set()
         self._audit: Deque[AdminAuditEntry] = deque(maxlen=max_audit)
 
-    def create_subscription(self, req: SubscriptionCreateRequest) -> SubscriptionRecord:
+    def create_subscription(
+        self, req: SubscriptionCreateRequest, *, seller_country_code: str = "US"
+    ) -> SubscriptionRecord:
         now = datetime.now(timezone.utc)
         sub_id = f"sub-{uuid.uuid4().hex[:10]}"
         san = get_cached_sanitizer()
+        tax = calculate_tax(
+            subtotal_minor=req.monthly_amount_cents,
+            country_code=req.country_code,
+            seller_country_code=seller_country_code,
+            customer_tax_id=req.customer_tax_id,
+            is_b2b=req.is_b2b,
+            tax_rate_override_bps=req.tax_rate_override_bps,
+        )
         rec = SubscriptionRecord(
             subscription_id=sub_id,
             org_id=req.org_id,
             org_name=san.sanitize_metadata(req.org_name) or req.org_name,
             plan_tier=req.plan_tier,
             status=req.status,
+            country_code=tax["country_code"],
             monthly_amount_cents=req.monthly_amount_cents,
-            currency=req.currency,
+            subtotal_minor=tax["subtotal_minor"],
+            currency=tax["currency"],
+            minor_unit_exponent=tax["minor_unit_exponent"],
+            tax_name=tax["tax_name"],
+            tax_rate_bps=tax["effective_tax_rate_bps"],
+            tax_rate_pct=tax["effective_tax_rate_pct"],
+            tax_amount_minor=tax["tax_amount_minor"],
+            total_with_tax_minor=tax["total_minor"],
+            reverse_charge_applied=tax["reverse_charge_applied"],
+            customer_tax_id=req.customer_tax_id,
+            is_b2b=req.is_b2b,
+            tax_note=tax["tax_note"],
             seats=req.seats,
             provider=req.provider,
             external_subscription_id=req.external_subscription_id,
@@ -75,9 +98,49 @@ class AdminOperationsStore:
             items = [s for s in items if s.status == status]
         return sorted(items, key=lambda s: s.updated_at, reverse=True)
 
-    def record_payment(self, req: PaymentCreateRequest) -> tuple:
+    def record_payment(
+        self, req: PaymentCreateRequest, *, seller_country_code: str = "US"
+    ) -> Tuple[PaymentRecord, bool]:
         """Records a payment idempotently by external_event_id. Returns (record, created_bool)."""
         san = get_cached_sanitizer()
+        profile = get_country_tax_profile(req.country_code)
+
+        if req.tax_inclusive:
+            total_minor = req.amount_cents
+            tax_minor = (
+                min(req.override_tax_amount_minor, total_minor)
+                if req.override_tax_amount_minor is not None
+                else 0
+            )
+            subtotal_minor = total_minor - tax_minor
+            eff_bps = (
+                round((tax_minor / subtotal_minor) * 10_000)
+                if subtotal_minor > 0 and tax_minor > 0
+                else 0
+            )
+            tax_data: Dict[str, Any] = {
+                "country_code": profile.country_code,
+                "currency": profile.currency,
+                "minor_unit_exponent": profile.minor_unit_exponent,
+                "tax_name": profile.tax_name,
+                "effective_tax_rate_bps": eff_bps,
+                "effective_tax_rate_pct": round(eff_bps / 100.0, 2),
+                "subtotal_minor": subtotal_minor,
+                "tax_amount_minor": tax_minor,
+                "total_minor": total_minor,
+                "reverse_charge_applied": False,
+                "tax_note": "Tax-inclusive provider invoice amount; no extra tax added.",
+            }
+        else:
+            tax_data = calculate_tax(
+                subtotal_minor=req.amount_cents,
+                country_code=req.country_code,
+                seller_country_code=seller_country_code,
+                customer_tax_id=req.customer_tax_id,
+                is_b2b=req.is_b2b,
+                tax_rate_override_bps=req.tax_rate_override_bps,
+            )
+
         with self._lock:
             if req.external_event_id and req.external_event_id in self._seen_event_ids:
                 existing = next(
@@ -91,8 +154,19 @@ class AdminOperationsStore:
                 payment_id=f"pay-{uuid.uuid4().hex[:10]}",
                 subscription_id=req.subscription_id,
                 org_id=req.org_id,
+                country_code=tax_data["country_code"],
                 amount_cents=req.amount_cents,
-                currency=req.currency,
+                subtotal_minor=tax_data["subtotal_minor"],
+                currency=tax_data["currency"],
+                minor_unit_exponent=tax_data["minor_unit_exponent"],
+                tax_name=tax_data["tax_name"],
+                tax_rate_bps=tax_data["effective_tax_rate_bps"],
+                tax_rate_pct=tax_data["effective_tax_rate_pct"],
+                tax_amount_minor=tax_data["tax_amount_minor"],
+                total_minor=tax_data["total_minor"],
+                reverse_charge_applied=tax_data["reverse_charge_applied"],
+                customer_tax_id=req.customer_tax_id,
+                tax_note=tax_data["tax_note"],
                 status=req.status,
                 provider=req.provider,
                 external_invoice_id=req.external_invoice_id,
@@ -121,16 +195,73 @@ class AdminOperationsStore:
             items = [p for p in items if p.status == status]
         return items[:safe_limit]
 
-    def billing_summary(self) -> Dict[str, Any]:
+    def billing_summary(self, *, default_currency: str = "USD") -> Dict[str, Any]:
         now = datetime.now(timezone.utc)
         soon = now + timedelta(days=7)
         with self._lock:
             subs = list(self._subscriptions.values())
             payments = list(self._payments)
 
-        mrr_cents = sum(
-            s.monthly_amount_cents for s in subs if s.status == SubscriptionStatus.ACTIVE
+        totals_by_currency: Dict[str, Dict[str, Any]] = {}
+
+        def _bucket(cur: str, exponent: int) -> Dict[str, Any]:
+            if cur not in totals_by_currency:
+                totals_by_currency[cur] = {
+                    "currency": cur,
+                    "minor_unit_exponent": exponent,
+                    "mrr_subtotal_minor": 0,
+                    "mrr_tax_minor": 0,
+                    "mrr_total_minor": 0,
+                    "arr_total_minor": 0,
+                    "collected_subtotal_minor": 0,
+                    "collected_tax_minor": 0,
+                    "collected_total_minor": 0,
+                    "refunded_minor": 0,
+                    "subscriptions_active": 0,
+                    "payments_count": 0,
+                }
+            return totals_by_currency[cur]
+
+        for s in subs:
+            if s.status == SubscriptionStatus.ACTIVE:
+                b = _bucket(s.currency, s.minor_unit_exponent)
+                b["mrr_subtotal_minor"] += s.subtotal_minor or s.monthly_amount_cents
+                b["mrr_tax_minor"] += s.tax_amount_minor
+                b["mrr_total_minor"] += s.total_with_tax_minor or s.monthly_amount_cents
+                b["arr_total_minor"] = b["mrr_total_minor"] * 12
+                b["subscriptions_active"] += 1
+
+        for p in payments:
+            b = _bucket(p.currency, p.minor_unit_exponent)
+            b["payments_count"] += 1
+            if p.status == PaymentStatus.SUCCEEDED:
+                b["collected_subtotal_minor"] += p.subtotal_minor or p.amount_cents
+                b["collected_tax_minor"] += p.tax_amount_minor
+                b["collected_total_minor"] += p.total_minor or p.amount_cents
+            elif p.status == PaymentStatus.REFUNDED:
+                b["refunded_minor"] += p.total_minor or p.amount_cents
+
+        currencies = sorted(totals_by_currency.keys())
+        primary_currency = (
+            currencies[0]
+            if len(currencies) == 1
+            else (default_currency if default_currency in totals_by_currency else default_currency)
         )
+        primary = totals_by_currency.get(
+            primary_currency,
+            {
+                "minor_unit_exponent": 2,
+                "mrr_subtotal_minor": 0,
+                "mrr_tax_minor": 0,
+                "mrr_total_minor": 0,
+                "arr_total_minor": 0,
+                "collected_subtotal_minor": 0,
+                "collected_tax_minor": 0,
+                "collected_total_minor": 0,
+                "refunded_minor": 0,
+            },
+        )
+
         expiring_soon = [
             s.subscription_id
             for s in subs
@@ -139,18 +270,20 @@ class AdminOperationsStore:
             and now <= s.current_period_end <= soon
         ]
         past_due_subs = [s.subscription_id for s in subs if s.status == SubscriptionStatus.PAST_DUE]
-        collected_cents = sum(
-            p.amount_cents for p in payments if p.status == PaymentStatus.SUCCEEDED
-        )
-        refunded_cents = sum(p.amount_cents for p in payments if p.status == PaymentStatus.REFUNDED)
         failed_payments = [p for p in payments if p.status == PaymentStatus.FAILED]
 
         return {
-            "mrr_cents": mrr_cents,
-            "arr_cents": mrr_cents * 12,
-            "collected_revenue_cents": collected_cents,
-            "refunded_cents": refunded_cents,
-            "currency": "USD",
+            "mrr_cents": primary["mrr_subtotal_minor"],
+            "arr_cents": primary["mrr_subtotal_minor"] * 12,
+            "mrr_tax_minor": primary["mrr_tax_minor"],
+            "mrr_total_minor": primary["mrr_total_minor"],
+            "collected_revenue_cents": primary["collected_total_minor"],
+            "collected_tax_minor": primary["collected_tax_minor"],
+            "refunded_cents": primary["refunded_minor"],
+            "currency": primary_currency,
+            "minor_unit_exponent": primary["minor_unit_exponent"],
+            "multi_currency": len(currencies) > 1,
+            "totals_by_currency": totals_by_currency,
             "subscriptions_total": len(subs),
             "subscriptions_active": sum(1 for s in subs if s.status == SubscriptionStatus.ACTIVE),
             "subscriptions_trialing": sum(
