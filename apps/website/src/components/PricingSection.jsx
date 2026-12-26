@@ -80,9 +80,13 @@ export default function PricingSection({
           <span className="mono">{taxStripText}</span>
           {countryMeta && countryMeta.currency !== "USD" && catalog?.fx_rate_used ? (
             <span className="geo-tag mono">
-              {catalog.fx_is_live
-                ? `Live FX${catalog.fx_stale ? " (cached)" : ""}: 1 USD = ${Number(catalog.fx_rate_used).toFixed(2)} ${countryMeta.currency}`
-                : `Baseline FX: 1 USD = ${Number(catalog.fx_rate_used).toFixed(2)} ${countryMeta.currency}`}
+              {(() => {
+                const r = Number(catalog.fx_rate_used);
+                const formatted = Number.isFinite(r) ? r.toFixed(r < 10 ? 4 : 2) : catalog.fx_rate_used;
+                return catalog.fx_is_live
+                  ? `Live FX${catalog.fx_stale ? " (cached)" : ""}: 1 USD = ${formatted} ${countryMeta.currency}`
+                  : `Baseline FX: 1 USD = ${formatted} ${countryMeta.currency}`;
+              })()}
             </span>
           ) : null}
           {detectedMeta?.detected ? (

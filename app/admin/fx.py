@@ -2,7 +2,7 @@
 
 Uses hardcoded HTTPS endpoints only (zero user-controlled URLs, no redirects, strict TLS):
 1. Primary:  https://open.er-api.com/v6/latest/USD
-2. Fallback: https://api.frankfurter.app/latest?from=USD
+2. Fallback: https://api.frankfurter.dev/v1/latest?base=USD
 
 Automatically falls back to stale-while-error live rates, then caller-supplied static
 baseline rates whenever offline, rate-limited, or running in `ENVIRONMENT=test`.
@@ -24,7 +24,7 @@ from app.core.config import get_settings
 logger = logging.getLogger(__name__)
 
 _PRIMARY_FX_URL = "https://open.er-api.com/v6/latest/USD"
-_FALLBACK_FX_URL = "https://api.frankfurter.app/latest?from=USD"
+_FALLBACK_FX_URL = "https://api.frankfurter.dev/v1/latest?base=USD"
 _FETCH_TIMEOUT_SECONDS = 3.5
 _MIN_RATE = Decimal("0.0001")
 _MAX_RATE = Decimal("1000000")
