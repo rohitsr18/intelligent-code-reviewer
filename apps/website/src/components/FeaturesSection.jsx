@@ -160,7 +160,7 @@ const FEATURES = [
     tagline: "One license. Isolated microservices.",
     summary: "Simple Individual and Business plans with zero per-review fees.",
     points: [
-      "Business: $150 · 10 users (incl. admin)",
+      "Business: $160 · 10 users (incl. admin)",
       "macOS, Windows & CI included",
       "13 circuit-broken services",
     ],

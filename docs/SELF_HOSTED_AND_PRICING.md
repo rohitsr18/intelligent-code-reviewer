@@ -5,7 +5,7 @@
 ## Why Zero Per-Review Metering?
 Regulated enterprises and active development teams avoid tools that penalize frequent commits, PR re-reviews, or large files. codeClap enforces **zero per-file and zero per-re-review fee counters**:
 - **`individual`:** Single-user plan with 7-day free trial, unified macOS + Windows + CI access, cross-model review, 21-type local secret redaction, Tier-1 AST compression, and zero per-review penalty fees.
-- **`business`:** Flat Business subscription (**\$150/month**, up to **10 total users including 1 Business Admin**, i.e., 1 Admin + 9 added users) with 7-day free trial, full VPC/self-hosted deployment behind corporate IAP or API Gateway, regional data residency, AI slop & MCP scanning, blast-radius risk routing, and postmortem Team Memory.
+- **`business`:** Flat Business subscription (**\$160/month**, up to **10 total users including 1 Business Admin**, i.e., 1 Admin + 9 added users) with 7-day free trial, full VPC/self-hosted deployment behind corporate IAP or API Gateway, regional data residency, AI slop & MCP scanning, blast-radius risk routing, and postmortem Team Memory.
 
 ## Quickstart (Self-Hosted VPC Docker Bundle)
 

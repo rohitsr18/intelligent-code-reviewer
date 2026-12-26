@@ -118,7 +118,7 @@ async def test_individual_locks_one_user_and_business_caps_ten_added_users(monke
         assert r_biz.status_code == 201
         biz_sub_id = r_biz.json()["subscription_id"]
         assert r_biz.json()["max_member_users"] == 9
-        assert r_biz.json()["total_minor"] == 15000  # US default 0% tax override -> flat $150.00
+        assert r_biz.json()["total_minor"] == 16000  # US default 0% tax override -> flat $160.00
 
         # Admin cannot consume an added-member slot with their own email (422)
         assert (
