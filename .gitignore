@@ -78,3 +78,7 @@ htmlcov/
 # Mac OS
 .DS_Store
 
+# Frontend dependencies
+frontend/node_modules/
+
+
