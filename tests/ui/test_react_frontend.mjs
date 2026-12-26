@@ -58,12 +58,15 @@ test("apps/website and apps/admin are strictly isolated with zero unsafe DOM API
     }
   }
 
-  // Zero admin console code inside public website bundle
+  // Zero admin console code, admin routes, or Launch Studio links inside public website bundle
   const webBundle = fs.readFileSync(
     path.join(ROOT, "services", "public_site", "static", "assets", "website.js"),
     "utf8"
   );
   assert.equal(webBundle.includes("/api/v1/admin/"), false, "Admin API leaked into public bundle!");
+  assert.equal(webBundle.includes('href:"/admin"'), false, "Admin link leaked into public website!");
+  assert.equal(webBundle.includes("Launch Studio"), false, "Launch Studio link must be removed!");
+  assert.equal(webBundle.includes("Verify in Admin Console"), false, "Admin console link leaked!");
 });
 
 test("both isolated React Vite bundles are CSP-strict and reference only local assets", () => {

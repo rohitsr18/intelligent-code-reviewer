@@ -83,6 +83,7 @@ _PASSTHROUGH_REQ_HEADERS = (
     "cookie",
     "authorization",
     "x-admin-csrf",
+    "x-user-csrf",
 )
 _PASSTHROUGH_RESP_HEADERS = (
     "content-type",
@@ -93,6 +94,8 @@ _PASSTHROUGH_RESP_HEADERS = (
     "cache-control",
     "pragma",
     "set-cookie",
+    "content-disposition",
+    "x-content-sha256",
 )
 _FORBIDDEN_INCOMING_HEADERS = frozenset(
     {

@@ -667,3 +667,53 @@ select, input[type="text"], input[type="email"], input[type="number"] {
   .reveal, .btn, .feature-card, .plan-card, .demo-stage, .os-panel { transition: none !important; }
   .reveal { opacity: 1; transform: none; }
 }
+
+/* Customer Auth Modal, Account Downloads & Modern Polish */
+.modal-center { align-items: center; justify-content: center; padding: 1rem; }
+.modal-compact { height: auto; max-height: 92vh; width: min(490px, 100%); border: 1px solid var(--border); border-radius: var(--radius-lg); }
+.seg-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 0.35rem; padding: 0.3rem; border-radius: 12px; background: #070c18; border: 1px solid var(--border); }
+.seg-tab {
+  border: none; background: transparent; color: var(--muted); font-weight: 700; font-size: 0.84rem;
+  padding: 0.55rem 0.75rem; border-radius: 9px; cursor: pointer; transition: all 0.2s ease;
+}
+.seg-tab.is-active { background: var(--accent-strong); color: #fff; box-shadow: 0 4px 14px rgba(79, 70, 229, 0.38); }
+.pw-inline { display: flex; gap: 0.45rem; align-items: center; }
+.pw-inline input { flex: 1; }
+input[type="password"] {
+  width: 100%; padding: 0.58rem 0.75rem; border-radius: 9px; border: 1px solid var(--border-strong);
+  background: #070c18; color: var(--text); font-family: var(--font-sans); font-size: 0.88rem;
+}
+.fine-print.left { text-align: left; margin: 0.2rem 0 0; }
+.inline-warn { background: rgba(245, 158, 11, 0.14); border-color: var(--warn); color: #fef3c7; }
+
+.account-card {
+  padding: 1.75rem; border-radius: var(--radius-lg);
+  border: 1px solid rgba(129, 140, 248, 0.42);
+  background: linear-gradient(135deg, rgba(15, 22, 38, 0.96), rgba(14, 24, 48, 0.92));
+  box-shadow: 0 24px 48px rgba(0, 0, 0, 0.38);
+  display: flex; flex-direction: column; gap: 1.1rem;
+}
+.account-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 1rem; }
+.account-head h3 { margin: 0.25rem 0 0.2rem; font-size: 1.45rem; }
+.download-hero {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1.1rem;
+  padding: 1.25rem; border-radius: var(--radius);
+  border: 1px solid rgba(52, 211, 153, 0.4);
+  background: rgba(16, 185, 129, 0.08);
+}
+.download-hero h4 { margin: 0.5rem 0 0.3rem; font-size: 1.15rem; }
+.download-btns { display: flex; flex-wrap: wrap; gap: 0.65rem; }
+.sub-list { display: flex; flex-direction: column; gap: 0.55rem; }
+.sub-row {
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem;
+  padding: 0.85rem 1rem; border-radius: 12px; border: 1px solid var(--border); background: rgba(7, 12, 24, 0.75);
+}
+.sub-row-right { display: flex; align-items: center; gap: 0.75rem; }
+.status-badge {
+  display: inline-flex; align-items: center; padding: 0.2rem 0.6rem; border-radius: 999px;
+  font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em;
+  border: 1px solid var(--border); background: var(--elevated); color: var(--text-secondary);
+}
+.status-active { background: rgba(16, 185, 129, 0.16); border-color: var(--emerald); color: #a7f3d0; }
+.status-trialing, .status-pending { background: rgba(245, 158, 11, 0.16); border-color: var(--warn); color: #fde68a; }
+.status-past_due, .status-canceled, .status-failed { background: rgba(244, 63, 94, 0.16); border-color: var(--danger); color: #fecdd3; }

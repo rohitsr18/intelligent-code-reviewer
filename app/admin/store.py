@@ -67,6 +67,7 @@ class AdminOperationsStore:
             provider=req.provider,
             platform=req.platform,
             billing_cycle=req.billing_cycle,
+            owner_user_id=req.owner_user_id,
             external_subscription_id=req.external_subscription_id,
             masked_payment_method=req.masked_payment_method,
             current_period_start=now,

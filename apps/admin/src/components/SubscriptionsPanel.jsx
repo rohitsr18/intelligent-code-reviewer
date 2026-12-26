@@ -135,19 +135,19 @@ export default function SubscriptionsPanel({
     }
   };
 
-  const handleCancel = async (subId) => {
+  const handleStatus = async (subId, nextStatus) => {
     onError("");
     try {
       const res = await apiRequest(`/api/v1/admin/subscriptions/${encodeURIComponent(subId)}/status`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: "canceled" }),
+        body: JSON.stringify({ status: nextStatus }),
       });
       if (!res.ok) {
         onError(`Failed to update subscription: HTTP ${res.status}`);
         return;
       }
-      onStatus(`Subscription ${subId} set to canceled.`);
+      onStatus(`Subscription ${subId} set to ${nextStatus}.`);
       await onMutated();
     } catch (err) {
       onError(`Failed to update subscription: ${err.message || err}`);
@@ -358,15 +358,26 @@ export default function SubscriptionsPanel({
                     </td>
                     <td>{s.seats}</td>
                     <td>
-                      {s.status !== "canceled" ? (
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-danger"
-                          onClick={() => handleCancel(s.subscription_id)}
-                        >
-                          Cancel
-                        </button>
-                      ) : null}
+                      <div className="meta-chips">
+                        {s.status !== "active" && s.status !== "canceled" ? (
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-primary"
+                            onClick={() => handleStatus(s.subscription_id, "active")}
+                          >
+                            Activate
+                          </button>
+                        ) : null}
+                        {s.status !== "canceled" ? (
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-danger"
+                            onClick={() => handleStatus(s.subscription_id, "canceled")}
+                          >
+                            Cancel
+                          </button>
+                        ) : null}
+                      </div>
                     </td>
                   </tr>
                 );

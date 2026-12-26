@@ -5,17 +5,19 @@ import { copyToClipboard, fmtMoney, makeIdemKey } from "../shared/format.js";
 export default function CheckoutModal({
   open,
   plan,
+  user,
   countries = [],
   defaultCountry,
   defaultPlatform,
   defaultCycle,
   paymentsEnabled,
   onClose,
+  onSubscribed,
 }) {
   const orgIdInputRef = useRef(null);
   const [orgId, setOrgId] = useState("");
   const [orgName, setOrgName] = useState("");
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(user?.email || "");
   const [country, setCountry] = useState(defaultCountry);
   const [platform, setPlatform] = useState(defaultPlatform);
   const [cycle, setCycle] = useState(defaultCycle);
@@ -37,11 +39,12 @@ export default function CheckoutModal({
     setPlatform(defaultPlatform);
     setCycle(defaultCycle);
     setSeats(Math.max(plan.min_seats || 1, 1));
+    if (user?.email) setEmail(user.email);
     setError("");
     setReceipt(null);
     setIdemKey(makeIdemKey());
     setTimeout(() => orgIdInputRef.current?.focus(), 0);
-  }, [open, plan, defaultCountry, defaultPlatform, defaultCycle]);
+  }, [open, plan, user, defaultCountry, defaultPlatform, defaultCycle]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -55,21 +58,20 @@ export default function CheckoutModal({
   useEffect(() => {
     if (!open || !plan) return undefined;
     let cancelled = false;
-    const run = async () => {
-      try {
-        const res = await apiRequest("/api/v1/public/quote", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            plan_tier: plan.id,
-            country_code: country,
-            seats: Math.max(1, parseInt(seats, 10) || 1),
-            billing_cycle: cycle,
-            platform,
-            customer_tax_id: taxId.trim() || null,
-            is_b2b: isB2b,
-          }),
-        });
+    apiRequest("/api/v1/public/quote", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        plan_tier: plan.id,
+        country_code: country,
+        seats: Math.max(1, parseInt(seats, 10) || 1),
+        billing_cycle: cycle,
+        platform,
+        customer_tax_id: taxId.trim() || null,
+        is_b2b: isB2b,
+      }),
+    })
+      .then((res) => {
         if (cancelled) return;
         if (!res.ok || !res.data) {
           setQuote(null);
@@ -78,21 +80,19 @@ export default function CheckoutModal({
         }
         setQuote(res.data);
         setQuoteNote(`${res.data.tax_note} ${res.data.tax_disclaimer}`);
-      } catch {
+      })
+      .catch(() => {
         if (!cancelled) {
           setQuote(null);
           setQuoteNote("Unable to load quote right now.");
         }
-      }
-    };
-    run();
+      });
     return () => {
       cancelled = true;
     };
   }, [open, plan, country, seats, cycle, platform, taxId, isB2b]);
 
   if (!open || !plan) return null;
-
   const countryMeta = countries.find((c) => c.country_code === country);
 
   const handleSubmit = async (e) => {
@@ -125,6 +125,7 @@ export default function CheckoutModal({
         return;
       }
       setReceipt(res.data);
+      if (onSubscribed) onSubscribed(res.data);
     } catch (err) {
       setError(`Network error: ${err.message || err}`);
     } finally {
@@ -157,9 +158,7 @@ export default function CheckoutModal({
           <div>
             <h2 id="checkout-title">Subscribe — {plan.name}</h2>
             <p className="muted">
-              {plan.unit_monthly_minor === 0
-                ? "Instant activation synced with Admin Console — zero card required."
-                : "Server-verified pricing & country tax. No raw card numbers collected here."}
+              Signed in as {user?.display_name || user?.email}. Server-verified pricing &amp; tax.
             </p>
           </div>
           <button type="button" className="btn-chip" onClick={onClose} aria-label="Close checkout">
@@ -206,19 +205,19 @@ export default function CheckoutModal({
 
             <div className="form-row-2">
               <div className="field">
-                <label htmlFor="co-email">Billing / Admin Email</label>
+                <label htmlFor="co-email">Billing Email</label>
                 <input
                   id="co-email"
                   type="email"
                   required
                   maxLength={160}
-                  placeholder="admin@company.com"
+                  placeholder="billing@company.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                 />
               </div>
               <div className="field">
-                <label htmlFor="co-platform">Platform</label>
+                <label htmlFor="co-platform">Platform Entitlement</label>
                 <select
                   id="co-platform"
                   value={platform}
@@ -344,14 +343,13 @@ export default function CheckoutModal({
                 onChange={(e) => setTerms(e.target.checked)}
               />
               <span>
-                I agree to the terms &amp; privacy notice. I understand no card numbers are
-                collected in this form.
+                I agree to the terms &amp; privacy notice. Zero raw card numbers are collected here.
               </span>
             </label>
 
             <div className="modal-actions">
               <span className="badge-glow">
-                {paymentsEnabled ? "Stripe Confirmation Required" : "PCI-Safe Invoice Sync"}
+                {paymentsEnabled ? "Stripe Confirmation Required" : "PCI-Safe Invoice Checkout"}
               </span>
               <button type="submit" className="btn btn-primary" disabled={submitting}>
                 {submitting ? "Submitting…" : "Confirm Subscription"}
@@ -361,9 +359,9 @@ export default function CheckoutModal({
         ) : (
           <div className="receipt-box" aria-live="polite">
             <div className="inline-alert inline-ok">
-              {receipt.mode === "activated_free"
-                ? "Free tier activated and synced live with Admin Console!"
-                : "Subscription & payment request recorded and synced live with Admin Console (pending confirmation)."}
+              {receipt.download_ready
+                ? "Subscription activated! Your OS software download is unlocked in My Account."
+                : "Subscription request submitted! Downloads unlock automatically once payment is confirmed."}
             </div>
             <div className="receipt-grid">
               {[
@@ -402,10 +400,10 @@ export default function CheckoutModal({
               <pre className="terminal-body">{receipt.install_command}</pre>
             </div>
             <div className="modal-actions">
-              <a href="/admin" className="btn btn-ghost btn-sm">
-                Verify in Admin Console
+              <a href="#account" className="btn btn-primary" onClick={onClose}>
+                {receipt.download_ready ? "Download Software Now" : "View Subscription Status"}
               </a>
-              <button type="button" className="btn btn-primary btn-sm" onClick={onClose}>
+              <button type="button" className="btn btn-outline btn-sm" onClick={onClose}>
                 Done
               </button>
             </div>

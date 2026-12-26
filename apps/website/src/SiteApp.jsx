@@ -1,19 +1,31 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { apiRequest } from "./shared/api.js";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { apiRequest, setUserCsrfToken } from "./shared/api.js";
+import { detectClientDevice } from "./shared/device.js";
+import AccountDownloadsPanel from "./components/AccountDownloadsPanel.jsx";
 import CheckoutModal from "./components/CheckoutModal.jsx";
 import FeaturesSection from "./components/FeaturesSection.jsx";
 import HeroDemo from "./components/HeroDemo.jsx";
 import MetricsStrip from "./components/MetricsStrip.jsx";
 import PlatformSwitcher from "./components/PlatformSwitcher.jsx";
 import PricingSection from "./components/PricingSection.jsx";
+import UserAuthModal from "./components/UserAuthModal.jsx";
 
 export default function SiteApp() {
+  const device = useMemo(() => detectClientDevice(), []);
   const [scrolled, setScrolled] = useState(false);
   const [catalog, setCatalog] = useState(null);
   const [catalogErr, setCatalogErr] = useState("");
   const [activeCountry, setActiveCountry] = useState("US");
   const [activeCycle, setActiveCycle] = useState("monthly");
-  const [activePlatform, setActivePlatform] = useState("macos");
+  const [activePlatform, setActivePlatform] = useState(device.os);
+
+  const [user, setUser] = useState(null);
+  const [entitlement, setEntitlement] = useState(null);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authModalMode, setAuthModalMode] = useState("login");
+  const [authReason, setAuthReason] = useState("");
+  const [pendingPlanId, setPendingPlanId] = useState(null);
+
   const [checkoutPlanId, setCheckoutPlanId] = useState(null);
   const lastTriggerRef = useRef(null);
 
@@ -31,9 +43,26 @@ export default function SiteApp() {
     }
   }, []);
 
+  const refreshAccount = useCallback(async () => {
+    try {
+      const res = await apiRequest("/api/v1/public/auth/me");
+      if (res.ok && res.data?.user) {
+        setUserCsrfToken(res.data.csrf_token || "");
+        setUser(res.data.user);
+        setEntitlement(res.data.entitlement || null);
+      } else {
+        setUser(null);
+        setEntitlement(null);
+      }
+    } catch {
+      // stay signed out
+    }
+  }, []);
+
   useEffect(() => {
     loadCatalog("US");
-  }, [loadCatalog]);
+    refreshAccount();
+  }, [loadCatalog, refreshAccount]);
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 12);
@@ -62,11 +91,39 @@ export default function SiteApp() {
     );
     nodes.forEach((n) => obs.observe(n));
     return () => obs.disconnect();
-  }, [catalog]);
+  }, [catalog, user]);
 
-  const openCheckout = (planId, triggerEl) => {
+  // Require sign-in BEFORE initiating any subscription
+  const requestSubscribe = (planId, triggerEl) => {
     lastTriggerRef.current = triggerEl || document.activeElement;
+    if (!user) {
+      setPendingPlanId(planId);
+      setAuthModalMode("login");
+      setAuthReason("Please sign in or create an account before starting your subscription.");
+      setAuthModalOpen(true);
+      return;
+    }
     setCheckoutPlanId(planId);
+  };
+
+  const handleAuthenticated = async (signedInUser) => {
+    setUser(signedInUser);
+    setAuthModalOpen(false);
+    setAuthReason("");
+    await refreshAccount();
+    if (pendingPlanId) {
+      const next = pendingPlanId;
+      setPendingPlanId(null);
+      setCheckoutPlanId(next);
+    }
+  };
+
+  const handleSignOut = async () => {
+    await apiRequest("/api/v1/public/auth/logout", { method: "POST" }).catch(() => {});
+    setUserCsrfToken("");
+    setUser(null);
+    setEntitlement(null);
+    setCheckoutPlanId(null);
   };
 
   const closeCheckout = () => {
@@ -98,7 +155,7 @@ export default function SiteApp() {
             </span>
             <span className="brand-text">
               <strong>Code Sarathi</strong>
-              <small>AI Staff Engineer</small>
+              <small>Autonomous Code Reviewer</small>
             </span>
           </a>
           <nav className="site-nav" aria-label="Primary navigation">
@@ -106,17 +163,46 @@ export default function SiteApp() {
             <a href="#platforms">macOS &amp; Windows</a>
             <a href="#pricing">Pricing</a>
             <a href="#security">Security</a>
+            {user ? <a href="#account">Downloads</a> : null}
           </nav>
           <div className="header-cta">
-            <a href="/" className="btn btn-ghost btn-sm">
-              Launch Studio
-            </a>
-            <a href="/admin" className="btn btn-ghost btn-sm">
-              Admin
-            </a>
-            <a href="#pricing" className="btn btn-primary btn-sm">
-              Get Started
-            </a>
+            {user ? (
+              <>
+                <a href="#account" className="btn btn-ghost btn-sm">
+                  {user.display_name}
+                </a>
+                <button type="button" className="btn btn-outline btn-sm" onClick={handleSignOut}>
+                  Sign Out
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => {
+                    setPendingPlanId(null);
+                    setAuthModalMode("login");
+                    setAuthReason("");
+                    setAuthModalOpen(true);
+                  }}
+                >
+                  Sign In
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => {
+                    setPendingPlanId(null);
+                    setAuthModalMode("register");
+                    setAuthReason("");
+                    setAuthModalOpen(true);
+                  }}
+                >
+                  Create Account
+                </button>
+              </>
+            )}
           </div>
         </div>
       </header>
@@ -127,7 +213,7 @@ export default function SiteApp() {
             <div className="hero-copy reveal is-visible">
               <div className="eyebrow">
                 <span className="pulse-dot" aria-hidden="true" />
-                Zero Per-Review Fees • macOS &amp; Windows Ready • Live Admin Sync
+                {device.hint} • Zero Per-Review Fees
               </div>
               <h1 className="hero-title">
                 Ship cleaner code with an <span className="gradient-text">AI Staff Engineer</span>{" "}
@@ -135,21 +221,21 @@ export default function SiteApp() {
               </h1>
               <p className="hero-lead">
                 Catch bugs, AI slop, secret leaks, and MCP vulnerabilities{" "}
-                <strong>before you even push</strong>. Cross-model inversion stops echo-chamber
-                reviews, while country-accurate billing syncs live with your Admin Console.
+                <strong>before you push</strong>. Sign in, subscribe in your local currency &amp;
+                tax regime, and download Code Sarathi built for your device.
               </p>
               <div className="hero-actions">
                 <a href="#pricing" className="btn btn-primary btn-lg">
-                  Choose Your Plan
+                  View Plans &amp; Subscribe
                 </a>
                 <a href="#platforms" className="btn btn-outline btn-lg">
-                  Explore macOS &amp; Windows
+                  Explore {device.os === "windows" ? "Windows" : "macOS"} &amp; Desktop
                 </a>
               </div>
               <div className="trust-row" aria-label="Key platform assurances">
                 <span className="trust-chip">Pre-LLM DLP (15+ Secrets)</span>
                 <span className="trust-chip">AST-Verified Fixes</span>
-                <span className="trust-chip">Zero Card Numbers Stored</span>
+                <span className="trust-chip">SHA-256 Verified Downloads</span>
               </div>
             </div>
             <HeroDemo />
@@ -157,13 +243,23 @@ export default function SiteApp() {
           <MetricsStrip />
         </section>
 
+        <AccountDownloadsPanel
+          user={user}
+          entitlement={entitlement}
+          device={device}
+          onRefresh={refreshAccount}
+          onChoosePlan={() => {
+            document.getElementById("pricing")?.scrollIntoView({ behavior: "smooth" });
+          }}
+        />
+
         <FeaturesSection features={catalog?.features || []} />
 
         <PlatformSwitcher
           platforms={catalog?.platforms || []}
           activePlatform={activePlatform}
           onSelectPlatform={setActivePlatform}
-          onSubscribe={openCheckout}
+          onSubscribe={requestSubscribe}
         />
 
         <PricingSection
@@ -174,7 +270,7 @@ export default function SiteApp() {
           onCountryChange={loadCatalog}
           onCycleChange={setActiveCycle}
           onPlatformChange={setActivePlatform}
-          onSelectPlan={openCheckout}
+          onSelectPlan={requestSubscribe}
           error={catalogErr}
         />
 
@@ -182,27 +278,24 @@ export default function SiteApp() {
           <div className="container">
             <div className="trust-grid reveal">
               <div className="trust-card">
-                <h3>PCI-Safe Billing Sync</h3>
+                <h3>Subscription-Gated Access</h3>
                 <p>
-                  Zero card numbers, CVVs, or PANs ever touch our servers. Checkout submits
-                  authoritative server-priced records straight into the Role.ADMIN console; paid
-                  plans stay pending until verified by invoice or Stripe HMAC webhook.
+                  Every customer signs in before subscribing. Desktop downloads unlock only for
+                  verified active subscriptions matching your licensed OS (`macOS` or `Windows`).
                 </p>
               </div>
               <div className="trust-card">
                 <h3>Pre-LLM Secret Redaction</h3>
                 <p>
-                  15+ secret classes (API keys, private keys, JWTs, connection strings) plus custom{" "}
-                  <code>PROPRIETARY_BEGIN..END</code> blocks are masked locally before leaving macOS
-                  or Windows.
+                  15+ secret classes plus custom <code>PROPRIETARY_BEGIN..END</code> blocks are
+                  masked locally before leaving your workstation.
                 </p>
               </div>
               <div className="trust-card">
-                <h3>Strict Zero-Trust &amp; GDPR</h3>
+                <h3>Zero-Trust &amp; PCI-Safe</h3>
                 <p>
-                  Strict CSP (zero external CDNs, zero inline scripts), IAP JWT verification,
-                  HMAC-pseudonymized telemetry, and GDPR Art. 15/17/20 export &amp; erasure built
-                  into every deployment.
+                  Zero raw card numbers stored, PBKDF2-SHA256 salted password hashes, strict CSP
+                  with zero external CDNs, and GDPR Art. 15/17/20 privacy controls.
                 </p>
               </div>
             </div>
@@ -216,22 +309,38 @@ export default function SiteApp() {
             <strong>Code Sarathi</strong> — Autonomous Code Review &amp; Developer Growth Platform
           </p>
           <div className="footer-links">
-            <a href="/">Review Studio</a>
-            <a href="/admin">Admin Console</a>
+            <a href="#features">Features</a>
+            <a href="#platforms">macOS &amp; Windows</a>
             <a href="#pricing">Pricing &amp; Taxes</a>
+            <a href="#security">Security</a>
           </div>
         </div>
       </footer>
 
+      <UserAuthModal
+        open={authModalOpen}
+        initialMode={authModalMode}
+        reasonText={authReason}
+        onClose={() => {
+          setAuthModalOpen(false);
+          setPendingPlanId(null);
+        }}
+        onAuthenticated={handleAuthenticated}
+      />
+
       <CheckoutModal
         open={Boolean(selectedPlan)}
         plan={selectedPlan}
+        user={user}
         countries={catalog?.countries || []}
         defaultCountry={activeCountry}
         defaultPlatform={activePlatform}
         defaultCycle={activeCycle}
         paymentsEnabled={Boolean(catalog?.payments_enabled)}
         onClose={closeCheckout}
+        onSubscribed={() => {
+          refreshAccount();
+        }}
       />
     </>
   );

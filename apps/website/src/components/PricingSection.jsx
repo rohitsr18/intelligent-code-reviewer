@@ -30,7 +30,7 @@ export default function PricingSection({
           <h2>Local currency. Country taxes. Live admin sync.</h2>
           <p>
             No per-file surprise bills. Pick your country and billing cycle — prices and indirect
-            taxes calculate on the server and sync directly with <code>/admin</code>.
+            taxes calculate authoritatively on the server.
           </p>
         </div>
 

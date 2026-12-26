@@ -165,7 +165,13 @@ Python, JavaScript, TypeScript, Go, Rust, Java, C++, C, C#, Kotlin, Swift, PHP, 
 | `GET` | `/api/v1/admin/audit-logs` | View bounded admin operations audit trail (admin only). |
 | `GET` | `/api/v1/public/catalog` | Return localized plans, macOS/Windows platform metadata, features, and country taxes for `/site`. |
 | `POST` | `/api/v1/public/quote` | Calculate authoritative server-side plan, annual discount, currency, and tax quote for `/site`. |
-| `POST` | `/api/v1/public/subscribe` | Submit a PCI-safe, idempotent subscription request synced live with `/admin` (no raw card numbers). |
+| `POST` | `/api/v1/public/auth/register` | Create a customer account (email or phone, PBKDF2-SHA256) and start an isolated `cs_user_session` cookie. |
+| `POST` | `/api/v1/public/auth/login` | Sign in to customer account via email or phone number with lockout protection. |
+| `POST` | `/api/v1/public/auth/logout` | Revoke customer session token and clear cookie. |
+| `GET` | `/api/v1/public/auth/me` | Return current customer profile, CSRF token, and subscription entitlements. |
+| `GET` | `/api/v1/public/account/entitlement` | Return signed-in customer's own subscriptions and eligible OS download platforms. |
+| `POST` | `/api/v1/public/subscribe` | Submit a PCI-safe, idempotent subscription request (requires signed-in customer + CSRF; synced live with `/admin`). |
+| `GET` | `/api/v1/public/downloads/{platform}` | Download SHA-256-checksummed `macos` or `windows` bootstrap launcher ZIP (requires active matching subscription). |
 | `GET` | `/health` | Service health alias (minimal disclosure). |
 | `GET` | `/health/live` | Liveness probe. |
 | `GET` | `/health/ready` | Readiness probe (version and status). |

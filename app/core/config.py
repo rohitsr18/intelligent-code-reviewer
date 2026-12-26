@@ -230,6 +230,12 @@ class Settings(BaseSettings):
     admin_session_ttl_seconds: int = Field(
         default=28_800, ge=300, le=86_400, alias="ADMIN_SESSION_TTL_SECONDS"
     )
+    user_session_ttl_seconds: int = Field(
+        default=604_800, ge=300, le=2_592_000, alias="USER_SESSION_TTL_SECONDS"
+    )
+    subscription_enforcement_enabled: bool = Field(
+        default=False, alias="SUBSCRIPTION_ENFORCEMENT_ENABLED"
+    )
 
     @property
     def is_local_env(self) -> bool:

@@ -162,6 +162,22 @@ async def submit_code_for_review(
     learning_service: HistoricalLearningService = Depends(get_historical_learning_service),
     storage_service: StorageService = Depends(get_storage_service),
 ) -> ReviewSubmissionResponse:
+    # Optional commercial subscription gate (enable via SUBSCRIPTION_ENFORCEMENT_ENABLED=true)
+    if get_settings().subscription_enforcement_enabled:
+        from app.admin.models import SubscriptionStatus
+        from app.admin.store import get_admin_store
+
+        has_active_sub = any(
+            s.status == SubscriptionStatus.ACTIVE
+            and (s.owner_user_id == user.user_id or s.org_id == user.user_id)
+            for s in get_admin_store().list_subscriptions()
+        )
+        if not has_active_sub:
+            raise HTTPException(
+                status_code=status.HTTP_402_PAYMENT_REQUIRED,
+                detail="An active subscription is required to use the Code Reviewer.",
+            )
+
     # Payload size and line limit checks
     enforce_code_payload_limits(submission.code)
 

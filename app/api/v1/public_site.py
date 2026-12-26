@@ -1,17 +1,21 @@
-"""Public product website & checkout API strictly synced with AdminOperationsStore.
+"""Public product website, customer auth, subscription gating & OS-specific download API.
 
-Pricing, discounts, currency, and taxes are ALWAYS calculated authoritatively on the server.
-Zero raw card numbers (PANs) or CVVs are ever accepted; paid orders stay pending/trialing
-until confirmed by an admin invoice payment or a verified Stripe HMAC webhook.
+Security guarantees:
+- Customer sessions (`cs_user_session`, `X-User-CSRF`) are strictly isolated from admin auth.
+- `POST /api/v1/public/subscribe` REQUIRES a signed-in customer (`401` otherwise).
+- Pricing, discounts, currency, and taxes are ALWAYS computed server-side.
+- `GET /api/v1/public/downloads/{platform}` strictly requires an ACTIVE subscription owned by
+  the signed-in customer matching the requested OS (`402` unpaid, `403` wrong OS).
 """
 
+import hmac
 import logging
 import re
 import threading
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, Header, Query, Response, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, Field, field_validator
 
 from app.admin.alerts import AlertEngine, get_alert_engine
@@ -20,25 +24,38 @@ from app.admin.catalog import (
     build_public_catalog,
     build_public_quote,
 )
+from app.admin.downloads import build_platform_package
 from app.admin.models import (
     PaymentCreateRequest,
     PaymentStatus,
     SubscriptionCreateRequest,
+    SubscriptionRecord,
     SubscriptionStatus,
     _reject_raw_pan,
 )
 from app.admin.store import AdminOperationsStore, get_admin_store
 from app.admin.tax import normalize_country_code, validate_tax_id
+from app.admin.user_auth import (
+    USER_CSRF_HEADER,
+    USER_SESSION_COOKIE,
+    CustomerAuthError,
+    CustomerAuthStore,
+    CustomerLoginRequest,
+    CustomerPublic,
+    CustomerRegisterRequest,
+    allowed_download_platforms,
+    get_customer_auth_store,
+)
 from app.core.config import get_settings
 from app.core.rate_limiter import check_api_rate_limit
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/public", tags=["Public Website & Checkout"])
+router = APIRouter(prefix="/public", tags=["Public Website, Auth & Checkout"])
 
 _EMAIL_SAFE_RE = re.compile(r"^[^@\s\r\n]{1,64}@[^@\s\r\n]+\.[^@\s\r\n]{2,}$")
 _IDEM_KEY_SAFE_RE = re.compile(r"^[A-Za-z0-9._:-]{8,128}$")
+_MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
-# Bounded in-memory idempotency cache to prevent accidental double-click duplicates
 _idem_lock = threading.Lock()
 _idem_results: Dict[str, Dict[str, Any]] = {}
 _MAX_IDEM_KEYS = 2000
@@ -56,6 +73,98 @@ def _mask_email(raw_email: str) -> str:
 def _set_no_store(response: Response) -> None:
     response.headers["Cache-Control"] = "no-store"
     response.headers["Pragma"] = "no-cache"
+
+
+def _set_user_cookie(response: Response, raw_token: str) -> None:
+    cfg = get_settings()
+    response.set_cookie(
+        key=USER_SESSION_COOKIE,
+        value=raw_token,
+        max_age=cfg.user_session_ttl_seconds,
+        httponly=True,
+        samesite="strict",
+        secure=cfg.is_production,
+        path="/",
+    )
+
+
+def _extract_bearer(request: Request) -> str:
+    hdr = request.headers.get("authorization", "")
+    if hdr.lower().startswith("bearer "):
+        return hdr[7:].strip()
+    return ""
+
+
+async def require_customer_user(request: Request) -> CustomerPublic:
+    """Validates isolated customer session cookie (+ CSRF on mutations) or Bearer token."""
+    store = get_customer_auth_store()
+    bearer = _extract_bearer(request)
+    if bearer:
+        sess = store.get_session(bearer)
+        if sess is None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Please sign in to continue.",
+            )
+        return sess[0]
+
+    cookie_tok = request.cookies.get(USER_SESSION_COOKIE, "")
+    if not cookie_tok:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Sign in required before subscribing or downloading.",
+        )
+    sess = store.get_session(cookie_tok)
+    if sess is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Session expired or revoked. Please sign in again.",
+        )
+    user, csrf = sess
+    if request.method.upper() in _MUTATING_METHODS:
+        provided = request.headers.get(USER_CSRF_HEADER, "")
+        if not provided or not hmac.compare_digest(csrf, provided):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Missing or invalid CSRF token.",
+            )
+    return user
+
+
+def _build_entitlement(user_id: str, store: AdminOperationsStore) -> Dict[str, Any]:
+    mine: List[SubscriptionRecord] = [
+        s for s in store.list_subscriptions() if s.owner_user_id == user_id
+    ]
+    active = [s for s in mine if s.status == SubscriptionStatus.ACTIVE]
+    allowed_set = set()
+    for sub in active:
+        allowed_set.update(allowed_download_platforms(sub.platform))
+    return {
+        "has_active_subscription": bool(active),
+        "allowed_platforms": sorted(allowed_set),
+        "subscriptions": [
+            {
+                "subscription_id": s.subscription_id,
+                "org_id": s.org_id,
+                "org_name": s.org_name,
+                "plan_tier": s.plan_tier,
+                "platform": s.platform,
+                "billing_cycle": s.billing_cycle,
+                "status": s.status.value,
+                "country_code": s.country_code,
+                "currency": s.currency,
+                "minor_unit_exponent": s.minor_unit_exponent,
+                "total_with_tax_minor": s.total_with_tax_minor,
+                "seats": s.seats,
+                "allowed_downloads": (
+                    allowed_download_platforms(s.platform)
+                    if s.status == SubscriptionStatus.ACTIVE
+                    else []
+                ),
+            }
+            for s in mine
+        ],
+    }
 
 
 class PublicQuoteRequest(BaseModel):
@@ -128,12 +237,11 @@ async def get_public_catalog(
     response: Response,
     country: str = Query(default="US", min_length=2, max_length=2),
 ) -> Dict[str, Any]:
-    """Returns localized plans, macOS/Windows platform metadata, features, and country taxes."""
+    """Returns localized plans, macOS/Windows metadata, features, and country taxes."""
     response.headers["Cache-Control"] = "public, max-age=60"
-    settings = get_settings()
     return build_public_catalog(
         country_code=country,
-        payments_enabled=settings.payments_enabled,
+        payments_enabled=get_settings().payments_enabled,
     )
 
 
@@ -158,6 +266,83 @@ async def get_public_quote(
 
 
 @router.post(
+    "/auth/register",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(check_api_rate_limit)],
+)
+async def customer_register(
+    req: CustomerRegisterRequest,
+    response: Response,
+    auth_store: CustomerAuthStore = Depends(get_customer_auth_store),
+) -> Dict[str, Any]:
+    _set_no_store(response)
+    try:
+        raw_token, csrf_token, user = auth_store.register(req)
+    except CustomerAuthError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    _set_user_cookie(response, raw_token)
+    return {"user": user.model_dump(mode="json"), "csrf_token": csrf_token}
+
+
+@router.post("/auth/login", dependencies=[Depends(check_api_rate_limit)])
+async def customer_login(
+    req: CustomerLoginRequest,
+    response: Response,
+    auth_store: CustomerAuthStore = Depends(get_customer_auth_store),
+) -> Dict[str, Any]:
+    _set_no_store(response)
+    try:
+        raw_token, csrf_token, user = auth_store.authenticate(req.identifier, req.password)
+    except CustomerAuthError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    _set_user_cookie(response, raw_token)
+    return {"user": user.model_dump(mode="json"), "csrf_token": csrf_token}
+
+
+@router.post("/auth/logout", dependencies=[Depends(check_api_rate_limit)])
+async def customer_logout(
+    request: Request,
+    response: Response,
+    auth_store: CustomerAuthStore = Depends(get_customer_auth_store),
+) -> Dict[str, str]:
+    _set_no_store(response)
+    tok = request.cookies.get(USER_SESSION_COOKIE, "") or _extract_bearer(request)
+    if tok:
+        auth_store.revoke_session(tok)
+    response.delete_cookie(key=USER_SESSION_COOKIE, path="/")
+    return {"status": "signed_out"}
+
+
+@router.get("/auth/me", dependencies=[Depends(check_api_rate_limit)])
+async def customer_me(
+    request: Request,
+    response: Response,
+    user: CustomerPublic = Depends(require_customer_user),
+    auth_store: CustomerAuthStore = Depends(get_customer_auth_store),
+    ops_store: AdminOperationsStore = Depends(get_admin_store),
+) -> Dict[str, Any]:
+    _set_no_store(response)
+    tok = request.cookies.get(USER_SESSION_COOKIE, "") or _extract_bearer(request)
+    sess = auth_store.get_session(tok)
+    csrf = sess[1] if sess else None
+    return {
+        "user": user.model_dump(mode="json"),
+        "csrf_token": csrf,
+        "entitlement": _build_entitlement(user.user_id, ops_store),
+    }
+
+
+@router.get("/account/entitlement", dependencies=[Depends(check_api_rate_limit)])
+async def account_entitlement(
+    response: Response,
+    user: CustomerPublic = Depends(require_customer_user),
+    ops_store: AdminOperationsStore = Depends(get_admin_store),
+) -> Dict[str, Any]:
+    _set_no_store(response)
+    return _build_entitlement(user.user_id, ops_store)
+
+
+@router.post(
     "/subscribe",
     status_code=status.HTTP_201_CREATED,
     dependencies=[Depends(check_api_rate_limit)],
@@ -166,16 +351,17 @@ async def submit_public_subscription(
     req: PublicSubscribeRequest,
     response: Response,
     idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
+    user: CustomerPublic = Depends(require_customer_user),
     store: AdminOperationsStore = Depends(get_admin_store),
     alerts: AlertEngine = Depends(get_alert_engine),
 ) -> Dict[str, Any]:
-    """Creates a PCI-safe subscription & payment record synced directly into Admin Console."""
+    """Creates a PCI-safe subscription owned by the signed-in customer, synced to /admin."""
     _set_no_store(response)
     safe_idem: Optional[str] = None
     if idempotency_key:
         cand = idempotency_key.strip()
         if _IDEM_KEY_SAFE_RE.fullmatch(cand):
-            safe_idem = f"{req.org_id}:{cand}"
+            safe_idem = f"{user.user_id}:{req.org_id}:{cand}"
             with _idem_lock:
                 cached = _idem_results.get(safe_idem)
                 if cached is not None:
@@ -209,52 +395,53 @@ async def submit_public_subscription(
             else f"Invoice Request ({PLATFORM_CATALOG[req.platform]['name']})"
         )
     )
-
-    # Store monthly equivalent subtotal in MRR when annual, while recording full cycle invoice below
     monthly_equiv_subtotal = (
         round(quote["subtotal_minor"] / 12)
         if req.billing_cycle == "annual"
         else quote["subtotal_minor"]
     )
 
-    sub_req = SubscriptionCreateRequest(
-        org_id=req.org_id,
-        org_name=req.org_name,
-        plan_tier=req.plan_tier,
-        status=sub_status,
-        country_code=quote["country_code"],
-        monthly_amount_cents=monthly_equiv_subtotal,
-        currency=quote["currency"],
-        customer_tax_id=req.customer_tax_id,
-        is_b2b=req.is_b2b,
-        seats=quote["seats"],
-        provider=provider,
-        platform=req.platform,
-        billing_cycle=req.billing_cycle,
-        masked_payment_method=payment_label[:64],
-        current_period_end=datetime.now(timezone.utc) + timedelta(days=period_days),
-    )
     sub_rec = store.create_subscription(
-        sub_req, seller_country_code=settings.billing_seller_country
+        SubscriptionCreateRequest(
+            org_id=req.org_id,
+            org_name=req.org_name,
+            plan_tier=req.plan_tier,
+            status=sub_status,
+            country_code=quote["country_code"],
+            monthly_amount_cents=monthly_equiv_subtotal,
+            currency=quote["currency"],
+            customer_tax_id=req.customer_tax_id,
+            is_b2b=req.is_b2b,
+            seats=quote["seats"],
+            provider=provider,
+            platform=req.platform,
+            billing_cycle=req.billing_cycle,
+            owner_user_id=user.user_id,
+            masked_payment_method=payment_label[:64],
+            current_period_end=datetime.now(timezone.utc) + timedelta(days=period_days),
+        ),
+        seller_country_code=settings.billing_seller_country,
     )
 
-    pay_req = PaymentCreateRequest(
-        subscription_id=sub_rec.subscription_id,
-        org_id=req.org_id,
-        country_code=quote["country_code"],
-        amount_cents=quote["subtotal_minor"],
-        currency=quote["currency"],
-        customer_tax_id=req.customer_tax_id,
-        is_b2b=req.is_b2b,
-        status=pay_status,
-        provider=provider,
-        external_event_id=f"web-{safe_idem}" if safe_idem else None,
-        masked_payment_method=payment_label[:64],
+    pay_rec, _ = store.record_payment(
+        PaymentCreateRequest(
+            subscription_id=sub_rec.subscription_id,
+            org_id=req.org_id,
+            country_code=quote["country_code"],
+            amount_cents=quote["subtotal_minor"],
+            currency=quote["currency"],
+            customer_tax_id=req.customer_tax_id,
+            is_b2b=req.is_b2b,
+            status=pay_status,
+            provider=provider,
+            external_event_id=f"web-{safe_idem}" if safe_idem else None,
+            masked_payment_method=payment_label[:64],
+        ),
+        seller_country_code=settings.billing_seller_country,
     )
-    pay_rec, _ = store.record_payment(pay_req, seller_country_code=settings.billing_seller_country)
 
     store.record_audit(
-        actor_user_id="public-website",
+        actor_user_id=user.user_id,
         actor_email=masked_email,
         action="website_subscription_requested",
         target=(
@@ -262,15 +449,6 @@ async def submit_public_subscription(
             f"{quote['billing_cycle']}:{quote['country_code']}:{quote['currency']}:"
             f"{quote['total_minor']}"
         ),
-    )
-    logger.info(
-        "AUDIT website_subscription sub=%s pay=%s tier=%s platform=%s country=%s currency=%s",
-        sub_rec.subscription_id,
-        pay_rec.payment_id,
-        req.plan_tier,
-        req.platform,
-        quote["country_code"],
-        quote["currency"],
     )
     await alerts.evaluate_all(store=store)
 
@@ -281,6 +459,8 @@ async def submit_public_subscription(
         "payment_id": pay_rec.payment_id,
         "subscription_status": sub_rec.status.value,
         "payment_status": pay_rec.status.value,
+        "download_ready": is_free,
+        "allowed_downloads": allowed_download_platforms(sub_rec.platform) if is_free else [],
         "mode": (
             "activated_free"
             if is_free
@@ -311,11 +491,62 @@ async def submit_public_subscription(
         "tax_disclaimer": quote["tax_disclaimer"],
         "fx_disclaimer": quote["fx_disclaimer"],
     }
-
     if safe_idem:
         with _idem_lock:
             if len(_idem_results) >= _MAX_IDEM_KEYS:
                 _idem_results.clear()
             _idem_results[safe_idem] = confirmation
-
     return confirmation
+
+
+@router.get("/downloads/{platform}", dependencies=[Depends(check_api_rate_limit)])
+async def download_platform_software(
+    platform: str,
+    user: CustomerPublic = Depends(require_customer_user),
+    store: AdminOperationsStore = Depends(get_admin_store),
+) -> Response:
+    """Serves OS-specific bootstrap ZIP ONLY to authenticated users with an ACTIVE subscription."""
+    plat = platform.strip().lower()
+    if plat not in ("macos", "windows"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Platform must be 'macos' or 'windows'.",
+        )
+
+    mine = [s for s in store.list_subscriptions() if s.owner_user_id == user.user_id]
+    active = [s for s in mine if s.status == SubscriptionStatus.ACTIVE]
+    if not active:
+        raise HTTPException(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+            detail="An active subscription is required to download Code Sarathi.",
+        )
+
+    matching = next((s for s in active if plat in allowed_download_platforms(s.platform)), None)
+    if matching is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Your active subscription does not include {plat} downloads.",
+        )
+
+    zip_bytes, filename, sha256_hex = build_platform_package(
+        platform=plat,
+        app_version=get_settings().app_version,
+        subscription_id=matching.subscription_id,
+        plan_tier=matching.plan_tier,
+    )
+    store.record_audit(
+        actor_user_id=user.user_id,
+        actor_email=user.email or user.phone_masked or user.user_id,
+        action="software_downloaded",
+        target=f"{matching.subscription_id}:{plat}:{sha256_hex[:12]}",
+    )
+    return Response(
+        content=zip_bytes,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "X-Content-SHA256": sha256_hex,
+            "Cache-Control": "no-store",
+            "Pragma": "no-cache",
+        },
+    )

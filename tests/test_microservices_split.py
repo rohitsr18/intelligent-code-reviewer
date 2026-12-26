@@ -133,6 +133,19 @@ async def test_13_service_mesh_isolation_auth_and_live_sync(monkeypatch):
             )
             assert r_q.status_code == 200 and r_q.json()["effective_tax_rate_bps"] == 1800
 
+            # Sign up customer first before subscribing (strict sign-in gate)
+            r_reg = await gw.post(
+                "/api/v1/public/auth/register",
+                json={
+                    "display_name": "Mesh Buyer",
+                    "email": "ops@meshwin.in",
+                    "password": "MeshBuyer!Pass123",
+                    "accepted_terms": True,
+                },
+            )
+            assert r_reg.status_code == 201
+            u_csrf = r_reg.json()["csrf_token"]
+
             # Subscribe via gateway -> public-site -> billing-tax (+ monitoring-alerts)
             r_sub = await gw.post(
                 "/api/v1/public/subscribe",
@@ -147,7 +160,7 @@ async def test_13_service_mesh_isolation_auth_and_live_sync(monkeypatch):
                     "platform": "windows",
                     "accepted_terms": True,
                 },
-                headers={"Idempotency-Key": "mesh-idem-win-001"},
+                headers={"Idempotency-Key": "mesh-idem-win-001", "X-User-CSRF": u_csrf},
             )
             assert r_sub.status_code == 201
             sub_id = r_sub.json()["subscription_id"]
@@ -247,6 +260,16 @@ async def test_13_service_mesh_isolation_auth_and_live_sync(monkeypatch):
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=iso_site), base_url="http://public-site.internal"
         ) as sc:
+            r_iso_reg = await sc.post(
+                "/api/v1/public/auth/register",
+                json={
+                    "display_name": "Iso Mac",
+                    "email": "iso@mac.dev",
+                    "password": "IsoMac!Password123",
+                    "accepted_terms": True,
+                },
+            )
+            assert r_iso_reg.status_code == 201
             r_iso = await sc.post(
                 "/api/v1/public/subscribe",
                 json={
@@ -260,6 +283,7 @@ async def test_13_service_mesh_isolation_auth_and_live_sync(monkeypatch):
                     "platform": "macos",
                     "accepted_terms": True,
                 },
+                headers={"X-User-CSRF": r_iso_reg.json()["csrf_token"]},
             )
             assert r_iso.status_code == 201 and r_iso.json()["subscription_status"] == "active"
 

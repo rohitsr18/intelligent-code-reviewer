@@ -81,6 +81,7 @@ class SubscriptionCreateRequest(BaseModel):
     provider: str = Field(default="manual", pattern=r"^(stripe|razorpay|manual)$")
     platform: str = Field(default="web", pattern=r"^(web|macos|windows|both)$")
     billing_cycle: str = Field(default="monthly", pattern=r"^(monthly|annual)$")
+    owner_user_id: Optional[str] = Field(default=None, max_length=64)
     external_subscription_id: Optional[str] = Field(default=None, max_length=128)
     masked_payment_method: Optional[str] = Field(default=None, max_length=64)
     current_period_end: Optional[datetime] = None
@@ -137,6 +138,7 @@ class SubscriptionRecord(BaseModel):
     provider: str = "manual"
     platform: str = "web"
     billing_cycle: str = "monthly"
+    owner_user_id: Optional[str] = None
     external_subscription_id: Optional[str] = None
     masked_payment_method: Optional[str] = None
     current_period_start: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
