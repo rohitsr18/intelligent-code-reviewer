@@ -217,7 +217,7 @@ export default function SubscriptionsPanel({
             onChange={(e) => setPlanTier(e.target.value)}
           >
             <option value="individual">Individual (1 user · 7-day trial)</option>
-            <option value="business">Business ($150 · 10 users incl. admin · 7-day trial)</option>
+            <option value="business">Business ($160 · 10 users incl. admin · 7-day trial)</option>
           </select>
         </div>
         <div className="field">

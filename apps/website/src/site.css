@@ -114,11 +114,30 @@ body {
   filter: drop-shadow(0 6px 14px rgba(14, 165, 233, 0.34));
 }
 .brand-name {
-  font-size: 1.08rem; letter-spacing: -0.04em; line-height: 1;
-  display: inline-flex; align-items: baseline;
+  font-size: 1.24rem; letter-spacing: -0.048em; line-height: 1;
+  display: inline-flex; align-items: baseline; gap: 0.01em;
 }
-.brand-word-code { font-weight: 500; color: var(--ink); }
-.brand-word-clap { font-weight: 800; color: var(--accent); }
+.site-footer .brand-name { font-size: 1.38rem; }
+.brand-word-code { font-weight: 600; color: #0f172a; }
+.brand-word-clap {
+  position: relative; font-weight: 800;
+  background: linear-gradient(110deg, #0d9488 0%, #0ea5e9 52%, #4f46e5 100%);
+  background-size: 170% 100%;
+  background-position: 0% 50%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  transition: background-position 0.35s var(--ease-out-expo);
+}
+.brand-word-clap::after {
+  content: ""; display: inline-block; width: 5px; height: 5px; margin-left: 2px;
+  border-radius: 999px; vertical-align: super;
+  background: linear-gradient(135deg, #2dd4bf, #4f46e5);
+  box-shadow: 0 0 8px rgba(14, 165, 233, 0.55);
+  transition: transform 0.25s var(--ease-spring);
+}
+.brand:hover .brand-word-clap { background-position: 100% 50%; }
+.brand:hover .brand-word-clap::after { transform: scale(1.35) translateY(-1px); }
 .site-nav { display: flex; flex-wrap: wrap; gap: 1.5rem; }
 .site-nav a {
   color: var(--ink-muted); text-decoration: none; font-size: 0.86rem; font-weight: 500;
@@ -621,7 +640,8 @@ select:focus, input:focus { border-color: var(--accent); outline: none; box-shad
   [class*="diff-stagger-"] { animation: none !important; opacity: 1 !important; transform: none !important; }
   .reveal { opacity: 1 !important; transform: none !important; transition: none !important; }
   .pr-body, .btn, .billing-thumb, .site-nav a::after, .plan-card, .rail-item,
-  .cap-filter-btn, .cap-progress-bar, .cap-rail-arrow { transition: none !important; }
+  .cap-filter-btn, .cap-progress-bar, .cap-rail-arrow,
+  .brand-word-clap, .brand-word-clap::after { transition: none !important; }
 }
 
 /* ============================================================================

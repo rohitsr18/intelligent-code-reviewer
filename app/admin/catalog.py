@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Dict, List, Optional, Tuple
 
+from app.admin.fx import FxSnapshot, get_effective_fx_snapshot
 from app.admin.geo import GEO_DISCLAIMER
 from app.admin.tax import COUNTRY_TAX_PROFILES, calculate_tax, get_country_tax_profile
 from app.core.pricing import (
@@ -30,10 +31,10 @@ logger = logging.getLogger(__name__)
 REGIONAL_PRICE_USD_CENTS: Dict[str, Dict[str, int]] = {}
 
 # Base monthly price per subscription unit (in USD cents) — 7-day free trial included.
-# `individual`: 1 user only. `business`: $150/mo for 10 total users (1 admin + 9 added users).
+# `individual`: 1 user only. `business`: $160/mo for 10 total users (1 admin + 9 added users).
 PLAN_BASE_PRICE_USD_CENTS: Dict[str, int] = {
-    "individual": 1900,  # $19.00 / month baseline (1 user)
-    "business": 15000,  # $150.00 / month baseline per subscription (10 users incl. admin)
+    "individual": 2400,  # $24.00 / month baseline (1 user)
+    "business": 16000,  # $160.00 / month baseline per subscription (10 users incl. admin)
 }
 
 PLAN_MIN_SEATS: Dict[str, int] = {
@@ -89,8 +90,8 @@ FX_RATES_FROM_USD: Dict[str, str] = {
 }
 
 FX_DISCLAIMER = (
-    "Local-currency plan prices use indicative baseline FX rates. "
-    "Final statutory amounts, FX rates, and taxes are confirmed on your invoice or hosted checkout."
+    "Local-currency prices convert USD baselines using live market exchange rates "
+    "(falling back to baseline FX if offline). Final statutory taxes are confirmed at checkout."
 )
 
 PLATFORM_CATALOG: Dict[str, Dict[str, Any]] = {
@@ -264,12 +265,18 @@ def compute_usd_baseline_cents(
     return PLAN_BASE_PRICE_USD_CENTS[plan_tier]
 
 
-def convert_usd_cents_to_local_minor(usd_cents: int, country_code: str) -> int:
+def convert_usd_cents_to_local_minor(
+    usd_cents: int,
+    country_code: str,
+    *,
+    fx_rates: Optional[Dict[str, str]] = None,
+) -> int:
     """Converts a USD-cent amount into the target country's ISO 4217 minor unit."""
     if usd_cents == 0:
         return 0
     profile = get_country_tax_profile(country_code)
-    fx = Decimal(FX_RATES_FROM_USD.get(profile.currency, "1.00"))
+    rate_map = fx_rates if fx_rates is not None else FX_RATES_FROM_USD
+    fx = Decimal(rate_map.get(profile.currency, FX_RATES_FROM_USD.get(profile.currency, "1.00")))
     usd_major = Decimal(usd_cents) / Decimal(100)
     local_major = usd_major * fx
     factor = Decimal(10) ** profile.minor_unit_exponent
@@ -283,6 +290,7 @@ def resolve_unit_price_with_geo_floor(
     detected_country_code: Optional[str] = None,
     geo_detected: bool = False,
     regional_overrides: Optional[Dict[str, Dict[str, int]]] = None,
+    fx_rates: Optional[Dict[str, str]] = None,
 ) -> Tuple[int, str, bool, bool]:
     """Prevents regional price bypass by charging max(billing_country, detected_geo_country).
 
@@ -293,14 +301,29 @@ def resolve_unit_price_with_geo_floor(
         plan_tier, billing_cc, regional_overrides=regional_overrides
     )
     if not geo_detected or not detected_country_code:
-        return (convert_usd_cents_to_local_minor(billing_usd, billing_cc), billing_cc, False, False)
+        return (
+            convert_usd_cents_to_local_minor(billing_usd, billing_cc, fx_rates=fx_rates),
+            billing_cc,
+            False,
+            False,
+        )
 
     det_cc = detected_country_code.strip().upper()
     mismatch = det_cc != billing_cc
     det_usd = compute_usd_baseline_cents(plan_tier, det_cc, regional_overrides=regional_overrides)
     if mismatch and det_usd > billing_usd:
-        return (convert_usd_cents_to_local_minor(det_usd, billing_cc), det_cc, True, True)
-    return (convert_usd_cents_to_local_minor(billing_usd, billing_cc), billing_cc, False, mismatch)
+        return (
+            convert_usd_cents_to_local_minor(det_usd, billing_cc, fx_rates=fx_rates),
+            det_cc,
+            True,
+            True,
+        )
+    return (
+        convert_usd_cents_to_local_minor(billing_usd, billing_cc, fx_rates=fx_rates),
+        billing_cc,
+        False,
+        mismatch,
+    )
 
 
 def compute_unit_price_minor(
@@ -308,12 +331,13 @@ def compute_unit_price_minor(
     country_code: str,
     *,
     regional_overrides: Optional[Dict[str, Dict[str, int]]] = None,
+    fx_rates: Optional[Dict[str, str]] = None,
 ) -> int:
     """Converts USD baseline monthly unit price into the country's ISO 4217 minor unit."""
     usd_cents = compute_usd_baseline_cents(
         plan_tier, country_code, regional_overrides=regional_overrides
     )
-    return convert_usd_cents_to_local_minor(usd_cents, country_code)
+    return convert_usd_cents_to_local_minor(usd_cents, country_code, fx_rates=fx_rates)
 
 
 def build_public_quote(
@@ -333,6 +357,7 @@ def build_public_quote(
     regional_overrides: Optional[Dict[str, Dict[str, int]]] = None,
     trial_eligible: bool = True,
     card_brand: Optional[str] = None,
+    fx_snapshot: Optional[FxSnapshot] = None,
 ) -> Dict[str, Any]:
     """Computes an authoritative server-side plan + anti-arbitrage floor + checkout tax quote."""
     if plan_tier not in PLAN_CATALOG:
@@ -352,6 +377,11 @@ def build_public_quote(
     )
     det_profile = get_country_tax_profile(det_cc)
 
+    snap = fx_snapshot or get_effective_fx_snapshot(FX_RATES_FROM_USD)
+    billing_profile = get_country_tax_profile(billing_cc)
+    fx_rate_used = snap.rates.get(
+        billing_profile.currency, FX_RATES_FROM_USD.get(billing_profile.currency, "1.00")
+    )
     min_seats = PLAN_MIN_SEATS[plan_tier]
     max_seats = PLAN_MAX_SEATS[plan_tier]
     safe_seats = max(min_seats, min(int(seats), max_seats))
@@ -366,6 +396,7 @@ def build_public_quote(
             detected_country_code=det_cc,
             geo_detected=geo_detected,
             regional_overrides=regional_overrides,
+            fx_rates=snap.rates,
         )
     )
 
@@ -476,6 +507,11 @@ def build_public_quote(
         "reverse_charge_applied": tax["reverse_charge_applied"],
         "tax_note": tax["tax_note"],
         "tax_disclaimer": tax["disclaimer"],
+        "fx_source": snap.source,
+        "fx_is_live": snap.is_live,
+        "fx_stale": snap.stale,
+        "fx_rate_used": fx_rate_used,
+        "fx_updated_at": snap.updated_at,
         "fx_disclaimer": FX_DISCLAIMER,
         "geo_disclaimer": GEO_DISCLAIMER,
     }
@@ -492,7 +528,9 @@ def build_public_catalog(
     regional_overrides: Optional[Dict[str, Dict[str, int]]] = None,
     trial_eligible: bool = True,
     card_brand: Optional[str] = None,
+    fx_snapshot: Optional[FxSnapshot] = None,
 ) -> Dict[str, Any]:
+    snap = fx_snapshot or get_effective_fx_snapshot(FX_RATES_FROM_USD)
     norm_cc = (country_code or "US").strip().upper()
     if norm_cc not in COUNTRY_TAX_PROFILES:
         norm_cc = "US"
@@ -507,6 +545,7 @@ def build_public_catalog(
     any_floor_applied = False
     pricing_country = norm_cc
 
+    fx_rate_used = snap.rates.get(profile.currency, FX_RATES_FROM_USD.get(profile.currency, "1.00"))
     plans_out: List[Dict[str, Any]] = []
     for tier_id, meta in PLAN_CATALOG.items():
         unit_minor, plan_pricing_cc, floored, _ = resolve_unit_price_with_geo_floor(
@@ -515,6 +554,7 @@ def build_public_catalog(
             detected_country_code=det_cc,
             geo_detected=geo_detected,
             regional_overrides=regional_overrides,
+            fx_rates=snap.rates,
         )
         if floored:
             any_floor_applied = True
@@ -572,6 +612,11 @@ def build_public_catalog(
         "checkout_mode": (
             "stripe_hosted_trial_checkout" if payments_enabled else "tokenized_trial_request"
         ),
+        "fx_source": snap.source,
+        "fx_is_live": snap.is_live,
+        "fx_stale": snap.stale,
+        "fx_rate_used": fx_rate_used,
+        "fx_updated_at": snap.updated_at,
         "fx_disclaimer": FX_DISCLAIMER,
         "geo_disclaimer": GEO_DISCLAIMER,
     }

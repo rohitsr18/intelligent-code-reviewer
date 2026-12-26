@@ -81,6 +81,13 @@ export default function PricingSection({
 
         <div className="tax-strip reveal reveal-delay-1" aria-live="polite">
           <span className="mono">{taxStripText}</span>
+          {countryMeta && countryMeta.currency !== "USD" && catalog?.fx_rate_used ? (
+            <span className="geo-tag mono">
+              {catalog.fx_is_live
+                ? `Live FX${catalog.fx_stale ? " (cached)" : ""}: 1 USD = ${Number(catalog.fx_rate_used).toFixed(2)} ${countryMeta.currency}`
+                : `Baseline FX: 1 USD = ${Number(catalog.fx_rate_used).toFixed(2)} ${countryMeta.currency}`}
+            </span>
+          ) : null}
           {detectedMeta?.detected ? (
             <span className="geo-tag">
               Detected: {detectedMeta.country_name} ({detectedMeta.country_code})
@@ -117,7 +124,7 @@ export default function PricingSection({
                 <div className="plan-meta">
                   {plan.id === "business" ? (
                     <>
-                      per subscription / month{activeCycle === "annual" ? " (billed annually)" : ""} ·
+                      per subscription / month{activeCycle === "annual" ? " (billed annually)" : ""} ·{" "}
                       {plan.total_users_per_sub || 10} users incl. admin +{" "}
                       {countryMeta?.tax_name || "tax"} ·{" "}
                       <strong>{trialDays}-day free trial</strong>

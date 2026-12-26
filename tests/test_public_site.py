@@ -20,10 +20,10 @@ from services.gateway.main import create_app as create_gateway_app
 
 
 def test_server_authoritative_pricing_and_fx_math():
-    assert compute_unit_price_minor("individual", "US") == 1900
-    assert compute_unit_price_minor("individual", "IN") == 159600
-    assert compute_unit_price_minor("individual", "JP") == 2907
-    assert compute_unit_price_minor("business", "US") == 15000
+    assert compute_unit_price_minor("individual", "US") == 2400
+    assert compute_unit_price_minor("individual", "IN") == 201600
+    assert compute_unit_price_minor("individual", "JP") == 3672
+    assert compute_unit_price_minor("business", "US") == 16000
     with pytest.raises(ValueError, match="Unsupported plan_tier"):
         compute_unit_price_minor("community_byok", "US")
     with pytest.raises(ValueError, match="Unsupported plan_tier"):
