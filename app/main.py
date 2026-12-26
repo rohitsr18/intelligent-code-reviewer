@@ -217,11 +217,19 @@ app.include_router(admin_router, prefix="/api/v1")
 app.include_router(public_site_router, prefix="/api/v1")
 
 # Static assets and Web UI
+# Static assets and Web UI (separate compiled React apps for public website and admin console)
+_REPO_ROOT = os.path.normpath(os.path.join(os.path.dirname(__file__), ".."))
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
+WEBSITE_STATIC_DIR = os.path.join(_REPO_ROOT, "services", "public_site", "static")
+ADMIN_STATIC_DIR = os.path.join(_REPO_ROOT, "services", "admin_portal", "static")
 INDEX_HTML = os.path.join(STATIC_DIR, "index.html")
-ADMIN_HTML = os.path.join(STATIC_DIR, "react-app", "admin.html")
-SITE_HTML = os.path.join(STATIC_DIR, "react-app", "site.html")
+ADMIN_HTML = os.path.join(ADMIN_STATIC_DIR, "index.html")
+SITE_HTML = os.path.join(WEBSITE_STATIC_DIR, "index.html")
 
+if os.path.exists(WEBSITE_STATIC_DIR):
+    app.mount("/static/website", StaticFiles(directory=WEBSITE_STATIC_DIR), name="website-static")
+if os.path.exists(ADMIN_STATIC_DIR):
+    app.mount("/static/admin-console", StaticFiles(directory=ADMIN_STATIC_DIR), name="admin-static")
 if os.path.exists(STATIC_DIR):
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 

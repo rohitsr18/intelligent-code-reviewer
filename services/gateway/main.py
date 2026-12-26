@@ -16,9 +16,6 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.staticfiles import StaticFiles
 
-from app.admin.monitor import PerformanceTelemetryMiddleware
-from app.api.v1.admin import router as admin_router
-from app.api.v1.public_site import router as public_site_router
 from app.auth.iap import get_current_user
 from app.auth.models import AuthenticatedUser
 from app.core.config import get_settings
@@ -38,10 +35,13 @@ from app.microservices import (
 
 logger = logging.getLogger(__name__)
 
-_STATIC_DIR = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "..", "app", "static"))
+_REPO_ROOT = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", ".."))
+_STATIC_DIR = os.path.join(_REPO_ROOT, "app", "static")
+_WEBSITE_STATIC_DIR = os.path.join(_REPO_ROOT, "services", "public_site", "static")
+_ADMIN_STATIC_DIR = os.path.join(_REPO_ROOT, "services", "admin_portal", "static")
 _INDEX_HTML = os.path.join(_STATIC_DIR, "index.html")
-_ADMIN_HTML = os.path.join(_STATIC_DIR, "react-app", "admin.html")
-_SITE_HTML = os.path.join(_STATIC_DIR, "react-app", "site.html")
+_ADMIN_HTML = os.path.join(_ADMIN_STATIC_DIR, "index.html")
+_SITE_HTML = os.path.join(_WEBSITE_STATIC_DIR, "index.html")
 
 _STATIC_ANALYSIS_PATHS = frozenset(
     {
@@ -78,6 +78,8 @@ _PASSTHROUGH_REQ_HEADERS = (
     "x-gitlab-event",
     "x-gitlab-event-uuid",
     "x-gitlab-token",
+    "stripe-signature",
+    "idempotency-key",
 )
 _PASSTHROUGH_RESP_HEADERS = (
     "content-type",
@@ -85,6 +87,8 @@ _PASSTHROUGH_RESP_HEADERS = (
     "x-degraded-services",
     "x-service-name",
     "retry-after",
+    "cache-control",
+    "pragma",
 )
 _FORBIDDEN_INCOMING_HEADERS = frozenset(
     {
@@ -101,6 +105,12 @@ def resolve_target_service(path: str, method: str) -> Optional[Tuple[str, bool]]
     """Returns (target_service_name, requires_iap_auth) for an incoming /api/v1/* path."""
     if path.startswith(_WEBHOOK_PATH_PREFIX):
         return ("integrations", False)
+    if path == "/api/v1/admin/webhooks/stripe":
+        return ("billing-tax", False)
+    if path.startswith("/api/v1/public/"):
+        return ("public-site", False)
+    if path == "/api/v1/admin" or path.startswith("/api/v1/admin/"):
+        return ("admin-portal", True)
     if path in _STATIC_ANALYSIS_PATHS:
         return ("static-analysis", True)
     if path in _ORCHESTRATOR_EXACT_PATHS or _SESSION_REVISE_RE.fullmatch(path):
@@ -143,6 +153,10 @@ async def _probe_downstream_health(registry: ServiceRegistry) -> Dict[str, str]:
         "integrations",
         "autofix",
         "tuning-adapters",
+        "billing-tax",
+        "monitoring-alerts",
+        "public-site",
+        "admin-portal",
     )
 
     async def _probe_one(name: str) -> Tuple[str, str]:
@@ -166,9 +180,6 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
         title="Code Sarathi — API Gateway & Web BFF",
         registry=reg,
     )
-    gateway_app.add_middleware(PerformanceTelemetryMiddleware)
-    gateway_app.include_router(admin_router, prefix="/api/v1")
-    gateway_app.include_router(public_site_router, prefix="/api/v1")
 
     # Apply strict CORS policy at the single public boundary
     settings = get_settings()
@@ -186,6 +197,14 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
             allow_headers=cors_headers,
         )
 
+    if os.path.exists(_WEBSITE_STATIC_DIR):
+        gateway_app.mount(
+            "/static/website", StaticFiles(directory=_WEBSITE_STATIC_DIR), name="website-static"
+        )
+    if os.path.exists(_ADMIN_STATIC_DIR):
+        gateway_app.mount(
+            "/static/admin-console", StaticFiles(directory=_ADMIN_STATIC_DIR), name="admin-static"
+        )
     if os.path.exists(_STATIC_DIR):
         gateway_app.mount("/static", StaticFiles(directory=_STATIC_DIR), name="static")
 

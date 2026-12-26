@@ -19,6 +19,10 @@ ALL_SERVICE_NAMES: Tuple[str, ...] = (
     "integrations",
     "autofix",
     "tuning-adapters",
+    "billing-tax",
+    "monitoring-alerts",
+    "public-site",
+    "admin-portal",
 )
 
 _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
@@ -43,6 +47,10 @@ class MicroservicesSettings(BaseSettings):
     integrations_url: str = Field(default="", alias="INTEGRATIONS_URL")
     autofix_url: str = Field(default="", alias="AUTOFIX_URL")
     tuning_adapters_url: str = Field(default="", alias="TUNING_ADAPTERS_URL")
+    billing_tax_url: str = Field(default="", alias="BILLING_TAX_URL")
+    monitoring_alerts_url: str = Field(default="", alias="MONITORING_ALERTS_URL")
+    public_site_url: str = Field(default="", alias="PUBLIC_SITE_URL")
+    admin_portal_url: str = Field(default="", alias="ADMIN_PORTAL_URL")
 
     # Per-service call timeouts (seconds)
     dlp_timeout_seconds: float = Field(default=10.0, ge=0.5, le=60.0, alias="DLP_TIMEOUT_SECONDS")
@@ -66,6 +74,18 @@ class MicroservicesSettings(BaseSettings):
     )
     tuning_timeout_seconds: float = Field(
         default=45.0, ge=1.0, le=120.0, alias="TUNING_TIMEOUT_SECONDS"
+    )
+    billing_tax_timeout_seconds: float = Field(
+        default=15.0, ge=0.5, le=60.0, alias="BILLING_TAX_TIMEOUT_SECONDS"
+    )
+    monitoring_alerts_timeout_seconds: float = Field(
+        default=10.0, ge=0.5, le=60.0, alias="MONITORING_ALERTS_TIMEOUT_SECONDS"
+    )
+    public_site_timeout_seconds: float = Field(
+        default=15.0, ge=0.5, le=60.0, alias="PUBLIC_SITE_TIMEOUT_SECONDS"
+    )
+    admin_portal_timeout_seconds: float = Field(
+        default=15.0, ge=0.5, le=60.0, alias="ADMIN_PORTAL_TIMEOUT_SECONDS"
     )
 
     # Resilience defaults
@@ -102,6 +122,10 @@ class MicroservicesSettings(BaseSettings):
             "integrations": self.integrations_url.strip().rstrip("/"),
             "autofix": self.autofix_url.strip().rstrip("/"),
             "tuning-adapters": self.tuning_adapters_url.strip().rstrip("/"),
+            "billing-tax": self.billing_tax_url.strip().rstrip("/"),
+            "monitoring-alerts": self.monitoring_alerts_url.strip().rstrip("/"),
+            "public-site": self.public_site_url.strip().rstrip("/"),
+            "admin-portal": self.admin_portal_url.strip().rstrip("/"),
         }
 
     def timeout_for(self, target_service: str) -> float:
@@ -114,6 +138,10 @@ class MicroservicesSettings(BaseSettings):
             "integrations": self.integrations_timeout_seconds,
             "autofix": self.autofix_timeout_seconds,
             "tuning-adapters": self.tuning_timeout_seconds,
+            "billing-tax": self.billing_tax_timeout_seconds,
+            "monitoring-alerts": self.monitoring_alerts_timeout_seconds,
+            "public-site": self.public_site_timeout_seconds,
+            "admin-portal": self.admin_portal_timeout_seconds,
         }
         return mapping.get(target_service, 15.0)
 

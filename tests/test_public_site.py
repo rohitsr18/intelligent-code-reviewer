@@ -84,11 +84,11 @@ async def test_public_website_security_and_live_sync_with_admin(monkeypatch):
             # Strict CSP React HTML/CSS/JS routes
             for path in ("/site", "/pricing"):
                 r = await c.get(path)
-                assert r.status_code == 200 and "site.js" in r.text
+                assert r.status_code == 200 and "website.js" in r.text
                 assert 'id="root"' in r.text
                 assert "script-src 'self'" in r.headers.get("content-security-policy", "")
-            assert (await c.get("/static/react-app/assets/site.css")).status_code == 200
-            assert (await c.get("/static/react-app/assets/site.js")).status_code == 200
+            assert (await c.get("/static/website/assets/website.css")).status_code == 200
+            assert (await c.get("/static/website/assets/website.js")).status_code == 200
 
             # Catalog localized for India with macOS & Windows options
             r_cat = await c.get("/api/v1/public/catalog?country=IN")
@@ -225,14 +225,14 @@ async def test_public_website_security_and_live_sync_with_admin(monkeypatch):
             assert all("***" in a["actor_email"] for a in web_audits)
             assert all("billing@winindia.in" != a["actor_email"] for a in web_audits)
 
-            # Gateway microservice also exposes /site, /pricing & /api/v1/public/catalog
+            # Gateway microservice serves /site and /pricing shells and routes catalog to public-site
             gw_app = create_gateway_app()
             async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=gw_app), base_url="http://localhost:8080"
             ) as gwc:
                 assert (await gwc.get("/site")).status_code == 200
                 assert (await gwc.get("/pricing")).status_code == 200
-                assert (await gwc.get("/api/v1/public/catalog?country=GB")).status_code == 200
+                assert (await gwc.get("/api/v1/public/catalog?country=GB")).status_code == 503
     finally:
         settings.payments_enabled = orig_pe
         settings.billing_seller_country = orig_seller

@@ -2,7 +2,10 @@
 
 Code Sarathi supports both:
 - **Modular monolith mode** (`app.main:app`) for lightweight local development and existing single-service deployments.
-- **Fault-isolated 9-service microservices mode** (`services/*/main.py`) so a crash, hang, traffic spike, quota exhaustion, or credential compromise in one service cannot hamper any other service.
+- **Fault-isolated 13-service microservices mode** (`services/*/main.py`) so a crash, hang, traffic spike, quota exhaustion, or credential compromise in one service cannot hamper any other service.
+- **Separated ReactJS Frontend Folders**:
+  - `apps/website/` — standalone Application & Product Website (`GET /site`, `GET /pricing`, builds to `services/public_site/static/`, zero admin code in bundle).
+  - `apps/admin/` — standalone Admin Operations Console (`GET /admin`, builds to `services/admin_portal/static/`, strictly `Role.ADMIN`).
 
 ## Topology
 
@@ -18,6 +21,15 @@ flowchart TB
     GW --> AFX["autofix"]
     GW --> TUN["tuning-adapters"]
     GW --> STA["static-analysis"]
+    GW --> WEB["public-site (apps/website)"]
+    GW --> ADM["admin-portal (apps/admin)"]
+    GW --> BIL["billing-tax (Stripe HMAC)"]
+
+    WEB --> BIL
+    WEB -.best-effort.-> MON["monitoring-alerts"]
+    ADM --> BIL
+    ADM --> MON
+    MON --> BIL
 
     REV --> DLP["security-dlp (fail-closed)"]
     REV --> STA
@@ -40,6 +52,10 @@ flowchart TB
 | `integrations` | `services.integrations.main:app` | LB (HMAC webhooks) | Webhook secrets / SCM app tokens | 20s / 40 |
 | `autofix` | `services.autofix.main:app` | Internal only | Invoker to `storage-privacy`, opt-in SCM write (`AUTO_PR_ENABLED=false`) | 45s / 10 |
 | `tuning-adapters` | `services.tuning_adapters.main:app` | Internal only | `roles/aiplatform.user` (admin-only tuning APIs) | 45s / 10 |
+| `billing-tax` | `services.billing_tax.main:app` | LB (Stripe HMAC) + Internal | Billing/tax ledger, FX catalog, `STRIPE_WEBHOOK_SECRET` | 15s / 40 |
+| `monitoring-alerts` | `services.monitoring_alerts.main:app` | Internal only | Ring-buffer SLA metrics, `ADMIN_ALERT_WEBHOOK_URL` (SSRF-guarded) | 15s / 40 |
+| `public-site` | `services.public_site.main:app` | LB (public website) | Serves `apps/website` bundle only; zero admin/DB/LLM secrets | 15s / 80 |
+| `admin-portal` | `services.admin_portal.main:app` | LB + IAP (`Role.ADMIN`) | Serves `apps/admin` bundle only; zero billing DB/LLM secrets | 20s / 40 |
 
 ## Resilience & Graceful Degradation
 
@@ -61,7 +77,7 @@ export INTERNAL_SERVICE_TOKEN="$(openssl rand -hex 24)"
 docker compose up --build
 ```
 
-Only `gateway` binds to `127.0.0.1:8080`. All 8 internal containers run on the private `code-sarathi-internal` network with `read_only: true`, `no-new-privileges:true`, `cap_drop: [ALL]`, and independent CPU/memory limits.
+Only `gateway` binds to `127.0.0.1:8080`. All 12 internal containers run on the private `code-sarathi-internal` network with `read_only: true`, `no-new-privileges:true`, `cap_drop: [ALL]`, and independent CPU/memory limits.
 
 ## Deploying to Cloud Run
 
@@ -69,4 +85,4 @@ Only `gateway` binds to `127.0.0.1:8080`. All 8 internal containers run on the p
    ```bash
    terraform -chdir=terraform apply -var="deploy_microservices=true" ...
    ```
-2. Run **GitHub Actions → Deploy Microservices Mesh** ([cd-microservices.yml](../.github/workflows/cd-microservices.yml)) on `main`. It builds one immutable `@sha256:` image digest and rolls out all 9 Cloud Run services independently (`fail-fast: false`).
+2. Run **GitHub Actions → Deploy Microservices Mesh** ([cd-microservices.yml](../.github/workflows/cd-microservices.yml)) on `main`. It builds one immutable `@sha256:` image digest and rolls out all 13 Cloud Run services independently (`fail-fast: false`).

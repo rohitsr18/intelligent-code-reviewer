@@ -226,8 +226,8 @@ async def test_admin_portal_rbac_ui_billing_and_stripe_webhook(monkeypatch):
             assert 'id="root"' in r_html.text
             assert r_html.headers.get("cache-control") == "no-store"
             assert "script-src 'self'" in r_html.headers.get("content-security-policy", "")
-            assert (await c.get("/static/react-app/assets/admin.js")).status_code == 200
-            assert (await c.get("/static/react-app/assets/admin.css")).status_code == 200
+            assert (await c.get("/static/admin-console/assets/admin.js")).status_code == 200
+            assert (await c.get("/static/admin-console/assets/admin.css")).status_code == 200
 
             # Strict RBAC: engineer and reviewer denied 403
             for hdrs in (eng, rev):
@@ -376,7 +376,7 @@ async def test_admin_portal_rbac_ui_billing_and_stripe_webhook(monkeypatch):
             )
             assert r_ign.status_code == 200 and r_ign.json()["status"] == "ignored"
 
-            # Gateway microservice also exposes /admin with strict Role.ADMIN RBAC
+            # Gateway microservice serves /admin shell and enforces auth before proxying to admin-portal
             gw_app = create_gateway_app()
             async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=gw_app), base_url="http://localhost:8080"
@@ -384,8 +384,7 @@ async def test_admin_portal_rbac_ui_billing_and_stripe_webhook(monkeypatch):
                 r_gw_html = await gwc.get("/admin")
                 assert r_gw_html.status_code == 200
                 assert r_gw_html.headers.get("cache-control") == "no-store"
-                assert (await gwc.get("/api/v1/admin/overview", headers=eng)).status_code == 403
-                assert (await gwc.get("/api/v1/admin/overview", headers=adm)).status_code == 200
+                assert (await gwc.get("/api/v1/admin/overview", headers=eng)).status_code == 503
     finally:
         settings.payments_enabled = orig_pe
         settings.stripe_webhook_secret = orig_sec
