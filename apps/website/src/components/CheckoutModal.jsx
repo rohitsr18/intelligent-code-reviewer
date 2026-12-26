@@ -486,7 +486,11 @@ export default function CheckoutModal({
               </div>
               <p className="fine-print left">
                 {quote && quote.currency !== "USD" && quote.fx_rate_used
-                  ? `${quote.fx_is_live ? "Live FX" : "Baseline FX"}: 1 USD = ${Number(quote.fx_rate_used).toFixed(2)} ${quote.currency}${quote.fx_updated_at ? ` (${quote.fx_updated_at})` : ""}. `
+                  ? (() => {
+                      const r = Number(quote.fx_rate_used);
+                      const formatted = Number.isFinite(r) ? r.toFixed(r < 10 ? 4 : 2) : quote.fx_rate_used;
+                      return `${quote.fx_is_live ? "Live FX" : "Baseline FX"}: 1 USD = ${formatted} ${quote.currency}${quote.fx_updated_at ? ` (${quote.fx_updated_at})` : ""}. `;
+                    })()
                   : ""}
                 {quote?.trial_disclosure || ""} {quoteNote}
               </p>

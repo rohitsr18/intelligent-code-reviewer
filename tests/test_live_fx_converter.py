@@ -73,7 +73,7 @@ def test_live_fx_secondary_fallback_stale_cache_and_baseline_fallback():
     reset_fx_cache()
 
     def only_frankfurter(url: str):
-        if "frankfurter.app" in url:
+        if "api.frankfurter.dev/v1/latest" in url:
             return {
                 "date": "2026-12-26",
                 "rates": {
