@@ -107,3 +107,79 @@ def test_live_fx_secondary_fallback_stale_cache_and_baseline_fallback():
     assert base.is_live is False and base.stale is False and base.source == "baseline_fallback"
     assert base.rates["INR"] == FX_RATES_FROM_USD["INR"]
     reset_fx_cache()
+
+
+def test_live_fx_persists_across_restarts_and_preserves_missing_currencies(tmp_path):
+    reset_fx_cache()
+    fx_file = tmp_path / "fx_last_known.json"
+
+    def primary_full(url: str):
+        if "open.er-api.com" in url:
+            return {
+                "result": "success",
+                "time_last_update_utc": "Sat, 26 Dec 2026 12:00:00 +0000",
+                "rates": {
+                    "INR": 86.75,
+                    "EUR": 0.90,
+                    "GBP": 0.78,
+                    "JPY": 156.5,
+                    "CAD": 1.41,
+                    "AED": 3.6725,
+                    "VND": 25450.0,
+                },
+            }
+        return None
+
+    snap1 = get_effective_fx_snapshot(
+        FX_RATES_FROM_USD, force_refresh=True, fetcher=primary_full, persist_path=fx_file
+    )
+    assert snap1.is_live is True and snap1.rates["AED"] == "3.6725" and fx_file.exists()
+
+    # Simulate complete server restart (memory cache cleared) while all live feeds fail ->
+    # MUST reload last recorded live FX rates from disk, NEVER revert to static baseline!
+    reset_fx_cache()
+    restarted = get_effective_fx_snapshot(
+        FX_RATES_FROM_USD, force_refresh=True, fetcher=lambda _url: None, persist_path=fx_file
+    )
+    assert restarted.is_live is True
+    assert restarted.stale is True
+    assert restarted.source == "live_open_er_api"
+    assert restarted.rates["INR"] == "86.75"
+    assert restarted.rates["AED"] == "3.6725"
+    assert restarted.rates["VND"] == "25450"
+
+    # Subset fallback feed (omits AED & VND) MUST preserve last recorded live rates for AED & VND!
+    def partial_frankfurter(url: str):
+        if "api.frankfurter.dev/v1/latest" in url:
+            return {
+                "date": "2026-12-26",
+                "rates": {
+                    "INR": 87.10,
+                    "EUR": 0.91,
+                    "GBP": 0.77,
+                    "JPY": 155.0,
+                    "CAD": 1.39,
+                },
+            }
+        return None
+
+    merged = get_effective_fx_snapshot(
+        FX_RATES_FROM_USD,
+        force_refresh=True,
+        fetcher=partial_frankfurter,
+        persist_path=fx_file,
+    )
+    assert merged.source == "live_frankfurter"
+    assert merged.rates["INR"] == "87.1"
+    assert merged.rates["AED"] == "3.6725"
+    assert merged.rates["VND"] == "25450"
+
+    # Corrupted persisted file fails safely without crashing
+    reset_fx_cache()
+    bad_file = tmp_path / "bad_fx.json"
+    bad_file.write_text("{corrupt", encoding="utf-8")
+    safe_base = get_effective_fx_snapshot(
+        FX_RATES_FROM_USD, force_refresh=True, fetcher=lambda _url: None, persist_path=bad_file
+    )
+    assert safe_base.source == "baseline_fallback"
+    reset_fx_cache()
