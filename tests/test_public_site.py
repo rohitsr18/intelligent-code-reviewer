@@ -23,7 +23,7 @@ def test_server_authoritative_pricing_and_fx_math():
     assert compute_unit_price_minor("individual", "US") == 1900
     assert compute_unit_price_minor("individual", "IN") == 159600
     assert compute_unit_price_minor("individual", "JP") == 2907
-    assert compute_unit_price_minor("business", "US") == 4900
+    assert compute_unit_price_minor("business", "US") == 15000
     with pytest.raises(ValueError, match="Unsupported plan_tier"):
         compute_unit_price_minor("community_byok", "US")
     with pytest.raises(ValueError, match="Unsupported plan_tier"):
@@ -41,7 +41,8 @@ def test_server_authoritative_pricing_and_fx_math():
     )
     assert (
         q_biz["seats"] == 1
-        and q_biz["max_member_users"] == 10
+        and q_biz["total_users"] == 10
+        and q_biz["max_member_users"] == 9
         and q_biz["currency"] == "INR"
         and q_biz["effective_tax_rate_bps"] == 1800
     )

@@ -17,7 +17,7 @@ from app.admin.models import (
     SubscriptionStatus,
 )
 from app.admin.tax import calculate_tax, get_country_tax_profile
-from app.core.pricing import BUSINESS_INCLUDED_MEMBERS
+from app.core.pricing import BUSINESS_TOTAL_USERS_PER_SUB
 from app.security.sanitizer import get_cached_sanitizer
 
 
@@ -54,7 +54,11 @@ class AdminOperationsStore:
             tax_rate_override_bps=req.tax_rate_override_bps,
         )
         safe_seats = 1 if req.plan_tier == "individual" else req.seats
-        max_members = BUSINESS_INCLUDED_MEMBERS * safe_seats if req.plan_tier == "business" else 0
+        max_members = (
+            max(0, (BUSINESS_TOTAL_USERS_PER_SUB * safe_seats) - 1)
+            if req.plan_tier == "business"
+            else 0
+        )
         rec = SubscriptionRecord(
             subscription_id=sub_id,
             org_id=req.org_id,
@@ -220,9 +224,11 @@ class AdminOperationsStore:
                     409, "This user email is already added to this Business subscription."
                 )
             if len(members) >= sub.max_member_users:
+                total_allowed = sub.max_member_users + 1
                 raise SubscriptionMemberError(
                     409,
-                    f"Business user limit reached ({sub.max_member_users} added users max).",
+                    f"Business user limit reached ({total_allowed} total users incl. admin: "
+                    f"max {sub.max_member_users} added users).",
                 )
             member = SubscriptionMemberRecord(
                 member_id=f"mem-{uuid.uuid4().hex[:10]}",

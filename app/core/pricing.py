@@ -6,7 +6,8 @@ from typing import Any, Dict, List, Optional
 from app.core.config import Settings
 
 TRIAL_DAYS = 7
-BUSINESS_INCLUDED_MEMBERS = 10
+BUSINESS_TOTAL_USERS_PER_SUB = 10
+BUSINESS_INCLUDED_MEMBERS = BUSINESS_TOTAL_USERS_PER_SUB - 1  # 1 admin + 9 added = 10 total
 
 SUPPORTED_CARD_BRANDS: List[Dict[str, str]] = [
     {"id": "visa", "label": "Visa", "kind": "card"},
@@ -68,6 +69,7 @@ PLAN_CATALOG: Dict[str, Dict[str, Any]] = {
         "billing_model": "flat_business_trial",
         "trial_days": TRIAL_DAYS,
         "included_members": BUSINESS_INCLUDED_MEMBERS,
+        "total_users_per_sub": BUSINESS_TOTAL_USERS_PER_SUB,
         "per_re_review_fee": 0,
         "per_file_fee": 0,
         "unlimited_local_gatekeeper": True,
@@ -75,7 +77,7 @@ PLAN_CATALOG: Dict[str, Dict[str, Any]] = {
         "self_hosted_vpc": True,
         "features": [
             "7-day free trial ($0.00 due today; cancel anytime before day 8)",
-            f"1 Business Admin + add up to {BUSINESS_INCLUDED_MEMBERS} users per subscription",
+            f"Up to {BUSINESS_TOTAL_USERS_PER_SUB} total users per subscription (1 Admin + {BUSINESS_INCLUDED_MEMBERS} added)",
             "AI slop, blast-radius risk routing, MCP & agentic security scanning",
             "Self-hosted / VPC deployment, postmortem rules & GDPR Art. 15/17/20 endpoints",
         ],

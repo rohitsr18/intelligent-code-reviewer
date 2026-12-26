@@ -217,7 +217,7 @@ export default function SubscriptionsPanel({
             onChange={(e) => setPlanTier(e.target.value)}
           >
             <option value="individual">Individual (1 user · 7-day trial)</option>
-            <option value="business">Business (Admin + 10 users · 7-day trial)</option>
+            <option value="business">Business ($150 · 10 users incl. admin · 7-day trial)</option>
           </select>
         </div>
         <div className="field">
@@ -331,7 +331,7 @@ export default function SubscriptionsPanel({
                   : `${s.tax_name} ${s.tax_rate_pct}% (${fmtMoney(s.tax_amount_minor, s.currency, exp)})`;
                 const usersLabel =
                   s.plan_tier === "business"
-                    ? `Admin + ${s.members_count || 0}/${s.max_member_users || 10 * (s.seats || 1)}`
+                    ? `${(s.members_count || 0) + 1}/${(s.max_member_users || 9) + 1} (incl. admin)`
                     : "1";
                 return (
                   <tr key={s.subscription_id}>

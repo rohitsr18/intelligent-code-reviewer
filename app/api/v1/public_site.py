@@ -1006,7 +1006,7 @@ async def add_business_subscription_member(
     user: CustomerPublic = Depends(require_customer_user),
     store: AdminOperationsStore = Depends(get_admin_store),
 ) -> Dict[str, Any]:
-    """Adds a user email under a Business subscription (capped at 10 users per subscription)."""
+    """Adds a user email under a Business subscription (capped at 10 total users incl. admin)."""
     _set_no_store(response)
     try:
         member, max_users, count = store.add_subscription_member(
