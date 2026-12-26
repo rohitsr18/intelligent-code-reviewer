@@ -1,9 +1,11 @@
-"""Nightly live F1 and Recall evaluator for CodeClap Security, Logging, and Testing engines.
+"""Nightly live F1 and Recall evaluator for the full CodeClap deterministic pipeline
+plus real-world human-labeled customer PR outcomes.
 
-Runs CodeClap's real production analyzers against the versioned ground-truth corpus in
-`app.evals.benchmark_corpus`, persists the latest measured snapshot atomically to disk
-(`QUALITY_SCORES_PATH`), and schedules automatic recalculation every night after 12:00 AM
-(`00:05` in `QUALITY_EVAL_TIMEZONE`). Zero hardcoded or fabricated scores.
+Executes CodeClap's real production engines against the versioned ground-truth corpus in
+`app.evals.benchmark_corpus`, aggregates human-labeled customer PR outcomes separately,
+persists the snapshot atomically (`QUALITY_SCORES_PATH` + 90-day `QUALITY_HISTORY_PATH`),
+and schedules automatic recalculation every night after 12:00 AM (`00:05` in
+`QUALITY_EVAL_TIMEZONE`). Zero hardcoded or fabricated scores.
 """
 
 import asyncio
@@ -23,6 +25,7 @@ except ImportError:  # pragma: no cover
 
 from app.core.config import get_settings
 from app.evals.benchmark_corpus import (
+    ARCHITECTURE_CASES,
     CORPUS_VERSION,
     LOGGING_CASES,
     SECURITY_CASES,
@@ -30,10 +33,18 @@ from app.evals.benchmark_corpus import (
     EvalCase,
 )
 from app.evals.pr_outcomes import PrOutcomeStore, get_pr_outcome_store
+from app.reviewer.arch_linter import RepoArchitecturalLinter
 from app.reviewer.complexity_and_smells import analyze_complexity_and_smells
+from app.reviewer.dependency_auditor import DependencyAuditor
+from app.reviewer.iac_scanner import scan_iac_content
 from app.reviewer.intent_sweeper import IntentArtifactSweeper
+from app.reviewer.mcp_scanner import MCPAgentSecurityScanner
 from app.reviewer.sast_scanner import SASTScanner
+from app.reviewer.schema_drift_detector import SchemaContractDriftDetector
+from app.reviewer.slop_detector import AISlopDetector
 from app.reviewer.test_auditor import TestHealthAuditor
+from app.security.prompt_guard import PromptGuard
+from app.security.sanitizer import CodeSanitizer
 
 logger = logging.getLogger(__name__)
 
@@ -90,9 +101,30 @@ def _format_local_ts(dt_utc: datetime, tz_name: str) -> str:
     return f"{local_dt.strftime('%Y-%m-%d %H:%M:%S')} {tz_label}"
 
 
-def _detect_security(case: EvalCase, scanner: SASTScanner) -> bool:
-    result = scanner.scan(case.code, language=case.language, filename=case.filename)
-    return len(result.findings) > 0
+def _detect_security(
+    case: EvalCase,
+    sast: SASTScanner,
+    mcp: MCPAgentSecurityScanner,
+    deps: DependencyAuditor,
+    sanitizer: CodeSanitizer,
+    guard: PromptGuard,
+) -> bool:
+    if sast.scan(case.code, language=case.language, filename=case.filename).findings:
+        return True
+    if mcp.scan(case.code, filename=case.filename).findings:
+        return True
+    if case.language in ("dockerfile", "hcl", "yaml", "terraform") or case.filename.endswith(
+        (".tf", "Dockerfile", ".yaml", ".yml")
+    ):
+        if scan_iac_content(case.code, filename=case.filename).get("findings"):
+            return True
+    if deps.audit_dependencies(case.code, filename=case.filename).findings:
+        return True
+    if sanitizer.sanitize(case.code).redactions:
+        return True
+    if not guard.inspect_and_wrap(case.code, language=case.language).is_safe:
+        return True
+    return False
 
 
 def _detect_logging(case: EvalCase, sweeper: IntentArtifactSweeper) -> bool:
@@ -117,14 +149,31 @@ def _detect_logging(case: EvalCase, sweeper: IntentArtifactSweeper) -> bool:
     return log_art_hit or log_smell_hit
 
 
-def _detect_testing(case: EvalCase, auditor: TestHealthAuditor) -> bool:
-    res = auditor.audit_code(case.code, language=case.language, filename=case.filename)
-    return len(res.findings) > 0
+def _detect_testing(case: EvalCase, auditor: TestHealthAuditor, slop: AISlopDetector) -> bool:
+    if auditor.audit_code(case.code, language=case.language, filename=case.filename).findings:
+        return True
+    slop_res = slop.detect(case.code, filename=case.filename, language=case.language)
+    return any(f.kind == "missing_branch_tests" for f in slop_res.findings)
+
+
+def _detect_architecture(
+    case: EvalCase,
+    arch: RepoArchitecturalLinter,
+    drift: SchemaContractDriftDetector,
+    slop: AISlopDetector,
+) -> bool:
+    if arch.lint(case.code, filename=case.filename, language=case.language).findings:
+        return True
+    if drift.detect_drift(case.code, filename=case.filename, language=case.language).findings:
+        return True
+    slop_res = slop.detect(case.code, filename=case.filename, language=case.language)
+    return any(f.kind != "missing_branch_tests" for f in slop_res.findings)
 
 
 def _score_category(
     category: str,
     label: str,
+    engines: List[str],
     cases: Tuple[EvalCase, ...],
     detector,
 ) -> Dict[str, Any]:
@@ -147,6 +196,7 @@ def _score_category(
     return {
         "category": category,
         "label": label,
+        "engines": engines,
         "tp": tp,
         "fp": fp,
         "tn": tn,
@@ -265,7 +315,7 @@ def _append_history_entry(
                 "f1_pct": bm_cats.get(cat, {}).get("f1_pct"),
                 "recall_pct": bm_cats.get(cat, {}).get("recall_pct"),
             }
-            for cat in ("security", "logging", "testing")
+            for cat in ("security", "logging", "testing", "architecture")
         },
     }
     filtered = [h for h in history if h.get("date") != date_key]
@@ -282,34 +332,62 @@ def evaluate_quality_scores(
     now_utc: Optional[datetime] = None,
     tz_name: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Executes CodeClap's real analyzers and aggregates live customer PR outcomes separately."""
+    """Runs all 12 deterministic CodeClap analyzers and aggregates real-world PR outcomes."""
     global _cached_snapshot
     settings = get_settings()
     eff_tz = (tz_name or settings.quality_eval_timezone or "Asia/Kolkata").strip()
     start_mono = time.perf_counter()
 
     sast = SASTScanner()
+    mcp = MCPAgentSecurityScanner()
+    deps = DependencyAuditor()
+    sanitizer = CodeSanitizer(
+        entropy_threshold=settings.entropy_threshold,
+        scan_secrets=True,
+        scan_pii=False,
+    )
+    guard = PromptGuard()
     sweeper = IntentArtifactSweeper()
     auditor = TestHealthAuditor()
+    slop = AISlopDetector()
+    arch = RepoArchitecturalLinter()
+    drift = SchemaContractDriftDetector()
 
     categories: List[Dict[str, Any]] = [
         _score_category(
             "security",
             "Security",
+            [
+                "SASTScanner",
+                "MCPAgentSecurityScanner",
+                "IaC Scanner",
+                "DependencyAuditor",
+                "CodeSanitizer (DLP)",
+                "PromptGuard",
+            ],
             SECURITY_CASES,
-            lambda c: _detect_security(c, sast),
+            lambda c: _detect_security(c, sast, mcp, deps, sanitizer, guard),
         ),
         _score_category(
             "logging",
             "Logging",
+            ["IntentArtifactSweeper", "Complexity & Smells"],
             LOGGING_CASES,
             lambda c: _detect_logging(c, sweeper),
         ),
         _score_category(
             "testing",
             "Testing",
+            ["TestHealthAuditor", "AISlopDetector (branch tests)"],
             TESTING_CASES,
-            lambda c: _detect_testing(c, auditor),
+            lambda c: _detect_testing(c, auditor, slop),
+        ),
+        _score_category(
+            "architecture",
+            "Architecture & Quality",
+            ["RepoArchitecturalLinter", "SchemaContractDriftDetector", "AISlopDetector"],
+            ARCHITECTURE_CASES,
+            lambda c: _detect_architecture(c, arch, drift, slop),
         ),
     ]
 
@@ -332,8 +410,9 @@ def evaluate_quality_scores(
         "categories": rw_all["categories"],
         "rolling_30d": rw_30d["categories"],
         "methodology": (
-            "Aggregated from human-labeled PR finding outcomes only "
-            "(accepted=TP, dismissed=FP, missed=FN). Zero synthetic or extrapolated counts."
+            "Aggregated from human-labeled PR finding outcomes across the full CodeClap reviewer "
+            "(incl. LLM + cross-model inversion + all scanners): accepted=TP, dismissed=FP, "
+            "missed=FN. Zero synthetic or extrapolated counts."
         ),
     }
 
@@ -341,10 +420,19 @@ def evaluate_quality_scores(
         "available": True,
         "data_source": "live_analyzer_benchmark",
         "methodology": (
-            "Executed live using CodeClap's production Security (SASTScanner), Logging "
-            "(IntentArtifactSweeper + complexity/smell rules), and Testing (TestHealthAuditor) "
-            "engines against a versioned labeled corpus of positive defects and clean controls."
+            "Executed live across CodeClap's 12 deterministic production engines (Security, "
+            "Logging, Testing, and Architecture & Quality) against a versioned labeled corpus."
         ),
+        "pipeline_coverage": {
+            "deterministic_engines_evaluated": 12,
+            "llm_engine_included": False,
+            "llm_opt_in_enabled": bool(settings.quality_eval_include_llm),
+            "note": (
+                "Deterministic engines are benchmarked nightly with zero token spend. "
+                "End-to-end LLM + cross-model review quality is measured separately via "
+                "real-world human-labeled PR outcomes below."
+            ),
+        },
         "engine_version": settings.app_version,
         "corpus_version": CORPUS_VERSION,
         "schedule": f"Daily at 00:05 ({eff_tz})",
@@ -416,8 +504,9 @@ def get_latest_quality_scores(
     if disk_path is not None:
         loaded = _load_snapshot(disk_path)
         if loaded is not None:
-            _set_cached_snapshot(loaded)
-            return loaded
+            if loaded.get("corpus_version") == CORPUS_VERSION:
+                _set_cached_snapshot(loaded)
+                return loaded
 
     if auto_compute_if_missing:
         return evaluate_quality_scores(persist_path=persist_path)
@@ -450,8 +539,8 @@ async def nightly_quality_eval_loop(stop_event: asyncio.Event) -> None:
     settings = get_settings()
     tz_name = settings.quality_eval_timezone
     disk_path = _resolve_scores_path()
-    # On first boot with no saved snapshot, compute real initial baseline scores immediately.
-    if disk_path is None or _load_snapshot(disk_path) is None:
+    loaded = _load_snapshot(disk_path) if disk_path is not None else None
+    if loaded is None or loaded.get("corpus_version") != CORPUS_VERSION:
         try:
             await asyncio.to_thread(evaluate_quality_scores)
         except Exception as exc:

@@ -36,11 +36,11 @@ export default function QualityScoresSection({ scores, error }) {
       <div className="container">
         <div className="section-head left reveal">
           <span className="eyebrow-mono">Live Nightly Evaluation</span>
-          <h2>F1 &amp; Recall across Security, Logging &amp; Testing.</h2>
+          <h2>Full-pipeline F1 &amp; Recall — benchmarked nightly.</h2>
           <p>
-            Calculated live every night after 12:00 AM. Deterministic analyzer benchmarks and
-            real-world human-labeled customer PR outcomes are reported separately—zero static or
-            placeholder scores.
+            Every night after 12:00 AM, CodeClap runs all 12 deterministic analyzers across
+            Security, Logging, Testing, and Architecture &amp; Quality. End-to-end customer PR
+            outcomes (including LLM &amp; cross-model reviews) are tracked separately below.
           </p>
         </div>
 
@@ -63,17 +63,29 @@ export default function QualityScoresSection({ scores, error }) {
             </div>
 
             <div className="qs-subhead">
-              <h3>Analyzer Benchmark (Live Nightly Run)</h3>
-              <span className="card-brand-chip mono">{scores.total_samples} labeled cases</span>
+              <h3>Deterministic Pipeline Benchmark (12 Engines)</h3>
+              <span className="card-brand-chip mono">
+                {scores.total_samples} labeled cases · LLM excluded
+              </span>
             </div>
 
-            <div className="qs-grid reveal reveal-delay-2">
+            <div className="qs-grid qs-grid-4 reveal reveal-delay-2">
               {categories.map((cat) => (
                 <article key={cat.category} className="qs-card">
                   <div className="qs-card-head">
                     <h3>{cat.label}</h3>
                     <span className="status-badge status-active mono">Live</span>
                   </div>
+
+                  {Array.isArray(cat.engines) && cat.engines.length > 0 ? (
+                    <div className="qs-engines-row" aria-label={`Engines measured for ${cat.label}`}>
+                      {cat.engines.map((eng) => (
+                        <span key={eng} className="qs-engine-chip mono">
+                          {eng}
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
 
                   <div className="qs-metrics-pair">
                     <div className="qs-metric">
@@ -110,18 +122,19 @@ export default function QualityScoresSection({ scores, error }) {
 
             <p className="fine-print left qs-footnote">
               Source: <code>{scores.data_source}</code> · Evaluated in {scores.duration_ms} ms ·{" "}
-              {scores.schedule}. {scores.methodology} Reflects deterministic checks on the{" "}
-              {scores.total_samples}-case labeled corpus, not all real-world pull requests.
+              {scores.schedule}. {scores.methodology}{" "}
+              {scores.pipeline_coverage?.note || ""}
             </p>
 
             {realWorld ? (
               <div className="qs-rw-block reveal reveal-delay-2">
                 <div className="qs-subhead">
                   <div>
-                    <h3>Real-World Customer PR Outcomes</h3>
+                    <h3>Full Software — Real-World Customer PR Outcomes</h3>
                     <p className="muted">
-                      Built exclusively from human-labeled PR outcomes (accepted = TP, dismissed =
-                      FP, missed = FN).
+                      Measures the complete CodeClap reviewer (Tier-1 scanners + LLM + cross-model
+                      inversion) from human-labeled outcomes: accepted = TP, dismissed = FP, missed
+                      = FN.
                     </p>
                   </div>
                   <div className="qs-rw-controls">
