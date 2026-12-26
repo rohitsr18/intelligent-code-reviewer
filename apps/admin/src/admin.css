@@ -139,7 +139,7 @@ body {
 @media (min-width: 640px) { .form-grid-2 { grid-template-columns: 1fr 1fr; } }
 .field { display: flex; flex-direction: column; gap: 0.3rem; }
 label { font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); }
-input[type="text"], select {
+input[type="text"], input[type="password"], select {
   width: 100%;
   background: var(--input-bg);
   color: var(--text);
@@ -231,3 +231,40 @@ th { color: var(--muted); font-weight: 600; font-size: 0.74rem; text-transform: 
 @media (prefers-reduced-motion: reduce) {
   .btn, .kpi-card { transition: none !important; }
 }
+
+.auth-shell {
+  display: flex;
+  justify-content: center;
+  padding: 2.5rem 0;
+}
+.auth-card {
+  width: min(520px, 100%);
+}
+.auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+.pw-row {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+.auth-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+}
+.link-btn {
+  background: transparent;
+  border: none;
+  color: var(--accent);
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 0;
+  text-decoration: underline;
+}
+.link-btn:hover { color: #c7d2fe; }

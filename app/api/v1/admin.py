@@ -30,8 +30,7 @@ from app.admin.tax import (
     list_country_tax_profiles,
     resolve_country_for_webhook,
 )
-from app.auth.models import AuthenticatedUser, Role
-from app.auth.rbac import require_role
+from app.api.v1.admin_auth import AdminActor, require_admin_permission
 from app.core.config import get_settings
 from app.core.rate_limiter import check_api_rate_limit
 
@@ -41,6 +40,11 @@ router = APIRouter(prefix="/admin", tags=["Admin Operations & Billing"])
 
 _STRIPE_ORG_SAFE_RE = re.compile(r"[^A-Za-z0-9._-]+")
 _MAX_STRIPE_WEBHOOK_BYTES = 1_048_576
+
+_require_overview_dep = require_admin_permission("overview")
+_require_billing_dep = require_admin_permission("billing_manage")
+_require_alerts_dep = require_admin_permission("alerts_manage")
+_require_audit_dep = require_admin_permission("audit_view")
 
 
 def _set_no_store(response: Response) -> None:
@@ -63,7 +67,7 @@ async def get_admin_overview(
     request: Request,
     response: Response,
     window_seconds: int = Query(default=300, ge=10, le=86_400),
-    user: AuthenticatedUser = Depends(require_role(Role.ADMIN)),
+    user: AdminActor = Depends(_require_overview_dep),
     store: AdminOperationsStore = Depends(get_admin_store),
     monitor: PerformanceMonitor = Depends(get_performance_monitor),
     alerts: AlertEngine = Depends(get_alert_engine),
@@ -87,14 +91,22 @@ async def get_admin_overview(
     active_alerts = [
         a.model_dump(mode="json") for a in all_alerts if a.status != AlertStatus.RESOLVED
     ]
+    recent_audit = (
+        [a.model_dump(mode="json") for a in store.list_audit_logs(limit=20)]
+        if "audit_view" in user.permissions
+        else []
+    )
     return {
         "admin_email": user.email,
+        "admin_display_name": user.display_name,
+        "access_role": user.access_role.value,
+        "permissions": list(user.permissions),
         "performance": monitor.snapshot(window_seconds=window_seconds),
         "billing": store.billing_summary(default_currency=default_currency),
         "circuit_breakers": breakers or {},
         "active_alerts": active_alerts,
         "alerts_total": len(all_alerts),
-        "recent_audit": [a.model_dump(mode="json") for a in store.list_audit_logs(limit=20)],
+        "recent_audit": recent_audit,
         "config": {
             "seller_country": seller_country,
             "default_currency": default_currency,
@@ -113,7 +125,7 @@ async def get_admin_overview(
 @router.get("/tax-profiles", dependencies=[Depends(check_api_rate_limit)])
 async def get_tax_profiles(
     response: Response,
-    user: AuthenticatedUser = Depends(require_role(Role.ADMIN)),
+    user: AdminActor = Depends(_require_overview_dep),
 ) -> Dict[str, Any]:
     del user
     _set_no_store(response)
@@ -130,7 +142,7 @@ async def get_tax_profiles(
 async def quote_tax(
     req: TaxQuoteRequest,
     response: Response,
-    user: AuthenticatedUser = Depends(require_role(Role.ADMIN)),
+    user: AdminActor = Depends(_require_overview_dep),
 ) -> Dict[str, Any]:
     del user
     _set_no_store(response)
@@ -149,7 +161,7 @@ async def quote_tax(
 async def get_performance_metrics(
     response: Response,
     window_seconds: int = Query(default=300, ge=10, le=86_400),
-    user: AuthenticatedUser = Depends(require_role(Role.ADMIN)),
+    user: AdminActor = Depends(_require_overview_dep),
     monitor: PerformanceMonitor = Depends(get_performance_monitor),
 ) -> Dict[str, Any]:
     del user
@@ -165,7 +177,7 @@ async def get_performance_metrics(
 async def list_subscriptions(
     response: Response,
     status_filter: Optional[SubscriptionStatus] = Query(default=None, alias="status"),
-    user: AuthenticatedUser = Depends(require_role(Role.ADMIN)),
+    user: AdminActor = Depends(_require_overview_dep),
     store: AdminOperationsStore = Depends(get_admin_store),
 ) -> List[SubscriptionRecord]:
     del user
@@ -182,7 +194,7 @@ async def list_subscriptions(
 async def create_subscription(
     req: SubscriptionCreateRequest,
     response: Response,
-    user: AuthenticatedUser = Depends(require_role(Role.ADMIN)),
+    user: AdminActor = Depends(_require_billing_dep),
     store: AdminOperationsStore = Depends(get_admin_store),
     alerts: AlertEngine = Depends(get_alert_engine),
 ) -> SubscriptionRecord:
@@ -214,7 +226,7 @@ async def update_subscription_status(
     subscription_id: str,
     req: SubscriptionStatusUpdateRequest,
     response: Response,
-    user: AuthenticatedUser = Depends(require_role(Role.ADMIN)),
+    user: AdminActor = Depends(_require_billing_dep),
     store: AdminOperationsStore = Depends(get_admin_store),
     alerts: AlertEngine = Depends(get_alert_engine),
 ) -> SubscriptionRecord:
@@ -244,7 +256,7 @@ async def list_payments(
     response: Response,
     status_filter: Optional[PaymentStatus] = Query(default=None, alias="status"),
     limit: int = Query(default=100, ge=1, le=500),
-    user: AuthenticatedUser = Depends(require_role(Role.ADMIN)),
+    user: AdminActor = Depends(_require_overview_dep),
     store: AdminOperationsStore = Depends(get_admin_store),
 ) -> List[PaymentRecord]:
     del user
@@ -261,7 +273,7 @@ async def list_payments(
 async def record_payment(
     req: PaymentCreateRequest,
     response: Response,
-    user: AuthenticatedUser = Depends(require_role(Role.ADMIN)),
+    user: AdminActor = Depends(_require_billing_dep),
     store: AdminOperationsStore = Depends(get_admin_store),
     alerts: AlertEngine = Depends(get_alert_engine),
 ) -> PaymentRecord:
@@ -417,7 +429,7 @@ async def list_alerts(
     request: Request,
     response: Response,
     status_filter: Optional[AlertStatus] = Query(default=None, alias="status"),
-    user: AuthenticatedUser = Depends(require_role(Role.ADMIN)),
+    user: AdminActor = Depends(_require_overview_dep),
     store: AdminOperationsStore = Depends(get_admin_store),
     monitor: PerformanceMonitor = Depends(get_performance_monitor),
     alerts: AlertEngine = Depends(get_alert_engine),
@@ -440,7 +452,7 @@ async def list_alerts(
 async def acknowledge_alert(
     alert_id: str,
     response: Response,
-    user: AuthenticatedUser = Depends(require_role(Role.ADMIN)),
+    user: AdminActor = Depends(_require_alerts_dep),
     store: AdminOperationsStore = Depends(get_admin_store),
     alerts: AlertEngine = Depends(get_alert_engine),
 ) -> AlertRecord:
@@ -465,7 +477,7 @@ async def acknowledge_alert(
 async def resolve_alert(
     alert_id: str,
     response: Response,
-    user: AuthenticatedUser = Depends(require_role(Role.ADMIN)),
+    user: AdminActor = Depends(_require_alerts_dep),
     store: AdminOperationsStore = Depends(get_admin_store),
     alerts: AlertEngine = Depends(get_alert_engine),
 ) -> AlertRecord:
@@ -490,7 +502,7 @@ async def resolve_alert(
 async def list_audit_logs(
     response: Response,
     limit: int = Query(default=100, ge=1, le=500),
-    user: AuthenticatedUser = Depends(require_role(Role.ADMIN)),
+    user: AdminActor = Depends(_require_audit_dep),
     store: AdminOperationsStore = Depends(get_admin_store),
 ) -> List[AdminAuditEntry]:
     del user

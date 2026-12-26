@@ -220,6 +220,16 @@ class Settings(BaseSettings):
         default=30, ge=5, le=3600, alias="ADMIN_MONITOR_INTERVAL_SECONDS"
     )
     admin_monitor_enabled: bool = Field(default=False, alias="ADMIN_MONITOR_ENABLED")
+    admin_bootstrap_email: Optional[str] = Field(default=None, alias="ADMIN_BOOTSTRAP_EMAIL")
+    admin_bootstrap_phone: Optional[str] = Field(default=None, alias="ADMIN_BOOTSTRAP_PHONE")
+    admin_bootstrap_password: Optional[SecretStr] = Field(
+        default=None, alias="ADMIN_BOOTSTRAP_PASSWORD"
+    )
+    admin_otp_webhook_url: Optional[SecretStr] = Field(default=None, alias="ADMIN_OTP_WEBHOOK_URL")
+    admin_otp_debug_log: bool = Field(default=False, alias="ADMIN_OTP_DEBUG_LOG")
+    admin_session_ttl_seconds: int = Field(
+        default=28_800, ge=300, le=86_400, alias="ADMIN_SESSION_TTL_SECONDS"
+    )
 
     @property
     def is_local_env(self) -> bool:

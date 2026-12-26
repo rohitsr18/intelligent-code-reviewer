@@ -140,6 +140,16 @@ Python, JavaScript, TypeScript, Go, Rust, Java, C++, C, C#, Kotlin, Swift, PHP, 
 | `POST` | `/api/v1/adapters/{adapter_id}/promote` | Promote an eval-passed enterprise adapter to active routing (admin only). |
 | `POST` | `/api/v1/adapters/{adapter_id}/rollback` | Roll back an active adapter to previous approved version or base model (admin only). |
 | `GET` | `/api/v1/admin/overview` | 24×7 admin operations overview combining performance SLA, multi-currency billing summary, active alerts, and audit log (admin only). |
+| `GET` | `/api/v1/admin/auth/bootstrap-status` | Report whether at least one admin account has been configured (no PII). |
+| `POST` | `/api/v1/admin/auth/login` | Admin sign-in via email or phone number + scrypt password (sets HttpOnly SameSite=Strict session cookie + CSRF token). |
+| `POST` | `/api/v1/admin/auth/logout` | Revoke active admin session token and clear cookie. |
+| `GET` | `/api/v1/admin/auth/me` | Return current signed-in admin profile, role, granular permissions, and CSRF token. |
+| `POST` | `/api/v1/admin/auth/forgot-password/request` | Request a 6-digit single-use OTP via email or phone (rate-limited, anti-enumeration safe). |
+| `POST` | `/api/v1/admin/auth/forgot-password/reset` | Verify OTP, update scrypt password, and revoke all active sessions for that account. |
+| `GET` | `/api/v1/admin/users` | List admin/staff accounts with access roles and permissions (`super_admin` only). |
+| `POST` | `/api/v1/admin/users` | Create an admin/staff account with granular role (`super_admin`, `website_manager`, `perf_engineer`, `support_viewer`). |
+| `PUT` | `/api/v1/admin/users/{user_id}` | Update user access role or active status with last-Super-Admin lockout protection (`super_admin` only). |
+| `DELETE` | `/api/v1/admin/users/{user_id}` | Remove an admin/staff account and revoke its sessions (`super_admin` only). |
 | `GET` | `/api/v1/admin/tax-profiles` | List supported ISO country-to-currency and indirect tax profiles (admin only). |
 | `POST` | `/api/v1/admin/tax-quote` | Calculate indicative country tax, B2B reverse charge, and total using exact decimal arithmetic (admin only). |
 | `GET` | `/api/v1/admin/performance` | Rolling latency percentiles (`p50`/`p95`/`p99`), error rate, availability, and slowest endpoints (admin only). |

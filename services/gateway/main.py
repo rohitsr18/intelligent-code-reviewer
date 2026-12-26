@@ -80,6 +80,9 @@ _PASSTHROUGH_REQ_HEADERS = (
     "x-gitlab-token",
     "stripe-signature",
     "idempotency-key",
+    "cookie",
+    "authorization",
+    "x-admin-csrf",
 )
 _PASSTHROUGH_RESP_HEADERS = (
     "content-type",
@@ -89,6 +92,7 @@ _PASSTHROUGH_RESP_HEADERS = (
     "retry-after",
     "cache-control",
     "pragma",
+    "set-cookie",
 )
 _FORBIDDEN_INCOMING_HEADERS = frozenset(
     {
@@ -107,10 +111,12 @@ def resolve_target_service(path: str, method: str) -> Optional[Tuple[str, bool]]
         return ("integrations", False)
     if path == "/api/v1/admin/webhooks/stripe":
         return ("billing-tax", False)
+    if path.startswith("/api/v1/admin/auth/"):
+        return ("admin-portal", False)
     if path.startswith("/api/v1/public/"):
         return ("public-site", False)
     if path == "/api/v1/admin" or path.startswith("/api/v1/admin/"):
-        return ("admin-portal", True)
+        return ("admin-portal", False)
     if path in _STATIC_ANALYSIS_PATHS:
         return ("static-analysis", True)
     if path in _ORCHESTRATOR_EXACT_PATHS or _SESSION_REVISE_RE.fullmatch(path):
@@ -285,6 +291,18 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
         actor: Optional[AuthenticatedUser] = None
         if requires_auth:
             actor = await get_current_user(request)
+        elif path == "/api/v1/admin" or (
+            path.startswith("/api/v1/admin/")
+            and not path.startswith("/api/v1/admin/auth/")
+            and path != "/api/v1/admin/webhooks/stripe"
+        ):
+            # Support dual auth: session cookie/bearer handled by admin-portal, or verified IAP/mock
+            has_session_cred = bool(
+                request.cookies.get("cs_admin_session")
+                or request.headers.get("authorization", "").lower().startswith("bearer ")
+            )
+            if not has_session_cred:
+                actor = await get_current_user(request)
 
         client = reg.get(target_name)
         if client is None:
