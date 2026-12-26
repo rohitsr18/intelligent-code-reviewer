@@ -1,14 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { apiRequest } from "../shared/api.js";
 import { copyToClipboard, fmtMoney, makeIdemKey } from "../shared/format.js";
+import { CardBrandLogo } from "./CardBrandLogo.jsx";
 
 const DEFAULT_CARDS = [
   { id: "visa", label: "Visa" },
   { id: "mastercard", label: "Mastercard" },
   { id: "amex", label: "American Express" },
-  { id: "discover", label: "Discover" },
   { id: "jcb", label: "JCB" },
-  { id: "unionpay", label: "UnionPay" },
   { id: "diners", label: "Diners Club" },
 ];
 
@@ -306,34 +305,46 @@ export default function CheckoutModal({
               </div>
             </div>
 
-            <div className="form-row-2">
-              <div className="field">
-                <label htmlFor="co-card-brand">Credit Card Network (Global)</label>
-                <select
-                  id="co-card-brand"
-                  value={cardBrand}
-                  onChange={(e) => setCardBrand(e.target.value)}
-                >
-                  {brands.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.label}
-                    </option>
-                  ))}
-                </select>
+            <div className="field">
+              <span id="co-card-brand-label" className="control-label">
+                Credit Card Network (Global)
+              </span>
+              <div
+                className="card-picker-grid"
+                role="radiogroup"
+                aria-labelledby="co-card-brand-label"
+              >
+                {brands.map((b) => {
+                  const selected = cardBrand === b.id;
+                  return (
+                    <button
+                      key={b.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      aria-label={b.label}
+                      title={b.label}
+                      className={`card-picker-btn${selected ? " is-selected" : ""}`}
+                      onClick={() => setCardBrand(b.id)}
+                    >
+                      <CardBrandLogo id={b.id} label={b.label} size="md" />
+                    </button>
+                  );
+                })}
               </div>
-              <div className="field">
-                <label htmlFor="co-card-last4">Card Last 4 Digits (optional)</label>
-                <input
-                  id="co-card-last4"
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={4}
-                  pattern="\d{4}"
-                  placeholder="4242"
-                  value={cardLast4}
-                  onChange={(e) => setCardLast4(e.target.value.replace(/\D/g, "").slice(0, 4))}
-                />
-              </div>
+            </div>
+            <div className="field">
+              <label htmlFor="co-card-last4">Card Last 4 Digits (optional)</label>
+              <input
+                id="co-card-last4"
+                type="text"
+                inputMode="numeric"
+                maxLength={4}
+                pattern="\d{4}"
+                placeholder="4242"
+                value={cardLast4}
+                onChange={(e) => setCardLast4(e.target.value.replace(/\D/g, "").slice(0, 4))}
+              />
             </div>
             <p className="fine-print left">
               PCI-safe checkout: never enter full card numbers or CVV here. Live charges tokenize

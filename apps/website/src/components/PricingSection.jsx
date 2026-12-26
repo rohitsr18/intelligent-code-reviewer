@@ -1,12 +1,11 @@
 import { fmtMoney } from "../shared/format.js";
+import { CardBrandLogo } from "./CardBrandLogo.jsx";
 
 const DEFAULT_CARDS = [
   { id: "visa", label: "Visa" },
   { id: "mastercard", label: "Mastercard" },
   { id: "amex", label: "American Express" },
-  { id: "discover", label: "Discover" },
   { id: "jcb", label: "JCB" },
-  { id: "unionpay", label: "UnionPay" },
   { id: "diners", label: "Diners Club" },
 ];
 
@@ -142,9 +141,7 @@ export default function PricingSection({
           <span className="card-brands-label mono">Accepted worldwide via tokenized checkout:</span>
           <div className="card-brands-list">
             {cards.map((b) => (
-              <span key={b.id} className="card-brand-chip mono">
-                {b.label}
-              </span>
+              <CardBrandLogo key={b.id} id={b.id} label={b.label} size="md" />
             ))}
           </div>
         </div>

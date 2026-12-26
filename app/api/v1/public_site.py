@@ -210,9 +210,7 @@ class PublicQuoteRequest(BaseModel):
     platform: str = Field(default="both", pattern=r"^(macos|windows|both)$")
     customer_tax_id: Optional[str] = Field(default=None, max_length=32)
     is_b2b: bool = False
-    card_brand: Optional[str] = Field(
-        default=None, pattern=r"^(visa|mastercard|amex|discover|jcb|unionpay|diners)$"
-    )
+    card_brand: Optional[str] = Field(default=None, pattern=r"^(visa|mastercard|amex|jcb|diners)$")
 
     @field_validator("country_code")
     @classmethod
@@ -236,9 +234,7 @@ class PublicSubscribeRequest(BaseModel):
     platform: str = Field(default="both", pattern=r"^(macos|windows|both)$")
     customer_tax_id: Optional[str] = Field(default=None, max_length=32)
     is_b2b: bool = False
-    card_brand: str = Field(
-        default="visa", pattern=r"^(visa|mastercard|amex|discover|jcb|unionpay|diners)$"
-    )
+    card_brand: str = Field(default="visa", pattern=r"^(visa|mastercard|amex|jcb|diners)$")
     card_last4: Optional[str] = Field(default=None, pattern=r"^\d{4}$")
     masked_payment_method: Optional[str] = Field(default=None, max_length=64)
     accepted_terms: bool = Field(...)
