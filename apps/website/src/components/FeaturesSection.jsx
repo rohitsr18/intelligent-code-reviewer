@@ -8,213 +8,210 @@ const CATEGORIES = [
   { id: "governance", label: "Governance" },
 ];
 
-const UNIQUE_FEATURES = [
+const FEATURES = [
   {
     num: "01",
     category: "ai_review",
     tag: "AI Review",
-    title: "Cross-Model Inversion",
-    short: "Different model family reviews AI-authored code.",
-    summary:
-      "Routes diffs written by Claude, GPT, or Gemini to an independent model family so one model never grades its own blind spots.",
+    title: "Cross-Model Review",
+    tagline: "A second model family audits every diff.",
+    summary: "Route Claude, GPT, or Gemini diffs to an independent model family.",
     points: [
-      "Explicit author-model selector with automatic cross-family routing",
-      "Unified allowlisted registry for Gemini, GPT, and Claude",
-      "Consistent behavior across local CLI dry runs and PR bots",
+      "Claude, GPT & Gemini routing",
+      "Reduces shared model blind spots",
+      "Works in CLI and PR workflows",
     ],
-    baseline: "Single default model per PR; shared blind spots go unchallenged.",
-    codeclap: "Independent model family audits edge cases and hidden logic flaws.",
   },
   {
     num: "02",
     category: "security",
     tag: "Security",
-    title: "Local Pre-Push Redaction",
-    short: "Masks 21 secret types before code leaves your laptop.",
-    summary:
-      "Runs on macOS or Windows before git push, redacting credentials and marked proprietary blocks prior to remote upload or LLM calls.",
+    title: "Pre-Push Redaction",
+    tagline: "21 secret types masked before upload.",
+    summary: "Scrub credentials and marked proprietary blocks locally before push.",
     points: [
-      "21 named secret types, entropy checks, and PII detection",
-      "Withholds PROPRIETARY_BEGIN..END blocks on the workstation",
-      "Dry-run flag previews the exact outbound payload first",
+      "Runs on macOS & Windows",
+      "Withholds PROPRIETARY blocks",
+      "Dry-run payload preview",
     ],
-    baseline: "Scans secrets in cloud PR pipelines or git history after push.",
-    codeclap: "Redacts secrets and proprietary blocks locally before push.",
   },
   {
     num: "03",
     category: "speed_cost",
     tag: "Speed & Cost",
-    title: "Tier-1 AST Compression",
-    short: "Zero-token checks plus compact AST Review Packets.",
-    summary:
-      "Deterministic static checks run first at zero token cost; boilerplate bodies are stripped while signatures and callers stay intact.",
+    title: "AST Compression",
+    tagline: "Zero-token checks. Compact model context.",
+    summary: "Run static checks locally and send only high-signal signatures.",
     points: [
-      "Skips LLM calls completely on deterministic-only diffs",
-      "Preserves AST signatures, docstrings, imports, and callers",
-      "Cuts token spend on high-churn repositories and BYOK keys",
+      "Skips AI on static-only diffs",
+      "Keeps signatures & callers",
+      "Predictable low token spend",
     ],
-    baseline: "Forwards broad raw diffs to metered inference on every run.",
-    codeclap: "Resolves deterministic checks locally; LLMs focus on logic.",
   },
   {
     num: "04",
     category: "speed_cost",
     tag: "Speed & Cost",
-    title: "Evidence Gate & Quiet Mode",
-    short: "Zero speculative comments; fixed threads auto-close.",
-    summary:
-      "Drops findings that fail to cite a line, hunk, or inspected caller, collapses minor nitpicks, and closes resolved threads on re-push.",
+    title: "Quiet Mode",
+    tagline: "Evidence-backed feedback with zero noise.",
+    summary: "Cite real lines or callers, collapse nitpicks, and close fixed threads.",
     points: [
-      "Requires concrete line, hunk, or caller evidence per comment",
-      "Bundles minor style notes into one collapsed digest",
-      "Automatically resolves addressed findings on follow-up commits",
+      "Strict line & caller citations",
+      "Single collapsed nitpick digest",
+      "Auto-resolves fixed threads",
     ],
-    baseline: "Configurable PR chatter without mandatory caller citations.",
-    codeclap: "Evidence-backed feedback with digest mode and auto-resolve.",
   },
   {
     num: "05",
     category: "security",
     tag: "Security",
-    title: "MCP & Agentic Security",
-    short: "Catches wildcard tool scopes and prompt-injection sinks.",
-    summary:
-      "Purpose-built security gate for Model Context Protocol servers and AI agent tools beyond traditional SAST or web pentest rules.",
+    title: "MCP Security",
+    tagline: "Guards agent tools and prompt sinks.",
+    summary: "Inspect Model Context Protocol configs and AI agent tools on each PR.",
     points: [
-      "Flags wildcard scopes (*, fs:*, shell:*) and auto-approved tools",
-      "Detects prompt-injection sinks and agent-tool SSRF paths",
-      "Blocks auth and IAP bypass patterns in configuration diffs",
+      "Flags wildcard tool scopes",
+      "Detects prompt-injection sinks",
+      "Catches auth & IAP bypasses",
     ],
-    baseline: "Classic SAST, SCA, IaC, and web pentest rules.",
-    codeclap: "Dedicated MCP tool-scope, prompt-injection, and IAP checks.",
   },
   {
     num: "06",
     category: "ai_review",
     tag: "AI Review",
-    title: "AI Slop & API Hallucinations",
-    short: "Flags bloat, unverified APIs, and untested branches.",
-    summary:
-      "Zero-LLM-cost AST and heuristic detector catching agent-generated maintenance bloat before it enters the main branch.",
+    title: "Slop Detection",
+    tagline: "Spots bloat, dead code, and bad APIs.",
+    summary: "Deterministic AST checks catch maintenance bloat before merge.",
     points: [
-      "Finds dead code, redundant abstractions, and duplicated logic",
-      "Flags deprecated or unverified library API calls early",
-      "Highlights newly introduced branches missing edge-case tests",
+      "Zero-LLM static heuristics",
+      "Flags unverified library APIs",
+      "Finds untested new branches",
     ],
-    baseline: "General smells and dead-code checks without branch slop scoring.",
-    codeclap: "Built-in checks for agent bloat, fake APIs, and branch tests.",
   },
   {
     num: "07",
     category: "governance",
     tag: "Governance",
-    title: "Blast-Radius Risk Routing",
-    short: "0–100 merge risk score from churn and caller fan-in.",
-    summary:
-      "Combines sensitivity tiers (auth, payments, IaC), git churn hotspots, and import fan-in to answer whether a PR should merge now.",
+    title: "Blast-Radius Score",
+    tagline: "Know merge risk before you approve.",
+    summary: "Score PRs 0–100 from churn history, sensitivity, and caller fan-in.",
     points: [
-      "Ranks every PR Low, Medium, or High (0–100 risk score)",
-      "Fast-tracks low-risk docs and UI updates automatically",
-      "Routes auth, billing, and migration edits to senior reviewers",
+      "Low, Medium & High risk tiers",
+      "Fast-tracks docs & UI updates",
+      "Routes auth diffs to seniors",
     ],
-    baseline: "Per-PR severity findings without cross-file blast-radius routing.",
-    codeclap: "Scores downstream impact and recommends reviewer tier.",
   },
   {
     num: "08",
     category: "governance",
     tag: "Governance",
-    title: "Postmortem Rules & PromptGuard",
-    short: "Turns outage lessons into guarded repo-level rules.",
-    summary:
-      "Ingests past incident postmortems and dismissed PR replies as persistent rules, while screening custom prompt profiles for injection.",
+    title: "Team Memory",
+    tagline: "Past lessons become guarded repo rules.",
+    summary: "Turn incident notes and dismissed comments into reusable checks.",
     points: [
-      "Converts incident notes into reusable repository guardrails",
-      "Auto-saves team feedback across future pull requests",
-      "Validates org and repo prompt profiles through PromptGuard",
+      "Postmortem rule ingestion",
+      "Saves repo-level feedback",
+      "PromptGuard-screened profiles",
     ],
-    baseline: "Custom prompts and PR learnings without injection screening.",
-    codeclap: "Structured postmortem memory plus PromptGuard validation.",
   },
   {
     num: "09",
     category: "speed_cost",
     tag: "Speed & Cost",
-    title: "AST-Verified Batch Auto-Fix",
-    short: "Syntax-checked fixes up to 500 findings per sweep.",
-    summary:
-      "Deterministic AST compilation and strict JSON validation run on every patch before proposing single PRs or large multi-file cleanups.",
+    title: "Verified Auto-Fix",
+    tagline: "Syntax-checked patches at batch scale.",
+    summary: "Compile-check every generated patch across single and batch PR sweeps.",
     points: [
-      "Blocks broken syntax via AST compile and strict JSON dry runs",
-      "Plans batch sweeps up to 500 findings across 100 files",
-      "Keeps one-click committable suggestions breakout-safe",
+      "AST & strict JSON dry runs",
+      "Up to 500 fixes per sweep",
+      "One-click safe suggestions",
     ],
-    baseline: "Automated fixes focused mainly on individual findings or CVEs.",
-    codeclap: "AST-verified patches scaling to 500-finding batch sweeps.",
   },
   {
     num: "10",
     category: "governance",
     tag: "Governance",
-    title: "Private Vertex AI Adapters",
-    short: "Eval-gated tuning on internal SDKs with rollback.",
-    summary:
-      "Builds DLP-scrubbed, prompt-guarded, IP-attested JSONL datasets for Vertex AI Model Garden tuning with strict promotion gates.",
+    title: "Private Adapters",
+    tagline: "Tune models safely on your SDKs.",
+    summary: "Build DLP-scrubbed Vertex AI adapters with eval gates and rollback.",
     points: [
-      "Scrubs secrets and checks IP attestation before dataset export",
-      "Requires passing evaluation metrics before adapter promotion",
-      "Supports instant registry rollback without downtime",
+      "DLP & IP-attested JSONL",
+      "Eval-gated model promotion",
+      "Instant version rollback",
     ],
-    baseline: "Vendor-managed models tuned via custom prompt text.",
-    codeclap: "Private, eval-gated enterprise adapters with rollback.",
   },
   {
     num: "11",
     category: "ai_review",
     tag: "AI Review",
-    title: "Contract, Arch & Intent Guards",
-    short: "Detects API drift, layer leaks, and debug leftovers.",
-    summary:
-      "Guards backward compatibility, clean-architecture boundaries, stated PR scope, and stray debug artifacts deterministically on each diff.",
+    title: "Contract Guards",
+    tagline: "Catches drift, leaks, and debug leftovers.",
+    summary: "Protect API contracts, clean layers, and PR scope deterministically.",
     points: [
-      "Flags breaking API contracts and risky DB migration drift",
-      "Enforces repository clean-architecture import boundaries",
-      "Sweeps console.log, breakpoint(), and conflict markers",
+      "API & schema drift detection",
+      "Clean-architecture rules",
+      "Sweeps logs & merge markers",
     ],
-    baseline: "General quality, security, and IaC checks on changed files.",
-    codeclap: "Built-in contract drift, arch boundary, and artifact guards.",
   },
   {
     num: "12",
     category: "governance",
     tag: "Governance",
-    title: "Flat Pricing & Fault Isolation",
-    short: "Unified OS license on 13 circuit-broken services.",
-    summary:
-      "Replaces per-developer modular add-ons with flat team pricing, one macOS + Windows + CI license, and isolated microservices.",
+    title: "Flat Plans",
+    tagline: "One license. Isolated microservices.",
+    summary: "Simple Individual and Business plans with zero per-review fees.",
     points: [
-      "Zero per-file or re-review fees; 7-day trial on every plan",
-      "One subscription covers macOS, Windows, and CI workflows",
-      "13 fault-isolated services behind circuit breakers; VPC ready",
+      "Business: 1 Admin + 10 users",
+      "macOS, Windows & CI included",
+      "13 circuit-broken services",
     ],
-    baseline: "Modular per-developer tiers splitting review and security.",
-    codeclap: "Flat team pricing, unified OS license, isolated mesh.",
   },
 ];
+
+function CategoryIcon({ category }) {
+  if (category === "security") {
+    return (
+      <svg viewBox="0 0 24 24" className="cap-icon-svg" aria-hidden="true">
+        <path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6l7-3z" />
+        <path d="M9.5 12l1.8 1.8L15 10" />
+      </svg>
+    );
+  }
+  if (category === "speed_cost") {
+    return (
+      <svg viewBox="0 0 24 24" className="cap-icon-svg" aria-hidden="true">
+        <path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z" />
+      </svg>
+    );
+  }
+  if (category === "governance") {
+    return (
+      <svg viewBox="0 0 24 24" className="cap-icon-svg" aria-hidden="true">
+        <path d="M12 3l9 5-9 5-9-5 9-5z" />
+        <path d="M3 13l9 5 9-5" />
+        <path d="M3 18l9 5 9-5" />
+      </svg>
+    );
+  }
+  return (
+    <svg viewBox="0 0 24 24" className="cap-icon-svg" aria-hidden="true">
+      <circle cx="8" cy="12" r="4" />
+      <circle cx="16" cy="12" r="4" />
+    </svg>
+  );
+}
 
 export default function FeaturesSection() {
   const [activeCategory, setActiveCategory] = useState("all");
   const [activeNum, setActiveNum] = useState("01");
   const [direction, setDirection] = useState("next");
   const progressRef = useRef(null);
-  const showcaseRef = useRef(null);
+  const stageRef = useRef(null);
 
   const visibleFeatures = useMemo(
     () =>
       activeCategory === "all"
-        ? UNIQUE_FEATURES
-        : UNIQUE_FEATURES.filter((item) => item.category === activeCategory),
+        ? FEATURES
+        : FEATURES.filter((item) => item.category === activeCategory),
     [activeCategory]
   );
 
@@ -233,9 +230,7 @@ export default function FeaturesSection() {
   const handleCategoryChange = (catId) => {
     if (catId === activeCategory) return;
     const nextList =
-      catId === "all"
-        ? UNIQUE_FEATURES
-        : UNIQUE_FEATURES.filter((item) => item.category === catId);
+      catId === "all" ? FEATURES : FEATURES.filter((item) => item.category === catId);
     setDirection("next");
     setActiveCategory(catId);
     if (!nextList.some((item) => item.num === activeNum)) {
@@ -253,8 +248,8 @@ export default function FeaturesSection() {
       setDirection(targetIdx >= activeIndex ? "next" : "prev");
       setActiveNum(num);
     }
-    if (scroll && showcaseRef.current) {
-      showcaseRef.current.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    if (scroll && stageRef.current) {
+      stageRef.current.scrollIntoView({ behavior: "smooth", block: "nearest" });
     }
   };
 
@@ -265,7 +260,7 @@ export default function FeaturesSection() {
     setActiveNum(visibleFeatures[nextIdx].num);
   };
 
-  const handleRailKeyDown = (e) => {
+  const handleKeyDown = (e) => {
     if (e.key === "ArrowDown" || e.key === "ArrowRight") {
       e.preventDefault();
       stepFeature(1);
@@ -275,27 +270,24 @@ export default function FeaturesSection() {
     }
   };
 
-  const panelMotionClass = direction === "prev" ? "cap-swap-prev" : "cap-swap-next";
+  const motionClass = direction === "prev" ? "cap-swap-prev" : "cap-swap-next";
 
   return (
     <section id="capabilities" className="section">
       <div className="container">
         <div className="cap-head reveal">
           <div className="section-head left cap-head-copy">
-            <span className="eyebrow-mono">Why codeClap</span>
-            <h2>Twelve advantages over CodeAnt AI &amp; similar tools.</h2>
-            <p>
-              Strictly what differs in architecture, privacy, signal quality, and pricing—stated
-              plainly with zero filler.
-            </p>
+            <span className="eyebrow-mono">Capabilities</span>
+            <h2>Review smarter. Ship cleaner.</h2>
+            <p>Twelve built-in capabilities for safer, faster pull requests.</p>
           </div>
 
-          <div className="cap-filter-bar" role="tablist" aria-label="Filter unique capabilities">
+          <div className="cap-filter-bar" role="tablist" aria-label="Filter capabilities">
             {CATEGORIES.map((cat) => {
               const count =
                 cat.id === "all"
-                  ? UNIQUE_FEATURES.length
-                  : UNIQUE_FEATURES.filter((item) => item.category === cat.id).length;
+                  ? FEATURES.length
+                  : FEATURES.filter((item) => item.category === cat.id).length;
               const isSelected = activeCategory === cat.id;
               return (
                 <button
@@ -314,12 +306,12 @@ export default function FeaturesSection() {
           </div>
         </div>
 
-        <div ref={showcaseRef} className="showcase-grid cap-showcase reveal reveal-delay-1">
+        <div ref={stageRef} className="cap-stage reveal reveal-delay-1">
           <div
-            className="showcase-rail cap-rail"
+            className="cap-rail"
             role="tablist"
-            aria-label="Unique capabilities list"
-            onKeyDown={handleRailKeyDown}
+            aria-label="Capabilities list"
+            onKeyDown={handleKeyDown}
           >
             {visibleFeatures.map((item, idx) => {
               const isActive = item.num === current.num;
@@ -329,36 +321,44 @@ export default function FeaturesSection() {
                   type="button"
                   role="tab"
                   aria-selected={isActive}
-                  className={`rail-item cap-rail-item cap-rail-stagger-${Math.min(idx, 11)}${
+                  className={`cap-rail-item cap-rail-stagger-${Math.min(idx, 11)}${
                     isActive ? " is-active" : ""
                   }`}
                   onClick={() => selectFeature(item.num)}
                 >
-                  <span className="rail-num mono">{item.num}</span>
-                  <span className="rail-label">
-                    <strong>{item.title}</strong>
-                    <small>{item.tag}</small>
+                  <span className="cap-rail-num mono">{item.num}</span>
+                  <span className="cap-rail-title">{item.title}</span>
+                  <span className="cap-rail-arrow" aria-hidden="true">
+                    →
                   </span>
                 </button>
               );
             })}
           </div>
 
-          <div className="cap-panel-shell">
+          <div className="cap-spotlight-shell">
             <div className="cap-progress-track" aria-hidden="true">
               <div ref={progressRef} className="cap-progress-bar" />
             </div>
 
             <article
               key={`${activeCategory}-${current.num}`}
-              className={`showcase-panel ${panelMotionClass}`}
+              className={`cap-spotlight ${motionClass}`}
               role="tabpanel"
               aria-live="polite"
             >
-              <div className="cap-panel-top">
-                <div className="panel-kicker mono">
-                  {current.num} / {current.tag}
+              <span className="cap-watermark mono" aria-hidden="true">
+                {current.num}
+              </span>
+
+              <div className="cap-spotlight-top">
+                <div className="cap-badge">
+                  <span className="cap-icon-box">
+                    <CategoryIcon category={current.category} />
+                  </span>
+                  <span className="mono">{current.tag}</span>
                 </div>
+
                 <div className="cap-stepper">
                   <span className="cap-step-count mono">
                     {String(activeIndex + 1).padStart(2, "0")} /{" "}
@@ -366,50 +366,43 @@ export default function FeaturesSection() {
                   </span>
                   <button
                     type="button"
-                    className="btn-chip cap-step-btn"
+                    className="btn-quiet cap-step-btn"
                     onClick={() => stepFeature(-1)}
-                    aria-label="Previous unique feature"
+                    aria-label="Previous capability"
                   >
-                    ← Prev
+                    ←
                   </button>
                   <button
                     type="button"
-                    className="btn-chip cap-step-btn"
+                    className="btn-quiet cap-step-btn"
                     onClick={() => stepFeature(1)}
-                    aria-label="Next unique feature"
+                    aria-label="Next capability"
                   >
-                    Next →
+                    →
                   </button>
                 </div>
               </div>
 
-              <h3>{current.title}</h3>
-              <p className="panel-summary">{current.summary}</p>
+              <div className="cap-spotlight-body">
+                <h3>{current.title}</h3>
+                <p className="cap-spotlight-tagline">{current.tagline}</p>
+                <p className="cap-spotlight-summary">{current.summary}</p>
+              </div>
 
-              <ul className="panel-list cap-points">
+              <ul className="cap-chips">
                 {current.points.map((pt, idx) => (
-                  <li key={pt} className={`cap-point-item cap-point-stagger-${idx}`}>
+                  <li key={pt} className={`cap-chip cap-point-stagger-${idx}`}>
+                    <span className="cap-chip-dot" aria-hidden="true" />
                     {pt}
                   </li>
                 ))}
               </ul>
-
-              <div className="contrast-grid cap-contrast">
-                <div className="contrast-cell">
-                  <span className="contrast-label">CodeAnt AI &amp; similar bots</span>
-                  <p>{current.baseline}</p>
-                </div>
-                <div className="contrast-cell is-codeclap">
-                  <span className="contrast-label">codeClap</span>
-                  <p>{current.codeclap}</p>
-                </div>
-              </div>
             </article>
           </div>
         </div>
 
-        <div className="cap-index-grid reveal reveal-delay-2" aria-label="All 12 unique features">
-          {UNIQUE_FEATURES.map((item) => {
+        <div className="cap-index-grid reveal reveal-delay-2" aria-label="All capabilities">
+          {FEATURES.map((item) => {
             const isSelected = item.num === current.num;
             const inFilter = activeCategory === "all" || item.category === activeCategory;
             return (
@@ -422,22 +415,18 @@ export default function FeaturesSection() {
                 }`}
                 onClick={() => selectFeature(item.num, { scroll: true })}
               >
-                <div className="cap-index-meta mono">
-                  <span>{item.num}</span>
-                  <span>{item.tag}</span>
+                <div className="cap-index-head">
+                  <span className="cap-index-icon">
+                    <CategoryIcon category={item.category} />
+                  </span>
+                  <span className="mono cap-index-num">{item.num}</span>
                 </div>
                 <strong>{item.title}</strong>
-                <span>{item.short}</span>
+                <span>{item.tagline}</span>
               </button>
             );
           })}
         </div>
-
-        <p className="fine-print left">
-          Parity capabilities (GitHub/GitLab/Bitbucket/Azure DevOps, PR summaries, chat, SAST, SCA,
-          IaC, Jira scope, IDE plugins) are intentionally omitted above to focus on architectural
-          differences. Competitor notes reflect publicly documented defaults.
-        </p>
       </div>
     </section>
   );
