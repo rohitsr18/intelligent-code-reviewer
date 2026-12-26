@@ -1,56 +1,83 @@
 import { useEffect, useRef, useState } from "react";
 
-const DEMO_SCENARIOS = [
+const SCENARIOS = [
   {
     key: "inversion",
-    label: "Inversion",
-    title: "code-sarathi • model-inversion",
-    badges: ["Author: Claude", "Reviewer: Gemini", "Anti-Echo-Chamber"],
-    code:
-      "def refund_order(order_id, amount):\n" +
-      "    order = db.get(order_id)\n" +
-      "    # Missed idempotency & race condition check\n" +
-      "    order.status = 'refunded'\n" +
-      "    gateway.refund(order.charge_id, amount)",
-    finding:
-      "HIGH [Evidence: lines 2-5]: Check-then-act race allows double refunds. Add atomic DB lock + Idempotency-Key before calling gateway.refund().",
+    num: "01",
+    label: "Cross-Model",
+    file: "payments/refunds.py",
+    meta: "Author: Claude  ->  Reviewer: Gemini",
+    lines: [
+      { ln: "41", type: "ctx", text: "def refund_order(order_id: str, amount: int):" },
+      { ln: "42", type: "ctx", text: "    order = db.get_order(order_id)" },
+      { ln: "43", type: "del", text: "    order.status = 'refunded'" },
+      { ln: "44", type: "del", text: "    return gateway.refund(order.charge_id, amount)" },
+      { ln: "43", type: "add", text: "    with db.transaction():" },
+      { ln: "44", type: "add", text: "        locked = db.lock_for_update(order_id)" },
+      { ln: "45", type: "add", text: "        return gateway.refund(locked.charge_id, amount, key=order_id)" },
+    ],
+    severity: "HIGH",
+    sevTone: "high",
+    cite: "payments/refunds.py:42-44",
+    comment:
+      "Check-then-act race permits concurrent double refunds. Wrap the status transition in a row lock and pass an idempotency key to the payment gateway.",
   },
   {
     key: "redaction",
-    label: "Redaction",
-    title: "code-sarathi • pre-push-gatekeeper",
-    badges: ["macOS / Windows CLI", "15+ Secrets Masked", "Zero Leak"],
-    code:
-      "- STRIPE_KEY=\"sk_live_[REDACTED_SECRET]\"\n" +
-      "- # PROPRIETARY_BEGIN ... PROPRIETARY_END\n" +
-      "+ STRIPE_KEY=\"[REDACTED_SECRET_1]\"\n" +
-      "+ # [REDACTED_PROPRIETARY_BLOCK_1]",
-    finding:
-      "PRE-PUSH SAFE: Sensitive token and proprietary block redacted locally on your machine before building the compressed AST Review Packet.",
+    num: "02",
+    label: "Pre-Push DLP",
+    file: "config/settings.py",
+    meta: "Local Hook  ·  Before LLM Upload",
+    lines: [
+      { ln: "12", type: "ctx", text: "API_HOST = 'internal-billing.local'" },
+      { ln: "13", type: "del", text: "WEBHOOK_SECRET = 'whsec_example_local_token_value'" },
+      { ln: "14", type: "del", text: "# PROPRIETARY_BEGIN billing_scoring_formula" },
+      { ln: "13", type: "add", text: "WEBHOOK_SECRET = '[REDACTED_SECRET_1]'" },
+      { ln: "14", type: "add", text: "# [REDACTED_PROPRIETARY_BLOCK_1]" },
+    ],
+    severity: "LOCAL DLP",
+    sevTone: "ok",
+    cite: "pre-push hook (workstation)",
+    comment:
+      "15+ secret patterns and delimited proprietary blocks are replaced on your workstation before generating the compressed Review Packet.",
   },
   {
     key: "mcp",
+    num: "03",
     label: "MCP Gate",
-    title: "code-sarathi • mcp-security-gate",
-    badges: ["AI-Native Security", "Tool Scope Guard", "OWASP LLM"],
-    code:
-      "@mcp.tool(scopes=['*'])\n" +
-      "def run_admin_query(sql: str):\n" +
-      "    return db.execute(f'SELECT * FROM users WHERE {sql}')",
-    finding:
-      "CRITICAL [MCP-001]: Overly permissive '*' tool scope + unsanitized prompt-to-SQL sink. Enforce least-privilege scope and parameterized queries.",
+    file: "mcp/admin_tools.py",
+    meta: "Tier-1 Static  ·  AI-Native Security",
+    lines: [
+      { ln: "08", type: "del", text: "@mcp.tool(scopes=['*'])" },
+      { ln: "09", type: "ctx", text: "def lookup_user(filter_sql: str):" },
+      { ln: "10", type: "del", text: "    return db.execute(f'SELECT id FROM users WHERE {filter_sql}')" },
+      { ln: "08", type: "add", text: "@mcp.tool(scopes=['users:read'])" },
+      { ln: "10", type: "add", text: "    return db.execute('SELECT id FROM users WHERE email = %s', (email,))" },
+    ],
+    severity: "CRITICAL",
+    sevTone: "crit",
+    cite: "mcp/admin_tools.py:8-10",
+    comment:
+      "Overly broad wildcard tool scope combined with string-interpolated SQL sink. Restrict tool scopes and bind query parameters.",
   },
   {
     key: "slop",
+    num: "04",
     label: "AI Slop",
-    title: "code-sarathi • ai-slop-detector",
-    badges: ["Hallucination Check", "Dead Code", "Branch Test Gap"],
-    code:
-      "class AbstractUserFactoryWrapper:\n" +
-      "    def build(self, name):\n" +
-      "        return httpx.get_magic_json(name)  # hallucinated API",
-    finding:
-      "MEDIUM [SLOP-004]: Unnecessary abstraction layer + unknown library method httpx.get_magic_json(). Remove wrapper and use verified httpx.get().json().",
+    file: "services/profile.py",
+    meta: "Hallucination & Complexity Check",
+    lines: [
+      { ln: "19", type: "del", text: "class UserHttpClientAdapterFactory:" },
+      { ln: "20", type: "del", text: "    def fetch(self, url: str):" },
+      { ln: "21", type: "del", text: "        return httpx.fetch_json_auto(url)" },
+      { ln: "19", type: "add", text: "def fetch_profile(url: str) -> dict:" },
+      { ln: "20", type: "add", text: "    return httpx.get(url, timeout=5.0).json()" },
+    ],
+    severity: "MEDIUM",
+    sevTone: "med",
+    cite: "services/profile.py:19-21",
+    comment:
+      "Redundant single-method wrapper and unverified library call (httpx.fetch_json_auto). Simplify to a standard timeout-bounded request.",
   },
 ];
 
@@ -58,16 +85,16 @@ export default function HeroDemo() {
   const [activeKey, setActiveKey] = useState("inversion");
   const [paused, setPaused] = useState(false);
   const [swapping, setSwapping] = useState(false);
-  const timeoutRef = useRef(null);
+  const timerRef = useRef(null);
 
   const selectScenario = (nextKey) => {
     if (nextKey === activeKey) return;
     setSwapping(true);
-    if (timeoutRef.current) clearTimeout(timeoutRef.current);
-    timeoutRef.current = setTimeout(() => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => {
       setActiveKey(nextKey);
       setSwapping(false);
-    }, 150);
+    }, 120);
   };
 
   useEffect(() => {
@@ -76,63 +103,71 @@ export default function HeroDemo() {
     if (paused || reduced) return undefined;
     const id = setInterval(() => {
       setActiveKey((curr) => {
-        const idx = DEMO_SCENARIOS.findIndex((s) => s.key === curr);
-        return DEMO_SCENARIOS[(idx + 1) % DEMO_SCENARIOS.length].key;
+        const idx = SCENARIOS.findIndex((s) => s.key === curr);
+        return SCENARIOS[(idx + 1) % SCENARIOS.length].key;
       });
-    }, 4500);
+    }, 5200);
     return () => clearInterval(id);
   }, [paused]);
 
-  useEffect(() => () => timeoutRef.current && clearTimeout(timeoutRef.current), []);
+  useEffect(() => () => timerRef.current && clearTimeout(timerRef.current), []);
 
-  const current = DEMO_SCENARIOS.find((s) => s.key === activeKey) || DEMO_SCENARIOS[0];
+  const current = SCENARIOS.find((s) => s.key === activeKey) || SCENARIOS[0];
 
   return (
-    <div className="hero-demo reveal is-visible" aria-label="Interactive code review preview">
-      <div className="window-chrome">
-        <div className="window-dots" aria-hidden="true">
-          <span />
-          <span />
-          <span />
+    <div className="pr-frame reveal is-visible" aria-label="Interactive pull request review preview">
+      <div className="pr-tabs" role="tablist" aria-label="Review scenarios">
+        {SCENARIOS.map((s) => (
+          <button
+            key={s.key}
+            type="button"
+            className={`pr-tab${s.key === activeKey ? " is-active" : ""}`}
+            role="tab"
+            aria-selected={s.key === activeKey}
+            onClick={() => selectScenario(s.key)}
+          >
+            <span className="pr-tab-num">{s.num}</span>
+            {s.label}
+          </button>
+        ))}
+      </div>
+
+      <div className="pr-filebar">
+        <div className="pr-filepath">
+          <span className="mono">{current.file}</span>
+          <span className="pr-meta">{current.meta}</span>
         </div>
-        <span className="window-title">{current.title}</span>
         <button
           type="button"
-          className="btn-chip"
+          className="btn-quiet"
           aria-pressed={paused}
           onClick={() => setPaused((p) => !p)}
         >
           {paused ? "Play" : "Pause"}
         </button>
       </div>
-      <div className="demo-tabs" role="tablist" aria-label="Demo scenarios">
-        {DEMO_SCENARIOS.map((s) => (
-          <button
-            key={s.key}
-            type="button"
-            className={`demo-tab${s.key === activeKey ? " is-active" : ""}`}
-            role="tab"
-            aria-selected={s.key === activeKey}
-            onClick={() => selectScenario(s.key)}
-          >
-            {s.label}
-          </button>
-        ))}
-      </div>
-      <div
-        className={`demo-stage${swapping ? " is-swapping" : ""}`}
-        role="tabpanel"
-        aria-live="polite"
-      >
-        <div className="demo-badge-row">
-          {current.badges.map((badge) => (
-            <span key={badge} className="badge-glow">
-              {badge}
-            </span>
+
+      <div className={`pr-body${swapping ? " is-swapping" : ""}`} role="tabpanel" aria-live="polite">
+        <div className="diff-view" role="region" aria-label="Diff preview">
+          {current.lines.map((line, i) => (
+            <div key={`${current.key}-${i}`} className={`diff-row diff-${line.type}`}>
+              <span className="diff-ln">{line.ln}</span>
+              <span className="diff-sig">
+                {line.type === "add" ? "+" : line.type === "del" ? "-" : " "}
+              </span>
+              <span className="diff-code">{line.text}</span>
+            </div>
           ))}
         </div>
-        <pre className="demo-code">{current.code}</pre>
-        <div className="demo-finding">{current.finding}</div>
+
+        <div className="review-thread">
+          <div className="thread-head">
+            <span className={`sev-tag sev-${current.sevTone}`}>{current.severity}</span>
+            <span className="thread-cite mono">{current.cite}</span>
+            <span className="thread-bot">Code Sarathi</span>
+          </div>
+          <p className="thread-body">{current.comment}</p>
+        </div>
       </div>
     </div>
   );

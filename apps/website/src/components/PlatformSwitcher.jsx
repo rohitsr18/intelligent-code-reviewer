@@ -2,9 +2,9 @@ import { useState } from "react";
 import { copyToClipboard } from "../shared/format.js";
 
 const OS_LABELS = {
-  macos: { glyph: "\uF8FF", label: "macOS (Apple Silicon & Intel)" },
-  windows: { glyph: "\u25A6", label: "Windows 10 / 11 (x64 & ARM64)" },
-  both: { glyph: "", label: "macOS + Windows Teams" },
+  macos: "macOS",
+  windows: "Windows",
+  both: "Cross-Platform Teams",
 };
 
 export default function PlatformSwitcher({
@@ -27,40 +27,32 @@ export default function PlatformSwitcher({
   };
 
   return (
-    <section id="platforms" className="section section-alt">
+    <section id="workflow" className="section">
       <div className="container">
-        <div className="section-head reveal">
-          <span className="section-kicker">Cross-Platform Workflows</span>
-          <h2>
-            First-class experience on <span className="gradient-text">macOS</span> and{" "}
-            <span className="gradient-text">Windows</span>.
-          </h2>
+        <div className="section-head left">
+          <span className="eyebrow-mono">Local &amp; CI Workflow</span>
+          <h2>One subscription covers macOS and Windows.</h2>
           <p>
-            One flat subscription unlocks the Web Studio, pre-push Gatekeeper CLI with local secret
-            redaction, and self-hosted VPC Docker bundles across every workstation.
+            Run deterministic checks locally before pushing, then choose the bootstrap package for
+            whichever workstation you are using.
           </p>
         </div>
 
-        <div className="os-switcher reveal" role="tablist" aria-label="Operating system selector">
+        <div className="os-tabs" role="tablist" aria-label="Operating system selector">
           {(platforms.length ? platforms : [{ id: "macos" }, { id: "windows" }, { id: "both" }]).map(
             (plat) => {
-              const meta = OS_LABELS[plat.id] || { glyph: "", label: plat.name || plat.id };
+              const label = OS_LABELS[plat.id] || plat.name || plat.id;
               const active = plat.id === activePlatform;
               return (
                 <button
                   key={plat.id}
                   type="button"
-                  className={`os-btn${active ? " is-active" : ""}`}
+                  className={`os-tab${active ? " is-active" : ""}`}
                   role="tab"
                   aria-selected={active}
                   onClick={() => onSelectPlatform(plat.id)}
                 >
-                  {meta.glyph ? (
-                    <span className="os-glyph" aria-hidden="true">
-                      {meta.glyph}
-                    </span>
-                  ) : null}
-                  {meta.label}
+                  {label}
                 </button>
               );
             }
@@ -68,13 +60,13 @@ export default function PlatformSwitcher({
         </div>
 
         {current ? (
-          <div className="os-panel reveal" role="tabpanel" aria-live="polite">
-            <div className="os-info">
-              <span className="badge-glow">{current.shell}</span>
+          <div className="workflow-grid" role="tabpanel" aria-live="polite">
+            <div className="workflow-info">
+              <div className="panel-kicker mono">{current.shell}</div>
               <h3>{current.name}</h3>
               <p className="muted">{current.subtitle}</p>
-              <p className="req-line">{current.requirements}</p>
-              <ul className="check-list">
+              <p className="req-line mono">{current.requirements}</p>
+              <ul className="panel-list">
                 {current.highlights.map((item) => (
                   <li key={item}>{item}</li>
                 ))}
@@ -87,36 +79,43 @@ export default function PlatformSwitcher({
                 Subscribe — Includes macOS &amp; Windows
               </button>
             </div>
-            <div className="os-terminal">
+
+            <div className="terminal-card">
               <div className="terminal-head">
-                <span>{current.shell} — Local Gatekeeper Quickstart</span>
+                <span className="mono">{current.shell} — pre-push dry run</span>
                 <button
                   type="button"
-                  className="btn-chip"
+                  className="btn-quiet"
                   onClick={() => handleCopy("install", current.install_command)}
                 >
                   {copiedKey === "install"
-                    ? "Copied!"
+                    ? "Copied"
                     : copiedKey === "manual"
                       ? "Select & Copy"
                       : "Copy"}
                 </button>
               </div>
-              <pre className="terminal-body">{current.install_command}</pre>
-              <div className="terminal-head terminal-subhead">
-                <span>Launch Local Web Studio</span>
+              <pre className="terminal-body">
+                <span className="prompt-sig">$ </span>
+                {current.install_command}
+              </pre>
+              <div className="terminal-head terminal-divider">
+                <span className="mono">start local service</span>
                 <button
                   type="button"
-                  className="btn-chip"
+                  className="btn-quiet"
                   onClick={() => handleCopy("launch", current.launch_command)}
                 >
-                  {copiedKey === "launch" ? "Copied!" : "Copy"}
+                  {copiedKey === "launch" ? "Copied" : "Copy"}
                 </button>
               </div>
-              <pre className="terminal-body">{current.launch_command}</pre>
+              <pre className="terminal-body">
+                <span className="prompt-sig">$ </span>
+                {current.launch_command}
+              </pre>
               <p className="terminal-note">
-                Honest packaging note: Runs via Python 3.11+, Git, and optional Docker
-                Desktop/OrbStack — no unsigned binary downloads required.
+                Packaging note: Downloads are SHA-256-verified bootstrap launcher archives (.zip)
+                requiring Python 3.11+ and Git—not notarized .dmg or EV-signed .msi installers.
               </p>
             </div>
           </div>

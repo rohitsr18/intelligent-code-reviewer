@@ -3,6 +3,7 @@ import { apiRequest, setUserCsrfToken } from "./shared/api.js";
 import { detectClientDevice } from "./shared/device.js";
 import AccountDownloadsPanel from "./components/AccountDownloadsPanel.jsx";
 import CheckoutModal from "./components/CheckoutModal.jsx";
+import CompareSection from "./components/CompareSection.jsx";
 import FeaturesSection from "./components/FeaturesSection.jsx";
 import HeroDemo from "./components/HeroDemo.jsx";
 import MetricsStrip from "./components/MetricsStrip.jsx";
@@ -70,29 +71,6 @@ export default function SiteApp() {
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
 
-  useEffect(() => {
-    const nodes = document.querySelectorAll(".reveal");
-    const reduced =
-      window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (!("IntersectionObserver" in window) || reduced) {
-      nodes.forEach((n) => n.classList.add("is-visible"));
-      return undefined;
-    }
-    const obs = new IntersectionObserver(
-      (entries) => {
-        entries.forEach((entry) => {
-          if (entry.isIntersecting) {
-            entry.target.classList.add("is-visible");
-            obs.unobserve(entry.target);
-          }
-        });
-      },
-      { threshold: 0.12 }
-    );
-    nodes.forEach((n) => obs.observe(n));
-    return () => obs.disconnect();
-  }, [catalog, user]);
-
   // Require sign-in BEFORE initiating any subscription
   const requestSubscribe = (planId, triggerEl) => {
     lastTriggerRef.current = triggerEl || document.activeElement;
@@ -141,26 +119,18 @@ export default function SiteApp() {
         Skip to main content
       </a>
 
-      <div className="aurora-bg" aria-hidden="true">
-        <div className="orb orb-1" />
-        <div className="orb orb-2" />
-        <div className="orb orb-3" />
-      </div>
-
       <header className={`site-header${scrolled ? " is-scrolled" : ""}`}>
         <div className="container header-bar">
           <a href="/site" className="brand" aria-label="Code Sarathi Home">
-            <span className="brand-mark" aria-hidden="true">
+            <span className="brand-mark mono" aria-hidden="true">
               &lt;/&gt;
             </span>
-            <span className="brand-text">
-              <strong>Code Sarathi</strong>
-              <small>Autonomous Code Reviewer</small>
-            </span>
+            <strong className="brand-name">Code Sarathi</strong>
           </a>
           <nav className="site-nav" aria-label="Primary navigation">
-            <a href="#features">Features</a>
-            <a href="#platforms">macOS &amp; Windows</a>
+            <a href="#capabilities">Capabilities</a>
+            <a href="#compare">Compare</a>
+            <a href="#workflow">Workflow</a>
             <a href="#pricing">Pricing</a>
             <a href="#security">Security</a>
             {user ? <a href="#account">Downloads</a> : null}
@@ -199,7 +169,7 @@ export default function SiteApp() {
                     setAuthModalOpen(true);
                   }}
                 >
-                  Create Account
+                  Get Started
                 </button>
               </>
             )}
@@ -209,39 +179,38 @@ export default function SiteApp() {
 
       <main id="main-content" tabIndex={-1}>
         <section className="hero">
-          <div className="container hero-grid">
-            <div className="hero-copy reveal is-visible">
-              <div className="eyebrow">
-                <span className="pulse-dot" aria-hidden="true" />
-                {device.hint} • Zero Per-Review Fees
+          <div className="hero-grid-bg" aria-hidden="true" />
+          <div className="container hero-layout">
+            <div className="hero-copy">
+              <div className="eyebrow-line mono">
+                <span className="accent-dot" aria-hidden="true" />
+                Cross-model review · Pre-push redaction
               </div>
-              <h1 className="hero-title">
-                Ship cleaner code with an <span className="gradient-text">AI Staff Engineer</span>{" "}
-                that never sleeps.
-              </h1>
+              <h1 className="hero-title">Code review built for agent-written code.</h1>
               <p className="hero-lead">
-                Catch bugs, AI slop, secret leaks, and MCP vulnerabilities{" "}
-                <strong>before you push</strong>. Sign in, subscribe in your local currency &amp;
-                tax regime, and download Code Sarathi built for your device.
+                Route reviews to a different model family than the one that wrote your diff, redact
+                secrets locally before any prompt leaves your machine, and keep PR feedback anchored
+                to verifiable evidence.
               </p>
               <div className="hero-actions">
                 <a href="#pricing" className="btn btn-primary btn-lg">
-                  View Plans &amp; Subscribe
+                  View Pricing
                 </a>
-                <a href="#platforms" className="btn btn-outline btn-lg">
-                  Explore {device.os === "windows" ? "Windows" : "macOS"} &amp; Desktop
+                <a href="#compare" className="btn btn-outline btn-lg">
+                  How It Differs
                 </a>
               </div>
-              <div className="trust-row" aria-label="Key platform assurances">
-                <span className="trust-chip">Pre-LLM DLP (15+ Secrets)</span>
-                <span className="trust-chip">AST-Verified Fixes</span>
-                <span className="trust-chip">SHA-256 Verified Downloads</span>
+              <div className="hero-notes mono">
+                <span>{device.hint}</span>
+                <span>macOS &amp; Windows included</span>
+                <span>Self-hosted VPC ready</span>
               </div>
             </div>
             <HeroDemo />
           </div>
-          <MetricsStrip />
         </section>
+
+        <MetricsStrip />
 
         <AccountDownloadsPanel
           user={user}
@@ -253,7 +222,9 @@ export default function SiteApp() {
           }}
         />
 
-        <FeaturesSection features={catalog?.features || []} />
+        <FeaturesSection />
+
+        <CompareSection />
 
         <PlatformSwitcher
           platforms={catalog?.platforms || []}
@@ -270,50 +241,93 @@ export default function SiteApp() {
           error={catalogErr}
         />
 
-        <section id="security" className="section section-alt">
+        <section id="security" className="section">
           <div className="container">
-            <div className="trust-grid reveal">
-              <div className="trust-card">
-                <h3>Subscription-Gated Access</h3>
+            <div className="section-head left">
+              <span className="eyebrow-mono">Security &amp; Compliance</span>
+              <h2>Built for teams with strict data boundaries.</h2>
+            </div>
+            <div className="trust-grid">
+              <div className="trust-cell">
+                <h3>Local Secret Redaction</h3>
                 <p>
-                  One unified subscription covers both macOS and Windows. Sign in, subscribe once,
-                  and download the software build for whichever device you are using.
+                  15+ credential classes and custom <code>PROPRIETARY_BEGIN..END</code> sections are
+                  redacted before generating outbound LLM context.
                 </p>
               </div>
-              <div className="trust-card">
-                <h3>Pre-LLM Secret Redaction</h3>
+              <div className="trust-cell">
+                <h3>Verified Cross-Platform Access</h3>
                 <p>
-                  15+ secret classes plus custom <code>PROPRIETARY_BEGIN..END</code> blocks are
-                  masked locally before leaving your workstation.
+                  Every customer signs in before subscribing. One active plan unlocks SHA-256
+                  verified bootstrap archives for both macOS and Windows.
                 </p>
               </div>
-              <div className="trust-card">
-                <h3>Zero-Trust &amp; PCI-Safe</h3>
+              <div className="trust-cell">
+                <h3>PCI-Safe &amp; Privacy Ready</h3>
                 <p>
                   Zero raw card numbers stored, PBKDF2-SHA256 salted password hashes, strict CSP
-                  with zero external CDNs, and GDPR Art. 15/17/20 privacy controls.
+                  with zero external CDNs, and GDPR Art. 15/17/20 endpoints.
                 </p>
               </div>
+            </div>
+          </div>
+        </section>
+
+        <section className="cta-band">
+          <div className="container cta-inner">
+            <div>
+              <h2>Flat team pricing. Evidence-only reviews.</h2>
+              <p className="muted">
+                Start with Community BYOK or subscribe once for macOS, Windows, and CI coverage.
+              </p>
+            </div>
+            <div className="hero-actions">
+              <button
+                type="button"
+                className="btn btn-primary btn-lg"
+                onClick={() => requestSubscribe("team_flat")}
+              >
+                Start Team Plan
+              </button>
+              <a href="#pricing" className="btn btn-outline btn-lg">
+                Compare Plans
+              </a>
             </div>
           </div>
         </section>
       </main>
 
       <footer className="site-footer">
-        <div className="container footer-inner">
-          <div>
-            <p>
-              <strong>Code Sarathi</strong> — Autonomous Code Review &amp; Developer Growth Platform
-            </p>
-            <div className="footer-links">
-              <a href="#features">Features</a>
-              <a href="#platforms">macOS &amp; Windows</a>
-              <a href="#pricing">Pricing &amp; Taxes</a>
-              <a href="#security">Security</a>
+        <div className="container footer-grid">
+          <div className="footer-brand">
+            <div className="brand">
+              <span className="brand-mark mono" aria-hidden="true">
+                &lt;/&gt;
+              </span>
+              <strong className="brand-name">Code Sarathi</strong>
             </div>
+            <p className="muted">
+              Autonomous code review with cross-model checks, local pre-push redaction, and
+              evidence-gated pull request feedback.
+            </p>
+          </div>
+          <div className="footer-col">
+            <span className="footer-heading mono">Product</span>
+            <a href="#capabilities">Capabilities</a>
+            <a href="#compare">How It Differs</a>
+            <a href="#workflow">Workflow</a>
+            <a href="#pricing">Pricing</a>
+          </div>
+          <div className="footer-col">
+            <span className="footer-heading mono">Trust</span>
+            <a href="#security">Security</a>
+            <a href="#security">Local Redaction</a>
+            <a href="#workflow">macOS &amp; Windows</a>
           </div>
           <div className="footer-country">
-            <label htmlFor="footer-country">Country / Currency</label>
+            <label htmlFor="footer-country" className="footer-heading mono">
+              Region &amp; Currency
+            </label>
             <select
               id="footer-country"
               value={activeCountry}
@@ -328,7 +342,7 @@ export default function SiteApp() {
             <span className="geo-status">
               {catalog?.detected_country?.detected
                 ? `Detected: ${catalog.detected_country.country_name} (${catalog.detected_country.country_code})`
-                : "Default region shown — verified on checkout"}
+                : "Default region shown — verified at checkout"}
             </span>
           </div>
         </div>
