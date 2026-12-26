@@ -240,42 +240,6 @@ export default function UserAuthModal({
           </div>
         ) : null}
 
-        <div className="oauth-group" aria-label="Social authentication options">
-          {providers.map((prov) => {
-            const actionWord = mode === "login" ? "Sign in with" : "Sign up with";
-            return (
-              <button
-                key={prov.id}
-                type="button"
-                className="oauth-btn"
-                disabled={busy || !prov.configured}
-                title={
-                  prov.configured
-                    ? `${actionWord} ${prov.label}`
-                    : `${prov.label} OAuth credentials not configured on server`
-                }
-                onClick={() => startSocialAuth(prov)}
-              >
-                <ProviderIcon id={prov.id} />
-                <span>
-                  {actionWord} {prov.label}
-                </span>
-                {!prov.configured ? <span className="oauth-tag mono">Not set up</span> : null}
-              </button>
-            );
-          })}
-          <p className="oauth-note">
-            {mode === "login"
-              ? "Social sign-in is allowed only if an account already exists with your verified details."
-              : "Creates a new account linked to your verified GitHub, Google / Gmail, or Apple email."}
-            {anyUnconfigured ? " Configure provider OAuth keys in server env to enable." : ""}
-          </p>
-        </div>
-
-        <div className="auth-divider" role="separator">
-          <span>or continue with email or phone</span>
-        </div>
-
         {mode === "login" ? (
           <form className="checkout-form" onSubmit={handleLogin}>
             <div className="field">
@@ -378,6 +342,36 @@ export default function UserAuthModal({
             </button>
           </form>
         )}
+
+        <div className="auth-divider" role="separator">
+          <span>{mode === "login" ? "or sign in with" : "or sign up with"}</span>
+        </div>
+
+        <div className="oauth-icons-row" role="group" aria-label="Social authentication options">
+          {providers.map((prov) => {
+            const actionWord = mode === "login" ? "Sign in with" : "Sign up with";
+            const statusSuffix = prov.configured ? "" : " (not configured on server)";
+            return (
+              <button
+                key={prov.id}
+                type="button"
+                className="oauth-icon-btn"
+                disabled={busy || !prov.configured}
+                aria-label={`${actionWord} ${prov.label}${statusSuffix}`}
+                title={`${actionWord} ${prov.label}${statusSuffix}`}
+                onClick={() => startSocialAuth(prov)}
+              >
+                <ProviderIcon id={prov.id} />
+              </button>
+            );
+          })}
+        </div>
+        <p className="oauth-note oauth-note-center">
+          {mode === "login"
+            ? "Existing accounts only — sign up first to link GitHub, Google, or Apple."
+            : "Creates a new account with your verified GitHub, Google, or Apple email."}
+          {anyUnconfigured ? " Server OAuth keys not set up yet." : ""}
+        </p>
       </div>
     </div>
   );
