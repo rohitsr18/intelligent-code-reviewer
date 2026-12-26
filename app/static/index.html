@@ -17,7 +17,7 @@
         <img class="brand-svg" src="/static/codeclap-icon.svg" alt="" width="40" height="40" aria-hidden="true">
         <div>
           <div class="brand-title-row">
-            <h1 class="brand-title"><span class="brand-word-code">code</span><span class="brand-word-clap">Clap</span></h1>
+            <h1 class="brand-title"><span class="brand-word-code">Code</span><span class="brand-word-clap">Clap</span></h1>
             <span id="app-version-badge" class="badge badge-version">v1.0.0</span>
           </div>
           <p class="brand-subtitle">Automated Security, Architecture &amp; Code Quality Workbench</p>
@@ -43,6 +43,10 @@
   </header>
 
   <main id="main-content" class="main-container" tabindex="-1">
+    <div id="subscription-gate-banner" class="alert alert-warn hidden" role="alert" aria-live="polite">
+      <span id="subscription-gate-text"></span>
+      <a id="subscription-gate-cta" href="/site#pricing" class="btn btn-sm">Subscribe</a>
+    </div>
     <div id="review-status-live" class="sr-only" role="status" aria-live="polite"></div>
 
     <!-- Tab 1: Review Studio -->

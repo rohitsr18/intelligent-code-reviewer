@@ -68,8 +68,10 @@ class TaxQuoteRequest(BaseModel):
 
 
 class SubscriptionCreateRequest(BaseModel):
-    org_id: str = Field(..., min_length=1, max_length=64, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
-    org_name: str = Field(..., min_length=1, max_length=120)
+    org_id: Optional[str] = Field(
+        default=None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$"
+    )
+    org_name: Optional[str] = Field(default=None, min_length=1, max_length=120)
     plan_tier: str = Field(default="individual", pattern=r"^(individual|business)$")
     status: SubscriptionStatus = SubscriptionStatus.ACTIVE
     country_code: str = Field(default="US", min_length=2, max_length=2)
@@ -96,6 +98,13 @@ class SubscriptionCreateRequest(BaseModel):
     auto_renew: bool = True
     current_period_end: Optional[datetime] = None
 
+    @field_validator("org_id", "org_name", mode="before")
+    @classmethod
+    def blank_org_to_none(cls, v: Any) -> Any:
+        if isinstance(v, str) and not v.strip():
+            return None
+        return v.strip() if isinstance(v, str) else v
+
     @field_validator("country_code")
     @classmethod
     def check_country(cls, v: str) -> str:
@@ -113,6 +122,11 @@ class SubscriptionCreateRequest(BaseModel):
 
     @model_validator(mode="after")
     def sync_country_currency(self) -> "SubscriptionCreateRequest":
+        if self.plan_tier == "business":
+            if not self.org_id or not self.org_name:
+                raise ValueError(
+                    "Organization ID and Organization Name are required for Business subscriptions."
+                )
         profile = get_country_tax_profile(self.country_code)
         if self.currency is None:
             self.currency = profile.currency

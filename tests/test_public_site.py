@@ -311,12 +311,19 @@ async def test_public_website_customer_auth_subscription_gate_and_downloads(monk
             assert r_act.status_code == 200
             assert (await user_a.get("/api/v1/public/downloads/macos")).status_code == 200
 
-            # Optional code-reviewer subscription gate returns 402 when enabled
+            # Strict fail-closed subscription gate rejects unauthenticated callers (401)
+            # even if mock headers are passed, and rejects signed-in unsubscribed users (402).
             settings.subscription_enforcement_enabled = True
-            r_blocked_rev = await anon.post(
+            r_unauth_rev = await anon.post(
                 "/api/v1/review/submit",
                 json={"code": "def f(): return 1\n", "language": "python"},
                 headers={"x-mock-user-id": "unsub-user", "x-mock-user-email": "u@none.dev"},
+            )
+            assert r_unauth_rev.status_code == 401
+            r_blocked_rev = await user_b.post(
+                "/api/v1/review/submit",
+                json={"code": "def f(): return 1\n", "language": "python"},
+                headers={USER_CSRF_HEADER: csrf_b},
             )
             assert r_blocked_rev.status_code == 402
 

@@ -38,7 +38,7 @@ function EyeIcon({ visible }) {
   );
 }
 
-function PasswordField({
+export function PasswordField({
   id,
   value,
   onChange,
@@ -85,7 +85,7 @@ function PasswordField({
   );
 }
 
-function scorePw(pw) {
+export function scorePw(pw) {
   let s = 0;
   if (pw.length >= 12) s += 1;
   if (/[a-z]/.test(pw)) s += 1;

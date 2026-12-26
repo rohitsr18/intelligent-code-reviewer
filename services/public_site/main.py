@@ -33,6 +33,7 @@ from app.admin.user_auth import (
     USER_SESSION_COOKIE,
     CustomerAuthError,
     CustomerAuthStore,
+    CustomerChangePasswordRequest,
     CustomerLoginRequest,
     CustomerPublic,
     CustomerRegisterRequest,
@@ -77,8 +78,18 @@ def _require_client(reg: ServiceRegistry, name: str):
 
 def _is_raw_sub_entitled(sub: Dict[str, Any]) -> bool:
     st = str(sub.get("status") or "")
+    now = datetime.now(timezone.utc)
     if st == "active":
-        return True
+        end_raw = sub.get("current_period_end")
+        if not end_raw:
+            return True
+        try:
+            end_dt = datetime.fromisoformat(str(end_raw).replace("Z", "+00:00"))
+            if end_dt.tzinfo is None:
+                end_dt = end_dt.replace(tzinfo=timezone.utc)
+            return end_dt > now
+        except ValueError:
+            return False
     if st == "trialing" and int(sub.get("trial_days") or 0) > 0:
         end_raw = sub.get("trial_ends_at")
         if not end_raw:
@@ -87,7 +98,7 @@ def _is_raw_sub_entitled(sub: Dict[str, Any]) -> bool:
             end_dt = datetime.fromisoformat(str(end_raw).replace("Z", "+00:00"))
             if end_dt.tzinfo is None:
                 end_dt = end_dt.replace(tzinfo=timezone.utc)
-            return end_dt > datetime.now(timezone.utc)
+            return end_dt > now
         except ValueError:
             return False
     return False
@@ -149,9 +160,11 @@ async def _fetch_entitlement(
             "card_last4": s.get("card_last4"),
             "trial_days": s.get("trial_days", 0),
             "trial_ends_at": s.get("trial_ends_at"),
+            "current_period_end": s.get("current_period_end"),
             "next_charge_at": s.get("next_charge_at"),
             "payment_attempts": s.get("payment_attempts", 0),
             "max_payment_attempts": s.get("max_payment_attempts", 3),
+            "canceled_at": s.get("canceled_at"),
             "cancellation_reason": s.get("cancellation_reason"),
             "auto_renew": s.get("auto_renew", True),
             "cancel_at_period_end": s.get("cancel_at_period_end", False),
@@ -194,8 +207,65 @@ async def _fetch_entitlement(
         }
         for s in shared
     )
+    entitled_all = active + shared
+    if entitled_all:
+        primary = entitled_all[0]
+        p_st = str(primary.get("status") or "")
+        p_end_raw = (
+            primary.get("trial_ends_at")
+            if p_st == "trialing"
+            else primary.get("current_period_end")
+        )
+        access_code = "ACTIVE"
+        ended_at: Optional[str] = None
+        access_until: Optional[str] = str(p_end_raw) if p_end_raw else None
+        if primary.get("cancel_at_period_end") and p_st == "active":
+            date_lbl = str(p_end_raw)[:10] if p_end_raw else "the end of the current period"
+            notif_msg: Optional[str] = (
+                "Subscription canceled — charged billing periods are non-refundable "
+                "(except where required by law). Full access continues until "
+                f"{date_lbl}. Resubscribe anytime to avoid interruption."
+            )
+            notif_sev = "warning"
+        else:
+            notif_msg = None
+            notif_sev = "none"
+    elif mine:
+        latest = mine[0]
+        l_end = (
+            latest.get("current_period_end")
+            or latest.get("trial_ends_at")
+            or latest.get("canceled_at")
+        )
+        access_code = "SUBSCRIPTION_EXPIRED"
+        ended_at = str(l_end) if l_end else None
+        access_until = None
+        date_lbl = str(l_end)[:10] if l_end else ""
+        notif_msg = (
+            f"Your CodeClap subscription ended on {date_lbl}. "
+            "Subscribe again to continue using CodeClap services."
+            if date_lbl
+            else "Your CodeClap subscription has ended. Subscribe again to continue using CodeClap services."
+        )
+        notif_sev = "error"
+    else:
+        access_code = "SUBSCRIPTION_REQUIRED"
+        ended_at = None
+        access_until = None
+        notif_msg = (
+            "An active CodeClap subscription is required to use CodeClap services. "
+            "Start your 7-day free trial or subscribe to continue."
+        )
+        notif_sev = "warning"
+
     return {
         "has_active_subscription": bool(active or shared),
+        "access_code": access_code,
+        "subscription_ended": access_code == "SUBSCRIPTION_EXPIRED",
+        "ended_at": ended_at,
+        "access_until": access_until,
+        "notification_message": notif_msg,
+        "notification_severity": notif_sev,
         "trial_eligible": not used_trial,
         "trial_days": TRIAL_DAYS,
         "allowed_platforms": sorted(allowed_set),
@@ -328,6 +398,72 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
             raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
         _set_user_cookie(response, tok)
         return {"user": user.model_dump(mode="json"), "csrf_token": csrf}
+
+    @site_app.post(
+        "/api/v1/public/auth/device-token",
+        dependencies=[Depends(check_auth_rate_limit)],
+    )
+    async def device_token(
+        req: CustomerLoginRequest,
+        request: Request,
+        response: Response,
+        auth_store: CustomerAuthStore = Depends(get_customer_auth_store),
+    ) -> Dict[str, Any]:
+        response.headers["Cache-Control"] = "no-store"
+        client_ip = get_client_ip(request)
+        await verify_captcha_if_required(req.captcha_token, client_ip=client_ip)
+        try:
+            tok, _csrf, user = auth_store.authenticate(
+                req.identifier, req.password, client_ip=client_ip
+            )
+        except CustomerAuthError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+        ent = await _fetch_entitlement(
+            reg, user.user_id, user_email=user.email, email_verified=user.email_verified
+        )
+        ent.pop("_active_raw", None)
+        return {
+            "access_token": tok,
+            "token_type": "Bearer",
+            "expires_in": get_settings().user_session_ttl_seconds,
+            "user": user.model_dump(mode="json"),
+            "entitlement": ent,
+        }
+
+    @site_app.post(
+        "/api/v1/public/auth/change-password",
+        dependencies=[Depends(check_auth_rate_limit)],
+    )
+    async def change_password(
+        req: CustomerChangePasswordRequest,
+        request: Request,
+        response: Response,
+        user: CustomerPublic = Depends(require_customer_user),
+        auth_store: CustomerAuthStore = Depends(get_customer_auth_store),
+    ) -> Dict[str, Any]:
+        response.headers["Cache-Control"] = "no-store"
+        current_tok = _extract_bearer(request) or request.cookies.get(USER_SESSION_COOKIE, "")
+        try:
+            new_tok, new_csrf, updated_user, revoked = auth_store.change_password(
+                user.user_id,
+                current_password=req.current_password,
+                new_password=req.new_password,
+                current_raw_token=current_tok,
+                client_ip=get_client_ip(request),
+            )
+        except CustomerAuthError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+        _set_user_cookie(response, new_tok)
+        return {
+            "user": updated_user.model_dump(mode="json"),
+            "csrf_token": new_csrf,
+            "other_sessions_revoked": revoked,
+            "message": (
+                f"Password updated. {revoked} other active session(s) signed out."
+                if revoked
+                else "Password updated successfully."
+            ),
+        }
 
     @site_app.get("/api/v1/public/auth/providers", dependencies=[Depends(check_public_rate_limit)])
     async def oauth_providers(response: Response) -> Dict[str, Any]:
@@ -528,7 +664,30 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
         if upstream.status_code != 200:
             raise HTTPException(status_code=upstream.status_code, detail=upstream.text)
         response.headers["Cache-Control"] = "no-store"
-        return upstream.json()
+        updated = upstream.json()
+        access_until = (
+            updated.get("current_period_end") if updated.get("status") == "active" else None
+        )
+        if updated.get("status") == "active" and access_until:
+            msg = (
+                "Subscription canceled. Payments for charged billing periods are non-refundable "
+                f"(except where required by applicable law). Full access continues until {str(access_until)[:10]}."
+            )
+        elif updated.get("status") == "canceled":
+            msg = "Subscription canceled — no automatic charge will occur."
+        else:
+            msg = "Subscription has already ended."
+        return {
+            "subscription_id": updated.get("subscription_id"),
+            "status": updated.get("status"),
+            "auto_renew": updated.get("auto_renew"),
+            "cancel_at_period_end": updated.get("cancel_at_period_end"),
+            "canceled_at": updated.get("canceled_at"),
+            "access_until": access_until,
+            "refund_amount_minor": 0,
+            "non_refundable": True,
+            "message": msg,
+        }
 
     @site_app.get(
         "/api/v1/public/subscriptions/{subscription_id}/members",

@@ -32,6 +32,12 @@ Using CodeClap does not certify that software complies with OWASP ASVS, SOC 2, I
   2. Do **not** intentionally submit active production secrets, regulated personal data (PHI, payment card data, government IDs), or classified material. While best-effort DLP redaction runs before AI calls, automated pattern matching cannot catch every sensitive artifact.
   3. Do **not** attempt to probe, bypass authentication/RBAC controls, abuse rate limits, or inject adversarial prompts against the platform.
 
-## 5. Governing Law & Organization-Specific Terms
+## 5. Subscriptions, Cancellation & Non-Refundable Billing Periods
+
+- **Required Account & Active Subscription:** Full access to CodeClap services—including web studio endpoints, CLI/bot integrations, and downloaded macOS/Windows bootstrap packages—requires signing in with an account that holds an active subscription or valid 7-day free trial. If a subscription ends or is canceled past its paid period, access stops until the user subscribes again.
+- **7-Day Free Trial:** Eligible first-time accounts receive a 7-day free trial. You may cancel anytime before day 7 ends to avoid automatic billing. If not canceled, the authorized payment method is billed automatically on day 8; failed charges retry at 8h, 24h, and 48h after day 7 and cancel after 3 failed attempts.
+- **Anytime Cancellation (No Refunds for Charged Periods):** You may cancel your subscription at any time from your account dashboard. **Payments for already-charged monthly or annual billing periods are non-refundable, except where required by applicable law.** Upon cancellation of an active paid subscription, auto-renewal stops immediately and you retain full access until the end of your current paid billing period.
+
+## 6. Governing Law & Organization-Specific Terms
 
 Enterprises self-hosting CodeClap should supplement these terms with their governing law/jurisdiction, internal Acceptable Use Policies, incident-response obligations, and Google Cloud / Vertex AI contractual terms after review by legal counsel.

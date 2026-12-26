@@ -139,8 +139,73 @@ const state = {
   growthSeq: 0,
   rulesSeq: 0,
   canUploadRules: false,
+  userCsrfToken: "",
   dragDepth: 0,
 };
+
+function showSubscriptionGateBanner(message, { ctaText = "Subscribe", ctaHref = "/site#pricing", severity = "warn" } = {}) {
+  const banner = $("subscription-gate-banner");
+  const textEl = $("subscription-gate-text");
+  const ctaEl = $("subscription-gate-cta");
+  if (!banner || !textEl || !ctaEl || !message) return;
+  textEl.textContent = message;
+  ctaEl.textContent = ctaText;
+  ctaEl.href = ctaHref;
+  banner.className = severity === "error" ? "alert alert-danger" : "alert alert-warn";
+  banner.classList.remove("hidden");
+}
+
+function handleGateErrorDetail(statusCode, detail) {
+  if (!detail || typeof detail !== "object") return "";
+  const code = detail.code || "";
+  const msg = detail.message || "";
+  if (statusCode === 401 && code === "SIGN_IN_REQUIRED") {
+    showSubscriptionGateBanner(msg || "Please sign in with your subscribed CodeClap account.", {
+      ctaText: "Sign In",
+      ctaHref: detail.sign_in_url || "/site?auth=signin",
+      severity: "warn",
+    });
+    return msg;
+  }
+  if (statusCode === 402) {
+    showSubscriptionGateBanner(
+      msg || "Your CodeClap subscription has ended. Subscribe again to continue.",
+      {
+        ctaText: code === "SUBSCRIPTION_EXPIRED" ? "Subscribe Again" : "View Plans",
+        ctaHref: detail.subscribe_url || "/site#pricing",
+        severity: code === "SUBSCRIPTION_EXPIRED" ? "error" : "warn",
+      }
+    );
+    return msg;
+  }
+  return msg;
+}
+
+async function checkCustomerEntitlement() {
+  try {
+    const res = await fetch("/api/v1/public/auth/me");
+    if (res.status === 401) {
+      return;
+    }
+    if (!res.ok) return;
+    const data = await res.json().catch(() => ({}));
+    if (data && data.csrf_token) state.userCsrfToken = data.csrf_token;
+    const ent = data && data.entitlement;
+    if (ent && ent.notification_message) {
+      showSubscriptionGateBanner(ent.notification_message, {
+        ctaText: ent.subscription_ended
+          ? "Subscribe Again"
+          : ent.has_active_subscription
+            ? "Manage Plan"
+            : "Subscribe",
+        ctaHref: ent.has_active_subscription ? "/site#account" : "/site#pricing",
+        severity: ent.notification_severity === "error" ? "error" : "warn",
+      });
+    }
+  } catch {
+    // stay non-blocking during local health checks
+  }
+}
 
 function $(id) {
   return document.getElementById(id);
@@ -559,9 +624,11 @@ async function submitReview() {
   const timer = setTimeout(() => controller.abort(), REVIEW_TIMEOUT_MS);
 
   try {
+    const reqHeaders = { "Content-Type": "application/json" };
+    if (state.userCsrfToken) reqHeaders["X-User-CSRF"] = state.userCsrfToken;
     const res = await fetch("/api/v1/review/submit", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: reqHeaders,
       signal: controller.signal,
       body: JSON.stringify({
         code,
@@ -582,7 +649,8 @@ async function submitReview() {
 
     if (!res.ok) {
       const errData = await res.json().catch(() => ({}));
-      const msg = errData.detail || errData.message || `Server returned HTTP ${res.status}`;
+      const gateMsg = handleGateErrorDetail(res.status, errData.detail);
+      const msg = gateMsg || errData.detail || errData.message || `Server returned HTTP ${res.status}`;
       throw new Error(typeof msg === "string" ? msg : JSON.stringify(msg));
     }
 
@@ -1442,6 +1510,7 @@ async function uploadRulesCsv() {
 document.addEventListener("DOMContentLoaded", () => {
   checkHealth();
   loadCurrentSession();
+  checkCustomerEntitlement();
   loadReviewModels();
   updateLineCounter();
 

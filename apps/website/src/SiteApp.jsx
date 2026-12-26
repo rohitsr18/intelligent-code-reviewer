@@ -93,7 +93,13 @@ export default function SiteApp() {
     const params = new URLSearchParams(window.location.search);
     const errCode = params.get("auth_error");
     const okProv = params.get("auth_ok");
-    if (errCode || okProv) {
+    const authPrompt = params.get("auth");
+    if (errCode || okProv || authPrompt === "signin") {
+      if (authPrompt === "signin" && !errCode && !okProv) {
+        setAuthModalMode("login");
+        setAuthReason("Please sign in with your subscribed CodeClap account to use the service.");
+        setAuthModalOpen(true);
+      }
       const provMap = { github: "GitHub", google: "Google / Gmail", apple: "Apple" };
       const provName = provMap[params.get("provider") || ""] || "social provider";
       const retMode = params.get("auth_mode") === "signup" ? "register" : "login";
@@ -113,7 +119,7 @@ export default function SiteApp() {
         setAuthError(msgMap[errCode] || `Unable to complete ${provName} authentication.`);
         setAuthModalOpen(true);
       }
-      ["auth_error", "auth_ok", "provider", "auth_mode"].forEach((k) => params.delete(k));
+      ["auth_error", "auth_ok", "provider", "auth_mode", "auth"].forEach((k) => params.delete(k));
       const cleanQs = params.toString();
       const nextUrl = `${window.location.pathname}${cleanQs ? `?${cleanQs}` : ""}${window.location.hash}`;
       window.history.replaceState({}, "", nextUrl);
@@ -303,6 +309,33 @@ export default function SiteApp() {
       </header>
 
       <main id="main-content" tabIndex={-1}>
+        {user && entitlement?.notification_message ? (
+          <div className="container sub-top-banner-wrap">
+            <div
+              className={`inline-alert ${
+                entitlement.notification_severity === "error"
+                  ? "inline-danger"
+                  : "inline-warn"
+              }`}
+              role="alert"
+            >
+              <div className="members-head">
+                <span>{entitlement.notification_message}</span>
+                {!entitlement.has_active_subscription ? (
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => {
+                      document.getElementById("pricing")?.scrollIntoView({ behavior: "smooth" });
+                    }}
+                  >
+                    {entitlement.subscription_ended ? "Subscribe Again" : "Subscribe Now"}
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          </div>
+        ) : null}
         <section className="hero">
           <div className="hero-grid-bg" aria-hidden="true" />
           <div className="container hero-layout">

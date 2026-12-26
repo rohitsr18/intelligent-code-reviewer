@@ -6,7 +6,7 @@ import uuid
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator
 
-from fastapi import FastAPI, HTTPException, Request, status
+from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
@@ -29,6 +29,7 @@ from app.api.v1.review import router as review_router
 from app.api.v1.reviews_query import router as reviews_query_router
 from app.api.v1.rules import router as rules_router
 from app.api.v1.sessions import router as sessions_router
+from app.auth.subscription_gate import require_active_subscription
 from app.core.config import get_settings
 from app.core.logging import setup_logging
 
@@ -205,20 +206,21 @@ async def add_security_headers(request: Request, call_next):
 
 
 # Include Routers
+_sub_gate = [Depends(require_active_subscription)]
 app.include_router(health_router)
-app.include_router(review_router, prefix="/api/v1")
-app.include_router(sessions_router, prefix="/api/v1")
-app.include_router(rules_router, prefix="/api/v1")
-app.include_router(reviews_query_router, prefix="/api/v1")
-app.include_router(growth_router, prefix="/api/v1")
+app.include_router(review_router, prefix="/api/v1", dependencies=_sub_gate)
+app.include_router(sessions_router, prefix="/api/v1", dependencies=_sub_gate)
+app.include_router(rules_router, prefix="/api/v1", dependencies=_sub_gate)
+app.include_router(reviews_query_router, prefix="/api/v1", dependencies=_sub_gate)
+app.include_router(growth_router, prefix="/api/v1", dependencies=_sub_gate)
 app.include_router(privacy_router, prefix="/api/v1")
-app.include_router(integrations_router, prefix="/api/v1")
-app.include_router(autofix_router, prefix="/api/v1")
-app.include_router(adapters_router, prefix="/api/v1")
+app.include_router(integrations_router, prefix="/api/v1", dependencies=_sub_gate)
+app.include_router(autofix_router, prefix="/api/v1", dependencies=_sub_gate)
+app.include_router(adapters_router, prefix="/api/v1", dependencies=_sub_gate)
 app.include_router(admin_auth_router, prefix="/api/v1")
 app.include_router(admin_router, prefix="/api/v1")
 app.include_router(public_site_router, prefix="/api/v1")
-app.include_router(enterprise_router, prefix="/api/v1")
+app.include_router(enterprise_router, prefix="/api/v1", dependencies=_sub_gate)
 
 # Static assets and Web UI
 # Static assets and Web UI (separate compiled React apps for public website and admin console)

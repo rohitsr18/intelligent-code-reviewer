@@ -58,12 +58,14 @@ from app.admin.user_auth import (
     USER_SESSION_COOKIE,
     CustomerAuthError,
     CustomerAuthStore,
+    CustomerChangePasswordRequest,
     CustomerLoginRequest,
     CustomerPublic,
     CustomerRegisterRequest,
     allowed_download_platforms,
     get_customer_auth_store,
 )
+from app.auth.subscription_gate import get_subscription_access_state, is_subscription_entitled
 from app.core.config import get_settings
 from app.core.pricing import (
     CARD_BRAND_LABELS,
@@ -156,13 +158,7 @@ async def require_customer_user(request: Request) -> CustomerPublic:
 
 
 def _is_entitled_sub(sub: SubscriptionRecord) -> bool:
-    if sub.status == SubscriptionStatus.ACTIVE:
-        return True
-    if sub.status == SubscriptionStatus.TRIALING and sub.trial_days > 0:
-        if sub.trial_ends_at is None:
-            return True
-        return sub.trial_ends_at > datetime.now(timezone.utc)
-    return False
+    return is_subscription_entitled(sub)
 
 
 def _eligible_member_email(user: CustomerPublic) -> Optional[str]:
@@ -174,6 +170,7 @@ def _eligible_member_email(user: CustomerPublic) -> Optional[str]:
 
 
 def _build_entitlement(user: CustomerPublic, store: AdminOperationsStore) -> Dict[str, Any]:
+    store.expire_ended_subscriptions()
     mine: List[SubscriptionRecord] = [
         s for s in store.list_subscriptions() if s.owner_user_id == user.user_id
     ]
@@ -216,9 +213,13 @@ def _build_entitlement(user: CustomerPublic, store: AdminOperationsStore) -> Dic
                 "card_last4": s.card_last4,
                 "trial_days": s.trial_days,
                 "trial_ends_at": s.trial_ends_at.isoformat() if s.trial_ends_at else None,
+                "current_period_end": (
+                    s.current_period_end.isoformat() if s.current_period_end else None
+                ),
                 "next_charge_at": s.next_charge_at.isoformat() if s.next_charge_at else None,
                 "payment_attempts": s.payment_attempts,
                 "max_payment_attempts": s.max_payment_attempts,
+                "canceled_at": s.canceled_at.isoformat() if s.canceled_at else None,
                 "cancellation_reason": s.cancellation_reason,
                 "auto_renew": s.auto_renew,
                 "cancel_at_period_end": s.cancel_at_period_end,
@@ -250,9 +251,13 @@ def _build_entitlement(user: CustomerPublic, store: AdminOperationsStore) -> Dic
                 "card_last4": None,
                 "trial_days": s.trial_days,
                 "trial_ends_at": s.trial_ends_at.isoformat() if s.trial_ends_at else None,
+                "current_period_end": (
+                    s.current_period_end.isoformat() if s.current_period_end else None
+                ),
                 "next_charge_at": None,
                 "payment_attempts": 0,
                 "max_payment_attempts": 0,
+                "canceled_at": None,
                 "cancellation_reason": None,
                 "auto_renew": False,
                 "cancel_at_period_end": False,
@@ -260,8 +265,15 @@ def _build_entitlement(user: CustomerPublic, store: AdminOperationsStore) -> Dic
             }
         )
 
+    access = get_subscription_access_state(user, store)
     return {
         "has_active_subscription": bool(entitled_owned or shared),
+        "access_code": access["code"],
+        "subscription_ended": access["code"] == "SUBSCRIPTION_EXPIRED",
+        "ended_at": access["ended_at"],
+        "access_until": access["access_until"],
+        "notification_message": access["notification_message"],
+        "notification_severity": access["notification_severity"],
         "trial_eligible": not store.has_used_trial(user.user_id),
         "trial_days": TRIAL_DAYS,
         "allowed_platforms": sorted(allowed_set),
@@ -293,8 +305,10 @@ class PublicQuoteRequest(BaseModel):
 
 
 class PublicSubscribeRequest(BaseModel):
-    org_id: str = Field(..., min_length=1, max_length=64, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
-    org_name: str = Field(..., min_length=1, max_length=120)
+    org_id: Optional[str] = Field(
+        default=None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$"
+    )
+    org_name: Optional[str] = Field(default=None, min_length=1, max_length=120)
     contact_email: str = Field(..., min_length=5, max_length=160)
     plan_tier: str = Field(..., pattern=r"^(individual|business)$")
     country_code: str = Field(default="US", min_length=2, max_length=2)
@@ -310,6 +324,13 @@ class PublicSubscribeRequest(BaseModel):
     masked_payment_method: Optional[str] = Field(default=None, max_length=64)
     accepted_terms: bool = Field(...)
     accepted_trial_terms: bool = Field(default=True)
+
+    @field_validator("org_id", "org_name", mode="before")
+    @classmethod
+    def blank_org_to_none(cls, v: Any) -> Any:
+        if isinstance(v, str) and not v.strip():
+            return None
+        return v.strip() if isinstance(v, str) else v
 
     @field_validator("country_code")
     @classmethod
@@ -345,6 +366,11 @@ class PublicSubscribeRequest(BaseModel):
 
     @model_validator(mode="after")
     def check_regional_payment_method(self) -> "PublicSubscribeRequest":
+        if self.plan_tier == "business":
+            if not self.org_id or not self.org_name:
+                raise ValueError(
+                    "Organization ID and Organization Name are required for Business subscriptions."
+                )
         if not is_payment_method_allowed_for_country(self.card_brand, self.country_code):
             raise ValueError(
                 f"Payment method '{self.card_brand}' is only available in India and UPI-enabled countries."
@@ -481,6 +507,74 @@ async def customer_login(
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
     _set_user_cookie(response, raw_token)
     return {"user": user.model_dump(mode="json"), "csrf_token": csrf_token}
+
+
+@router.post("/auth/device-token", dependencies=[Depends(check_auth_rate_limit)])
+async def customer_device_token(
+    req: CustomerLoginRequest,
+    request: Request,
+    response: Response,
+    auth_store: CustomerAuthStore = Depends(get_customer_auth_store),
+    ops_store: AdminOperationsStore = Depends(get_admin_store),
+) -> Dict[str, Any]:
+    """Issues a short-lived Bearer token for downloaded macOS/Windows/CLI CodeClap launchers."""
+    _set_no_store(response)
+    client_ip = get_client_ip(request)
+    await verify_captcha_if_required(req.captcha_token, client_ip=client_ip)
+    try:
+        raw_token, _csrf, user = auth_store.authenticate(
+            req.identifier, req.password, client_ip=client_ip
+        )
+    except CustomerAuthError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    return {
+        "access_token": raw_token,
+        "token_type": "Bearer",
+        "expires_in": get_settings().user_session_ttl_seconds,
+        "user": user.model_dump(mode="json"),
+        "entitlement": _build_entitlement(user, ops_store),
+    }
+
+
+@router.post("/auth/change-password", dependencies=[Depends(check_auth_rate_limit)])
+async def customer_change_password(
+    req: CustomerChangePasswordRequest,
+    request: Request,
+    response: Response,
+    user: CustomerPublic = Depends(require_customer_user),
+    auth_store: CustomerAuthStore = Depends(get_customer_auth_store),
+    ops_store: AdminOperationsStore = Depends(get_admin_store),
+) -> Dict[str, Any]:
+    """Changes (or initially sets for OAuth-only users) the signed-in account password."""
+    _set_no_store(response)
+    current_tok = _extract_bearer(request) or request.cookies.get(USER_SESSION_COOKIE, "")
+    try:
+        new_token, new_csrf, updated_user, revoked = auth_store.change_password(
+            user.user_id,
+            current_password=req.current_password,
+            new_password=req.new_password,
+            current_raw_token=current_tok,
+            client_ip=get_client_ip(request),
+        )
+    except CustomerAuthError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    _set_user_cookie(response, new_token)
+    ops_store.record_audit(
+        actor_user_id=user.user_id,
+        actor_email=user.email or user.phone_masked or user.user_id,
+        action="customer_password_changed",
+        target=f"{user.user_id}:revoked_other_sessions={revoked}",
+    )
+    return {
+        "user": updated_user.model_dump(mode="json"),
+        "csrf_token": new_csrf,
+        "other_sessions_revoked": revoked,
+        "message": (
+            f"Password updated. {revoked} other active session(s) signed out."
+            if revoked
+            else "Password updated successfully."
+        ),
+    }
 
 
 @router.get("/auth/providers", dependencies=[Depends(check_public_rate_limit)])
@@ -723,11 +817,21 @@ async def submit_public_subscription(
 ) -> Dict[str, Any]:
     """Creates a PCI-safe subscription owned by the signed-in customer, synced to /admin."""
     _set_no_store(response)
+    effective_org_id = (
+        (req.org_id or f"ind-{user.user_id}")
+        if req.plan_tier == "individual"
+        else (req.org_id or "")
+    )
+    effective_org_name = (
+        (req.org_name or "Individual Plan")
+        if req.plan_tier == "individual"
+        else (req.org_name or "")
+    )
     safe_idem: Optional[str] = None
     if idempotency_key:
         cand = idempotency_key.strip()
         if _IDEM_KEY_SAFE_RE.fullmatch(cand):
-            safe_idem = f"{user.user_id}:{req.org_id}:{cand}"
+            safe_idem = f"{user.user_id}:{effective_org_id}:{cand}"
             with _idem_lock:
                 cached = _idem_results.get(safe_idem)
                 if cached is not None:
@@ -770,7 +874,7 @@ async def submit_public_subscription(
             actor_email=masked_email,
             action="website_geo_mismatch_blocked",
             target=(
-                f"{req.org_id}:{req.plan_tier}:geo={geo.country_code}:"
+                f"{effective_org_id}:{req.plan_tier}:geo={geo.country_code}:"
                 f"billing={quote['country_code']}:floor={quote['price_floor_applied']}"
             ),
         )
@@ -815,8 +919,8 @@ async def submit_public_subscription(
 
     sub_rec = store.create_subscription(
         SubscriptionCreateRequest(
-            org_id=req.org_id,
-            org_name=req.org_name,
+            org_id=effective_org_id,
+            org_name=effective_org_name,
             plan_tier=req.plan_tier,
             status=sub_status,
             country_code=quote["country_code"],
@@ -847,7 +951,7 @@ async def submit_public_subscription(
     pay_rec, _ = store.record_payment(
         PaymentCreateRequest(
             subscription_id=sub_rec.subscription_id,
-            org_id=req.org_id,
+            org_id=effective_org_id,
             country_code=quote["country_code"],
             amount_cents=quote["subtotal_minor"],
             currency=quote["currency"],
@@ -866,7 +970,7 @@ async def submit_public_subscription(
         actor_email=masked_email,
         action="website_subscription_requested",
         target=(
-            f"{sub_rec.subscription_id}:{req.org_id}:{req.plan_tier}:{req.platform}:"
+            f"{sub_rec.subscription_id}:{effective_org_id}:{req.plan_tier}:{req.platform}:"
             f"{quote['billing_cycle']}:{quote['country_code']}:{quote['currency']}:"
             f"{quote['total_minor']}:trial={eff_trial_days}d:card={req.card_brand}:"
             f"geo={quote['detected_country_code']}:"
@@ -958,7 +1062,7 @@ async def cancel_my_subscription(
     user: CustomerPublic = Depends(require_customer_user),
     store: AdminOperationsStore = Depends(get_admin_store),
 ) -> Dict[str, Any]:
-    """Self-serve owner-scoped cancellation (cancels trial before day 7 charge or ends renewal)."""
+    """Self-serve owner-scoped cancellation (non-refundable for charged periods; access runs until period end)."""
     _set_no_store(response)
     updated = store.cancel_subscription(subscription_id, owner_user_id=user.user_id)
     if updated is None:
@@ -969,15 +1073,35 @@ async def cancel_my_subscription(
     store.record_audit(
         actor_user_id=user.user_id,
         actor_email=user.email or user.phone_masked or user.user_id,
-        action="website_trial_canceled",
-        target=f"{subscription_id}:{updated.status.value}:auto_renew={updated.auto_renew}",
+        action="website_subscription_canceled",
+        target=(
+            f"{subscription_id}:{updated.status.value}:auto_renew={updated.auto_renew}:" "refund=0"
+        ),
     )
+    access_until = (
+        updated.current_period_end.isoformat()
+        if (updated.status == SubscriptionStatus.ACTIVE and updated.current_period_end)
+        else None
+    )
+    if updated.status == SubscriptionStatus.ACTIVE and access_until:
+        msg = (
+            "Subscription canceled. Payments for charged billing periods are non-refundable "
+            f"(except where required by applicable law). Full access continues until {access_until[:10]}."
+        )
+    elif updated.status == SubscriptionStatus.CANCELED:
+        msg = "Subscription canceled — no automatic charge will occur."
+    else:
+        msg = "Subscription has already ended."
     return {
         "subscription_id": updated.subscription_id,
         "status": updated.status.value,
         "auto_renew": updated.auto_renew,
         "cancel_at_period_end": updated.cancel_at_period_end,
         "canceled_at": updated.canceled_at.isoformat() if updated.canceled_at else None,
+        "access_until": access_until,
+        "refund_amount_minor": 0,
+        "non_refundable": True,
+        "message": msg,
     }
 
 

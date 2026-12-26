@@ -53,9 +53,29 @@ class CustomerPublic(BaseModel):
     email: Optional[str] = None
     email_verified: bool = False
     phone_masked: Optional[str] = None
+    has_password: bool = False
     auth_providers: List[str] = Field(default_factory=list)
     created_at: datetime
     last_login_at: Optional[datetime] = None
+
+
+class CustomerChangePasswordRequest(BaseModel):
+    current_password: Optional[str] = Field(default=None, max_length=128)
+    new_password: str = Field(..., min_length=12, max_length=128)
+    confirm_password: str = Field(..., min_length=1, max_length=128)
+
+    @field_validator("new_password")
+    @classmethod
+    def check_new_pw(cls, v: str) -> str:
+        return validate_password_strength(v)
+
+    @model_validator(mode="after")
+    def check_confirm_match(self) -> "CustomerChangePasswordRequest":
+        if not hmac.compare_digest(self.new_password, self.confirm_password):
+            raise ValueError("New passwords do not match.")
+        if self.current_password and hmac.compare_digest(self.current_password, self.new_password):
+            raise ValueError("New password must be different from your current password.")
+        return self
 
 
 class CustomerRegisterRequest(BaseModel):
@@ -146,6 +166,7 @@ class _CustomerRecord:
             email=self.email,
             email_verified=self.email_verified,
             phone_masked=mask_identifier("phone", self.phone) if self.phone else None,
+            has_password=bool(self.password_hash),
             auth_providers=methods,
             created_at=self.created_at,
             last_login_at=self.last_login_at,
@@ -403,6 +424,104 @@ class CustomerAuthStore:
                 self._sessions.pop(th, None)
                 return None
             return rec.to_public(), sess.csrf_token
+
+    def change_password(
+        self,
+        user_id: str,
+        *,
+        current_password: Optional[str],
+        new_password: str,
+        current_raw_token: str = "",
+        client_ip: str = "local",
+    ) -> Tuple[str, str, CustomerPublic, int]:
+        """Changes (or initially sets for OAuth-only accounts) the customer's password.
+
+        - Enforces PBKDF2 verification and per-IP/global failure lockout on existing passwords.
+        - Rejects reuse of the current password.
+        - Revokes all other active sessions for this user and rotates the caller's session token.
+        Returns (new_raw_token, new_csrf_token, public_user, revoked_other_sessions_count).
+        """
+        validate_password_strength(new_password)
+        safe_ip = (client_ip or "local")[:64]
+        now_mono = time.monotonic()
+        is_locked = False
+        has_existing_pw = False
+
+        with self._lock:
+            rec = self._users.get(user_id)
+            if rec is None:
+                raise CustomerAuthError(404, "Account not found.")
+            has_existing_pw = bool(rec.password_hash)
+            if has_existing_pw:
+                _, ip_lock_until = self._ip_user_failures.get((safe_ip, rec.user_id), (0, 0.0))
+                if ip_lock_until > now_mono or rec.locked_until_mono > now_mono:
+                    is_locked = True
+                    pw_hash = _DUMMY_HASH
+                else:
+                    pw_hash = rec.password_hash or _DUMMY_HASH
+            else:
+                pw_hash = _DUMMY_HASH
+
+        if has_existing_pw:
+            if not current_password:
+                raise CustomerAuthError(422, "Current password is required.")
+            ok = verify_password(current_password, pw_hash)
+            if is_locked:
+                raise CustomerAuthError(
+                    429, "Account temporarily locked due to repeated failed attempts."
+                )
+            if not ok:
+                with self._lock:
+                    self._prune_unlocked(time.monotonic())
+                    rec_f = self._users.get(user_id)
+                    if rec_f is not None:
+                        now2 = time.monotonic()
+                        fkey = (safe_ip, rec_f.user_id)
+                        cur_cnt, _ = self._ip_user_failures.get(fkey, (0, 0.0))
+                        cur_cnt += 1
+                        if cur_cnt >= _MAX_LOGIN_FAILURES:
+                            self._ip_user_failures[fkey] = (0, now2 + _LOCKOUT_SECONDS)
+                        else:
+                            self._ip_user_failures[fkey] = (cur_cnt, 0.0)
+                        rec_f.failed_attempts += 1
+                        if rec_f.failed_attempts >= _MAX_GLOBAL_IDENTIFIER_FAILURES:
+                            rec_f.locked_until_mono = now2 + _LOCKOUT_SECONDS
+                            rec_f.failed_attempts = 0
+                raise CustomerAuthError(401, "Current password is incorrect.")
+            if hmac.compare_digest(current_password, new_password):
+                raise CustomerAuthError(
+                    422, "New password must be different from your current password."
+                )
+
+        new_hash = hash_password(new_password)
+        cur_th = _hash_token(current_raw_token) if current_raw_token else ""
+        with self._lock:
+            self._prune_unlocked(time.monotonic())
+            rec_u = self._users.get(user_id)
+            if rec_u is None:
+                raise CustomerAuthError(404, "Account not found.")
+            rec_u.password_hash = new_hash
+            rec_u.failed_attempts = 0
+            rec_u.locked_until_mono = 0.0
+            self._ip_user_failures.pop((safe_ip, rec_u.user_id), None)
+
+            # Revoke all existing sessions for this user (other devices + rotate current token)
+            to_remove = [k for k, s in self._sessions.items() if s.user_id == user_id]
+            other_revoked = 0
+            for k in to_remove:
+                self._sessions.pop(k, None)
+                if k != cur_th:
+                    other_revoked += 1
+
+            raw_token = secrets.token_urlsafe(32)
+            csrf_token = secrets.token_urlsafe(24)
+            ttl = get_settings().user_session_ttl_seconds
+            self._sessions[_hash_token(raw_token)] = _CustomerSession(
+                user_id=user_id,
+                csrf_token=csrf_token,
+                expires_at_mono=time.monotonic() + ttl,
+            )
+            return raw_token, csrf_token, rec_u.to_public(), other_revoked
 
     def revoke_session(self, raw_token: str) -> None:
         if raw_token:
