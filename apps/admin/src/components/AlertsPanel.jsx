@@ -1,4 +1,4 @@
-export default function AlertsPanel({ alerts = [], onAction }) {
+export default function AlertsPanel({ alerts = [], onAction, canManage = true }) {
   return (
     <section className="panel" aria-label="Active alerts">
       <div className="panel-header">
@@ -27,7 +27,7 @@ export default function AlertsPanel({ alerts = [], onAction }) {
                   </p>
                 </div>
                 <div className="meta-chips">
-                  {a.status === "active" ? (
+                  {canManage && a.status === "active" ? (
                     <button
                       type="button"
                       className="btn btn-sm"
@@ -36,13 +36,15 @@ export default function AlertsPanel({ alerts = [], onAction }) {
                       Acknowledge
                     </button>
                   ) : null}
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-primary"
-                    onClick={() => onAction(a.alert_id, "resolve")}
-                  >
-                    Resolve
-                  </button>
+                  {canManage ? (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-primary"
+                      onClick={() => onAction(a.alert_id, "resolve")}
+                    >
+                      Resolve
+                    </button>
+                  ) : null}
                 </div>
               </div>
             );

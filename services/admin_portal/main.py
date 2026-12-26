@@ -20,7 +20,7 @@ from app.admin.models import (
     SubscriptionStatusUpdateRequest,
     TaxQuoteRequest,
 )
-from app.auth.models import AuthenticatedUser, Role
+from app.api.v1.admin_auth import AdminActor, auth_router, require_admin_permission
 from app.core.config import get_settings
 from app.core.rate_limiter import check_api_rate_limit
 from app.microservices import (
@@ -29,7 +29,6 @@ from app.microservices import (
     ServiceRegistry,
     ServiceTimeoutError,
     create_service_app,
-    require_internal_or_iap_user,
 )
 
 _STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
@@ -41,14 +40,22 @@ def _no_store(response: Response) -> None:
     response.headers["Pragma"] = "no-cache"
 
 
-async def _require_admin(request: Request) -> AuthenticatedUser:
-    user = await require_internal_or_iap_user(request)
-    if user.role != Role.ADMIN:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Administrator role is required.",
-        )
-    return user
+async def _require_admin(request: Request) -> AdminActor:
+    return await require_admin_permission("overview", allow_microservice_headers=True)(request)
+
+
+async def _require_billing_admin(request: Request) -> AdminActor:
+    return await require_admin_permission("billing_manage", allow_microservice_headers=True)(
+        request
+    )
+
+
+async def _require_alerts_admin(request: Request) -> AdminActor:
+    return await require_admin_permission("alerts_manage", allow_microservice_headers=True)(request)
+
+
+async def _require_audit_admin(request: Request) -> AdminActor:
+    return await require_admin_permission("audit_view", allow_microservice_headers=True)(request)
 
 
 def _require_client(reg: ServiceRegistry, name: str):
@@ -63,7 +70,7 @@ def _require_client(reg: ServiceRegistry, name: str):
 
 async def _record_audit_best_effort(
     reg: ServiceRegistry,
-    user: AuthenticatedUser,
+    user: AdminActor,
     action: str,
     target: str,
 ) -> None:
@@ -91,6 +98,7 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
         title="Code Sarathi — Admin Operations Console Microservice",
         registry=reg,
     )
+    admin_app.include_router(auth_router, prefix="/api/v1")
 
     if os.path.exists(_STATIC_DIR):
         admin_app.mount(
@@ -115,7 +123,7 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
     async def overview(
         response: Response,
         window_seconds: int = Query(default=300, ge=10, le=86_400),
-        user: AuthenticatedUser = Depends(_require_admin),
+        user: AdminActor = Depends(_require_admin),
     ) -> Dict[str, Any]:
         _no_store(response)
         billing_client = _require_client(reg, "billing-tax")
@@ -131,7 +139,11 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
         if summary_resp.status_code != 200:
             raise HTTPException(status_code=summary_resp.status_code, detail=summary_resp.text)
         billing_summary = summary_resp.json()
-        recent_audit = audit_resp.json() if audit_resp.status_code == 200 else []
+        recent_audit = (
+            audit_resp.json()
+            if (audit_resp.status_code == 200 and "audit_view" in user.permissions)
+            else []
+        )
 
         perf_snapshot: Dict[str, Any] = {}
         active_alerts: List[Dict[str, Any]] = []
@@ -163,6 +175,9 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
         cfg = get_settings()
         return {
             "admin_email": user.email,
+            "admin_display_name": user.display_name,
+            "access_role": user.access_role.value,
+            "permissions": list(user.permissions),
             "performance": perf_snapshot,
             "billing": billing_summary,
             "circuit_breakers": reg.health_snapshot(),
@@ -187,7 +202,7 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
     async def performance(
         response: Response,
         window_seconds: int = Query(default=300, ge=10, le=86_400),
-        user: AuthenticatedUser = Depends(_require_admin),
+        user: AdminActor = Depends(_require_admin),
     ) -> Dict[str, Any]:
         del user
         _no_store(response)
@@ -202,7 +217,7 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
     @admin_app.get("/api/v1/admin/tax-profiles", dependencies=[Depends(check_api_rate_limit)])
     async def tax_profiles(
         response: Response,
-        user: AuthenticatedUser = Depends(_require_admin),
+        user: AdminActor = Depends(_require_admin),
     ) -> Dict[str, Any]:
         del user
         _no_store(response)
@@ -216,7 +231,7 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
     async def tax_quote(
         req: TaxQuoteRequest,
         response: Response,
-        user: AuthenticatedUser = Depends(_require_admin),
+        user: AdminActor = Depends(_require_admin),
     ) -> Dict[str, Any]:
         del user
         _no_store(response)
@@ -230,7 +245,7 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
     async def list_subscriptions(
         response: Response,
         status_filter: Optional[SubscriptionStatus] = Query(default=None, alias="status"),
-        user: AuthenticatedUser = Depends(_require_admin),
+        user: AdminActor = Depends(_require_admin),
     ) -> Any:
         del user
         _no_store(response)
@@ -249,7 +264,7 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
     async def create_subscription(
         req: SubscriptionCreateRequest,
         response: Response,
-        user: AuthenticatedUser = Depends(_require_admin),
+        user: AdminActor = Depends(_require_billing_admin),
     ) -> Any:
         _no_store(response)
         billing = _require_client(reg, "billing-tax")
@@ -273,7 +288,7 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
         subscription_id: str,
         req: SubscriptionStatusUpdateRequest,
         response: Response,
-        user: AuthenticatedUser = Depends(_require_admin),
+        user: AdminActor = Depends(_require_billing_admin),
     ) -> Any:
         _no_store(response)
         billing = _require_client(reg, "billing-tax")
@@ -294,7 +309,7 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
         response: Response,
         status_filter: Optional[PaymentStatus] = Query(default=None, alias="status"),
         limit: int = Query(default=100, ge=1, le=500),
-        user: AuthenticatedUser = Depends(_require_admin),
+        user: AdminActor = Depends(_require_admin),
     ) -> Any:
         del user
         _no_store(response)
@@ -315,7 +330,7 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
     async def record_payment(
         req: PaymentCreateRequest,
         response: Response,
-        user: AuthenticatedUser = Depends(_require_admin),
+        user: AdminActor = Depends(_require_billing_admin),
     ) -> Any:
         _no_store(response)
         billing = _require_client(reg, "billing-tax")
@@ -336,7 +351,7 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
     async def list_alerts(
         response: Response,
         status_filter: Optional[AlertStatus] = Query(default=None, alias="status"),
-        user: AuthenticatedUser = Depends(_require_admin),
+        user: AdminActor = Depends(_require_admin),
     ) -> Any:
         del user
         _no_store(response)
@@ -354,7 +369,7 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
     async def ack_alert(
         alert_id: str,
         response: Response,
-        user: AuthenticatedUser = Depends(_require_admin),
+        user: AdminActor = Depends(_require_alerts_admin),
     ) -> Any:
         _no_store(response)
         mon = _require_client(reg, "monitoring-alerts")
@@ -374,7 +389,7 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
     async def resolve_alert(
         alert_id: str,
         response: Response,
-        user: AuthenticatedUser = Depends(_require_admin),
+        user: AdminActor = Depends(_require_alerts_admin),
     ) -> Any:
         _no_store(response)
         mon = _require_client(reg, "monitoring-alerts")
@@ -388,7 +403,7 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
     async def list_audit_logs(
         response: Response,
         limit: int = Query(default=100, ge=1, le=500),
-        user: AuthenticatedUser = Depends(_require_admin),
+        user: AdminActor = Depends(_require_audit_admin),
     ) -> Any:
         del user
         _no_store(response)

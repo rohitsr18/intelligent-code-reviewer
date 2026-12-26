@@ -17,6 +17,7 @@ from app.admin.background import monitor_loop
 from app.admin.monitor import PerformanceTelemetryMiddleware
 from app.api.v1.adapters import router as adapters_router
 from app.api.v1.admin import router as admin_router
+from app.api.v1.admin_auth import auth_router as admin_auth_router
 from app.api.v1.autofix import router as autofix_router
 from app.api.v1.growth import router as growth_router
 from app.api.v1.health import router as health_router
@@ -213,6 +214,7 @@ app.include_router(privacy_router, prefix="/api/v1")
 app.include_router(integrations_router, prefix="/api/v1")
 app.include_router(autofix_router, prefix="/api/v1")
 app.include_router(adapters_router, prefix="/api/v1")
+app.include_router(admin_auth_router, prefix="/api/v1")
 app.include_router(admin_router, prefix="/api/v1")
 app.include_router(public_site_router, prefix="/api/v1")
 
