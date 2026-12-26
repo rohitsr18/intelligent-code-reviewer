@@ -22,6 +22,7 @@ from app.api.v1.growth import router as growth_router
 from app.api.v1.health import router as health_router
 from app.api.v1.integrations import router as integrations_router
 from app.api.v1.privacy import router as privacy_router
+from app.api.v1.public_site import router as public_site_router
 from app.api.v1.review import router as review_router
 from app.api.v1.reviews_query import router as reviews_query_router
 from app.api.v1.rules import router as rules_router
@@ -213,11 +214,13 @@ app.include_router(integrations_router, prefix="/api/v1")
 app.include_router(autofix_router, prefix="/api/v1")
 app.include_router(adapters_router, prefix="/api/v1")
 app.include_router(admin_router, prefix="/api/v1")
+app.include_router(public_site_router, prefix="/api/v1")
 
 # Static assets and Web UI
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
 INDEX_HTML = os.path.join(STATIC_DIR, "index.html")
 ADMIN_HTML = os.path.join(STATIC_DIR, "admin.html")
+SITE_HTML = os.path.join(STATIC_DIR, "site.html")
 
 if os.path.exists(STATIC_DIR):
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
@@ -247,6 +250,18 @@ async def serve_admin_ui():
     return JSONResponse(
         status_code=status.HTTP_404_NOT_FOUND,
         content={"detail": "Admin console not found"},
+    )
+
+
+@app.get("/site", include_in_schema=False)
+@app.get("/pricing", include_in_schema=False)
+async def serve_public_site():
+    """Serves the public product showcase & macOS/Windows pricing website."""
+    if os.path.exists(SITE_HTML):
+        return FileResponse(SITE_HTML, media_type="text/html")
+    return JSONResponse(
+        status_code=status.HTTP_404_NOT_FOUND,
+        content={"detail": "Website not found"},
     )
 
 

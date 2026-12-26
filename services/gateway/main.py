@@ -18,6 +18,7 @@ from starlette.staticfiles import StaticFiles
 
 from app.admin.monitor import PerformanceTelemetryMiddleware
 from app.api.v1.admin import router as admin_router
+from app.api.v1.public_site import router as public_site_router
 from app.auth.iap import get_current_user
 from app.auth.models import AuthenticatedUser
 from app.core.config import get_settings
@@ -40,6 +41,7 @@ logger = logging.getLogger(__name__)
 _STATIC_DIR = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "..", "app", "static"))
 _INDEX_HTML = os.path.join(_STATIC_DIR, "index.html")
 _ADMIN_HTML = os.path.join(_STATIC_DIR, "admin.html")
+_SITE_HTML = os.path.join(_STATIC_DIR, "site.html")
 
 _STATIC_ANALYSIS_PATHS = frozenset(
     {
@@ -166,6 +168,7 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
     )
     gateway_app.add_middleware(PerformanceTelemetryMiddleware)
     gateway_app.include_router(admin_router, prefix="/api/v1")
+    gateway_app.include_router(public_site_router, prefix="/api/v1")
 
     # Apply strict CORS policy at the single public boundary
     settings = get_settings()
@@ -207,6 +210,16 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
         return JSONResponse(
             status_code=status.HTTP_404_NOT_FOUND,
             content={"detail": "Admin console not found"},
+        )
+
+    @gateway_app.get("/site", include_in_schema=False)
+    @gateway_app.get("/pricing", include_in_schema=False)
+    async def serve_public_site():
+        if os.path.exists(_SITE_HTML):
+            return FileResponse(_SITE_HTML, media_type="text/html")
+        return JSONResponse(
+            status_code=status.HTTP_404_NOT_FOUND,
+            content={"detail": "Website not found"},
         )
 
     @gateway_app.get(
