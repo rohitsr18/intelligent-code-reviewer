@@ -243,7 +243,7 @@ async def test_admin_portal_rbac_ui_billing_and_stripe_webhook(monkeypatch):
                 json={
                     "org_id": "acme-co",
                     "org_name": "Acme Corp",
-                    "plan_tier": "enterprise_vpc",
+                    "plan_tier": "business",
                     "monthly_amount_cents": 199900,
                     "seats": 50,
                     "masked_payment_method": "Invoice Net-30",

@@ -19,6 +19,7 @@ from app.admin.geo import (
     INTERNAL_GEO_SOURCE_HEADER,
     detect_geo_country,
 )
+from app.admin.models import SubscriptionMemberCreateRequest
 from app.admin.oauth import (
     OAUTH_PROVIDERS,
     OAuthError,
@@ -92,54 +93,108 @@ def _is_raw_sub_entitled(sub: Dict[str, Any]) -> bool:
     return False
 
 
-async def _fetch_entitlement(reg: ServiceRegistry, user_id: str) -> Dict[str, Any]:
+async def _fetch_entitlement(
+    reg: ServiceRegistry,
+    user_id: str,
+    *,
+    user_email: Optional[str] = None,
+    email_verified: bool = False,
+) -> Dict[str, Any]:
     billing = _require_client(reg, "billing-tax")
     resp = await billing.get_json("/internal/v1/subscriptions", params={"owner_user_id": user_id})
     if resp.status_code != 200:
         raise HTTPException(status_code=resp.status_code, detail=resp.text)
     mine: List[Dict[str, Any]] = [s for s in resp.json() if s.get("owner_user_id") == user_id]
+    mine_ids = {s.get("subscription_id") for s in mine}
     active = [s for s in mine if _is_raw_sub_entitled(s)]
+
+    shared: List[Dict[str, Any]] = []
+    allow_shared_email = bool(user_email) and (not get_settings().is_production or email_verified)
+    if allow_shared_email and user_email:
+        mresp = await billing.get_json(
+            "/internal/v1/subscriptions", params={"member_email": user_email.strip().lower()}
+        )
+        if mresp.status_code == 200:
+            shared = [
+                s
+                for s in mresp.json()
+                if s.get("subscription_id") not in mine_ids and _is_raw_sub_entitled(s)
+            ]
+
     used_trial = any(
         int(s.get("trial_days") or 0) > 0 or bool(s.get("trial_start_at")) for s in mine
     )
     allowed_set = set()
-    for sub in active:
+    for sub in active + shared:
         allowed_set.update(allowed_download_platforms(str(sub.get("platform") or "web")))
+
+    subs_out: List[Dict[str, Any]] = [
+        {
+            "subscription_id": s.get("subscription_id"),
+            "org_id": s.get("org_id"),
+            "org_name": s.get("org_name"),
+            "plan_tier": s.get("plan_tier"),
+            "platform": s.get("platform"),
+            "billing_cycle": s.get("billing_cycle"),
+            "status": s.get("status"),
+            "access_role": "admin" if s.get("plan_tier") == "business" else "owner",
+            "country_code": s.get("country_code"),
+            "currency": s.get("currency"),
+            "minor_unit_exponent": s.get("minor_unit_exponent", 2),
+            "total_with_tax_minor": s.get("total_with_tax_minor", 0),
+            "seats": s.get("seats", 1),
+            "max_member_users": s.get("max_member_users", 0),
+            "members_count": s.get("members_count", 0),
+            "card_brand": s.get("card_brand"),
+            "card_last4": s.get("card_last4"),
+            "trial_days": s.get("trial_days", 0),
+            "trial_ends_at": s.get("trial_ends_at"),
+            "next_charge_at": s.get("next_charge_at"),
+            "auto_renew": s.get("auto_renew", True),
+            "cancel_at_period_end": s.get("cancel_at_period_end", False),
+            "allowed_downloads": (
+                allowed_download_platforms(str(s.get("platform") or "web"))
+                if _is_raw_sub_entitled(s)
+                else []
+            ),
+        }
+        for s in mine
+    ]
+    subs_out.extend(
+        {
+            "subscription_id": s.get("subscription_id"),
+            "org_id": s.get("org_id"),
+            "org_name": s.get("org_name"),
+            "plan_tier": s.get("plan_tier"),
+            "platform": s.get("platform"),
+            "billing_cycle": s.get("billing_cycle"),
+            "status": s.get("status"),
+            "access_role": "member",
+            "country_code": s.get("country_code"),
+            "currency": s.get("currency"),
+            "minor_unit_exponent": s.get("minor_unit_exponent", 2),
+            "total_with_tax_minor": 0,
+            "seats": s.get("seats", 1),
+            "max_member_users": 0,
+            "members_count": 0,
+            "card_brand": None,
+            "card_last4": None,
+            "trial_days": s.get("trial_days", 0),
+            "trial_ends_at": s.get("trial_ends_at"),
+            "next_charge_at": None,
+            "auto_renew": False,
+            "cancel_at_period_end": False,
+            "allowed_downloads": allowed_download_platforms(str(s.get("platform") or "web")),
+        }
+        for s in shared
+    )
     return {
-        "has_active_subscription": bool(active),
+        "has_active_subscription": bool(active or shared),
         "trial_eligible": not used_trial,
         "trial_days": TRIAL_DAYS,
         "allowed_platforms": sorted(allowed_set),
-        "subscriptions": [
-            {
-                "subscription_id": s.get("subscription_id"),
-                "org_id": s.get("org_id"),
-                "org_name": s.get("org_name"),
-                "plan_tier": s.get("plan_tier"),
-                "platform": s.get("platform"),
-                "billing_cycle": s.get("billing_cycle"),
-                "status": s.get("status"),
-                "country_code": s.get("country_code"),
-                "currency": s.get("currency"),
-                "minor_unit_exponent": s.get("minor_unit_exponent", 2),
-                "total_with_tax_minor": s.get("total_with_tax_minor", 0),
-                "seats": s.get("seats", 1),
-                "card_brand": s.get("card_brand"),
-                "card_last4": s.get("card_last4"),
-                "trial_days": s.get("trial_days", 0),
-                "trial_ends_at": s.get("trial_ends_at"),
-                "next_charge_at": s.get("next_charge_at"),
-                "auto_renew": s.get("auto_renew", True),
-                "cancel_at_period_end": s.get("cancel_at_period_end", False),
-                "allowed_downloads": (
-                    allowed_download_platforms(str(s.get("platform") or "web"))
-                    if _is_raw_sub_entitled(s)
-                    else []
-                ),
-            }
-            for s in mine
-        ],
-        "_active_raw": active,
+        "subscriptions": subs_out,
+        "_active_raw": active + shared,
     }
 
 
@@ -380,7 +435,9 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
         response.headers["Cache-Control"] = "no-store"
         tok = request.cookies.get(USER_SESSION_COOKIE, "") or _extract_bearer(request)
         sess = auth_store.get_session(tok)
-        ent = await _fetch_entitlement(reg, user.user_id)
+        ent = await _fetch_entitlement(
+            reg, user.user_id, user_email=user.email, email_verified=user.email_verified
+        )
         ent.pop("_active_raw", None)
         return {
             "user": user.model_dump(mode="json"),
@@ -396,7 +453,9 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
         user: CustomerPublic = Depends(require_customer_user),
     ) -> Dict[str, Any]:
         response.headers["Cache-Control"] = "no-store"
-        ent = await _fetch_entitlement(reg, user.user_id)
+        ent = await _fetch_entitlement(
+            reg, user.user_id, user_email=user.email, email_verified=user.email_verified
+        )
         ent.pop("_active_raw", None)
         return ent
 
@@ -466,6 +525,85 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
         return upstream.json()
 
     @site_app.get(
+        "/api/v1/public/subscriptions/{subscription_id}/members",
+        dependencies=[Depends(check_public_rate_limit)],
+    )
+    async def list_members(
+        subscription_id: str,
+        response: Response,
+        user: CustomerPublic = Depends(require_customer_user),
+    ) -> Dict[str, Any]:
+        billing = _require_client(reg, "billing-tax")
+        try:
+            upstream = await billing.get_json(
+                f"/internal/v1/subscriptions/{subscription_id}/members",
+                headers={"X-Customer-User-Id": user.user_id},
+            )
+        except (CircuitOpenError, ServiceTimeoutError, ServiceCallError) as exc:
+            raise HTTPException(
+                status_code=getattr(exc, "status_code", 503), detail=str(exc)
+            ) from exc
+        if upstream.status_code != 200:
+            raise HTTPException(status_code=upstream.status_code, detail=upstream.text)
+        response.headers["Cache-Control"] = "no-store"
+        return upstream.json()
+
+    @site_app.post(
+        "/api/v1/public/subscriptions/{subscription_id}/members",
+        status_code=status.HTTP_201_CREATED,
+        dependencies=[Depends(check_public_rate_limit)],
+    )
+    async def add_member(
+        subscription_id: str,
+        req: SubscriptionMemberCreateRequest,
+        response: Response,
+        user: CustomerPublic = Depends(require_customer_user),
+    ) -> Dict[str, Any]:
+        billing = _require_client(reg, "billing-tax")
+        headers = {"X-Customer-User-Id": user.user_id}
+        if user.email:
+            headers["X-Customer-User-Email"] = user.email
+        try:
+            upstream = await billing.post_json(
+                f"/internal/v1/subscriptions/{subscription_id}/members",
+                req.model_dump(mode="json"),
+                headers=headers,
+            )
+        except (CircuitOpenError, ServiceTimeoutError, ServiceCallError) as exc:
+            raise HTTPException(
+                status_code=getattr(exc, "status_code", 503), detail=str(exc)
+            ) from exc
+        if upstream.status_code not in (200, 201):
+            raise HTTPException(status_code=upstream.status_code, detail=upstream.text)
+        response.headers["Cache-Control"] = "no-store"
+        return upstream.json()
+
+    @site_app.delete(
+        "/api/v1/public/subscriptions/{subscription_id}/members/{member_id}",
+        dependencies=[Depends(check_public_rate_limit)],
+    )
+    async def remove_member(
+        subscription_id: str,
+        member_id: str,
+        response: Response,
+        user: CustomerPublic = Depends(require_customer_user),
+    ) -> Dict[str, Any]:
+        billing = _require_client(reg, "billing-tax")
+        try:
+            upstream = await billing.delete_json(
+                f"/internal/v1/subscriptions/{subscription_id}/members/{member_id}",
+                headers={"X-Customer-User-Id": user.user_id},
+            )
+        except (CircuitOpenError, ServiceTimeoutError, ServiceCallError) as exc:
+            raise HTTPException(
+                status_code=getattr(exc, "status_code", 503), detail=str(exc)
+            ) from exc
+        if upstream.status_code != 200:
+            raise HTTPException(status_code=upstream.status_code, detail=upstream.text)
+        response.headers["Cache-Control"] = "no-store"
+        return upstream.json()
+
+    @site_app.get(
         "/api/v1/public/downloads/{platform}", dependencies=[Depends(check_public_rate_limit)]
     )
     async def downloads(
@@ -475,7 +613,9 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
         plat = platform.strip().lower()
         if plat not in ("macos", "windows"):
             raise HTTPException(status_code=400, detail="Platform must be 'macos' or 'windows'.")
-        ent = await _fetch_entitlement(reg, user.user_id)
+        ent = await _fetch_entitlement(
+            reg, user.user_id, user_email=user.email, email_verified=user.email_verified
+        )
         active = ent.get("_active_raw") or []
         if not active:
             raise HTTPException(
@@ -487,7 +627,7 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
             platform=plat,
             app_version=get_settings().app_version,
             subscription_id=str(matching.get("subscription_id") or "sub"),
-            plan_tier=str(matching.get("plan_tier") or "team_flat"),
+            plan_tier=str(matching.get("plan_tier") or "individual"),
         )
         return Response(
             content=zip_bytes,

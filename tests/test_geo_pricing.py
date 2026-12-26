@@ -76,15 +76,15 @@ def test_regional_overrides_parser_and_anti_arbitrage_math():
     assert parse_regional_pricing_overrides("not-json") == {}
     assert parse_regional_pricing_overrides("[]") == {}
     parsed = parse_regional_pricing_overrides(
-        '{"in": {"team_flat": 900, "bad_plan": 100, "enterprise_vpc": true}, '
-        '"ZZ": {"team_flat": 100}, "US": {"team_flat": -5}}'
+        '{"in": {"individual": 900, "bad_plan": 100, "business": true}, '
+        '"ZZ": {"individual": 100}, "US": {"individual": -5}}'
     )
-    assert parsed == {"IN": {"team_flat": 900}}
+    assert parsed == {"IN": {"individual": 900}}
 
-    overrides = {"IN": {"team_flat": 900}, "US": {"team_flat": 1900}}
+    overrides = {"IN": {"individual": 900}, "US": {"individual": 1900}}
     # Legitimate IN user pays INR 756.00 ($9 * 84)
     minor_in, cc_in, floored_in, mm_in = resolve_unit_price_with_geo_floor(
-        "team_flat",
+        "individual",
         "IN",
         detected_country_code="IN",
         geo_detected=True,
@@ -94,7 +94,7 @@ def test_regional_overrides_parser_and_anti_arbitrage_math():
 
     # US user trying to select IN gets floored to US price ($19 * 84 = INR 1,596.00)!
     minor_bypass, cc_bypass, floored_bypass, mm_bypass = resolve_unit_price_with_geo_floor(
-        "team_flat",
+        "individual",
         "IN",
         detected_country_code="US",
         geo_detected=True,
@@ -104,7 +104,7 @@ def test_regional_overrides_parser_and_anti_arbitrage_math():
 
     # Tax is ALWAYS calculated for selected checkout country (IN = 18% GST)
     q = build_public_quote(
-        plan_tier="team_flat",
+        plan_tier="individual",
         country_code="IN",
         seats=1,
         billing_cycle="monthly",
@@ -124,7 +124,7 @@ def test_regional_overrides_parser_and_anti_arbitrage_math():
 
     # IN user selecting US pays US price + US tax (no downgrade)
     q_up = build_public_quote(
-        plan_tier="team_flat",
+        plan_tier="individual",
         country_code="US",
         seats=1,
         billing_cycle="monthly",
@@ -185,7 +185,7 @@ async def test_geo_anti_arbitrage_end_to_end_monolith_and_strict_mode(monkeypatc
         settings.default_geo_country = "US"
         settings.geo_price_protection_mode = "highest_of_geo_and_billing"
         settings.regional_pricing_overrides_json = (
-            '{"IN": {"team_flat": 900}, "US": {"team_flat": 1900}}'
+            '{"IN": {"individual": 900}, "US": {"individual": 1900}}'
         )
 
         async with httpx.AsyncClient(
@@ -201,7 +201,7 @@ async def test_geo_anti_arbitrage_end_to_end_monolith_and_strict_mode(monkeypatc
             r_cat_auto = await client.get("/api/v1/public/catalog", headers={"CF-IPCountry": "IN"})
             assert r_cat_auto.status_code == 200
             assert r_cat_auto.json()["active_country"]["country_code"] == "IN"
-            auto_team = next(p for p in r_cat_auto.json()["plans"] if p["id"] == "team_flat")
+            auto_team = next(p for p in r_cat_auto.json()["plans"] if p["id"] == "individual")
             assert auto_team["unit_monthly_minor"] == 75600
             assert "CF-IPCountry" in r_cat_auto.headers.get("vary", "")
             assert "private" in r_cat_auto.headers.get("cache-control", "")
@@ -213,7 +213,7 @@ async def test_geo_anti_arbitrage_end_to_end_monolith_and_strict_mode(monkeypatc
             assert r_cat_us_in.status_code == 200
             assert r_cat_us_in.json()["price_floor_applied"] is True
             assert r_cat_us_in.json()["pricing_country_code"] == "US"
-            team_plan = next(p for p in r_cat_us_in.json()["plans"] if p["id"] == "team_flat")
+            team_plan = next(p for p in r_cat_us_in.json()["plans"] if p["id"] == "individual")
             assert team_plan["unit_monthly_minor"] == 159600
 
             # 4) Register & attempt checkout bypass (geo=US, billing=IN)
@@ -231,7 +231,7 @@ async def test_geo_anti_arbitrage_end_to_end_monolith_and_strict_mode(monkeypatc
                 "org_id": "geo-bypass-org",
                 "org_name": "Geo Bypass Org",
                 "contact_email": "geo@example.com",
-                "plan_tier": "team_flat",
+                "plan_tier": "individual",
                 "country_code": "IN",
                 "seats": 1,
                 "billing_cycle": "monthly",
@@ -284,7 +284,7 @@ async def test_geo_propagation_across_public_site_and_billing_microservices():
         settings.trust_geo_headers = True
         settings.geo_price_protection_mode = "highest_of_geo_and_billing"
         settings.regional_pricing_overrides_json = (
-            '{"IN": {"team_flat": 900}, "US": {"team_flat": 1900}}'
+            '{"IN": {"individual": 900}, "US": {"individual": 1900}}'
         )
         mem_store = AdminOperationsStore()
         billing_app = create_billing_app(store=mem_store)
@@ -302,7 +302,7 @@ async def test_geo_propagation_across_public_site_and_billing_microservices():
         ) as sc:
             r_q = await sc.post(
                 "/api/v1/public/quote",
-                json={"plan_tier": "team_flat", "country_code": "IN", "seats": 1},
+                json={"plan_tier": "individual", "country_code": "IN", "seats": 1},
                 headers={"CF-IPCountry": "US"},
             )
             assert r_q.status_code == 200

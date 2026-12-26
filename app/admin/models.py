@@ -10,6 +10,8 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from app.admin.tax import get_country_tax_profile, normalize_country_code, validate_tax_id
 from app.core.pricing import is_payment_method_allowed_for_country
 
+_MEMBER_EMAIL_RE = re.compile(r"^[^@\s\r\n]{1,64}@[^@\s\r\n]+\.[^@\s\r\n]{2,}$")
+
 # Reject any string containing a 13-19 digit sequence (potential raw card PAN)
 _RAW_PAN_RE = re.compile(r"(?:\d[ -]?){13,19}")
 
@@ -68,7 +70,7 @@ class TaxQuoteRequest(BaseModel):
 class SubscriptionCreateRequest(BaseModel):
     org_id: str = Field(..., min_length=1, max_length=64, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
     org_name: str = Field(..., min_length=1, max_length=120)
-    plan_tier: str = Field(default="team_flat", pattern=r"^(team_flat|enterprise_vpc)$")
+    plan_tier: str = Field(default="individual", pattern=r"^(individual|business)$")
     status: SubscriptionStatus = SubscriptionStatus.ACTIVE
     country_code: str = Field(default="US", min_length=2, max_length=2)
     monthly_amount_cents: int = Field(default=0, ge=0, le=100_000_000)
@@ -76,7 +78,7 @@ class SubscriptionCreateRequest(BaseModel):
     customer_tax_id: Optional[str] = Field(default=None, max_length=32)
     is_b2b: bool = False
     tax_rate_override_bps: Optional[int] = Field(default=None, ge=0, le=5000)
-    seats: int = Field(default=5, ge=1, le=100_000)
+    seats: int = Field(default=1, ge=1, le=1000)
     provider: str = Field(default="manual", pattern=r"^(stripe|razorpay|manual)$")
     platform: str = Field(default="both", pattern=r"^(web|macos|windows|both)$")
     billing_cycle: str = Field(default="monthly", pattern=r"^(monthly|annual)$")
@@ -148,7 +150,9 @@ class SubscriptionRecord(BaseModel):
     customer_tax_id: Optional[str] = None
     is_b2b: bool = False
     tax_note: Optional[str] = None
-    seats: int = 5
+    seats: int = 1
+    max_member_users: int = 0
+    members_count: int = 0
     provider: str = "manual"
     platform: str = "both"
     billing_cycle: str = "monthly"
@@ -172,6 +176,37 @@ class SubscriptionRecord(BaseModel):
 
 class SubscriptionStatusUpdateRequest(BaseModel):
     status: SubscriptionStatus
+
+
+class SubscriptionMemberCreateRequest(BaseModel):
+    email: str = Field(..., min_length=5, max_length=160)
+    display_name: Optional[str] = Field(default=None, max_length=80)
+
+    @field_validator("email")
+    @classmethod
+    def check_member_email(cls, v: str) -> str:
+        cleaned = v.strip().lower()
+        if not _MEMBER_EMAIL_RE.fullmatch(cleaned):
+            raise ValueError("Provide a valid user email address.")
+        return cleaned
+
+    @field_validator("display_name")
+    @classmethod
+    def check_display_name(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        cleaned = _reject_raw_pan(v.strip())
+        return cleaned or None
+
+
+class SubscriptionMemberRecord(BaseModel):
+    member_id: str
+    subscription_id: str
+    email: str
+    display_name: Optional[str] = None
+    role: str = "member"
+    added_by_user_id: str
+    added_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
 class PaymentCreateRequest(BaseModel):

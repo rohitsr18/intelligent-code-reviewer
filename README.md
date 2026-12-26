@@ -182,7 +182,10 @@ Python, JavaScript, TypeScript, Go, Rust, Java, C++, C, C#, Kotlin, Swift, PHP, 
 | `GET` | `/api/v1/public/account/entitlement` | Return signed-in customer's own subscriptions and eligible OS download platforms. |
 | `POST` | `/api/v1/public/subscribe` | Start a PCI-safe, idempotent 7-day free trial (tokenized global credit card brand, no free tier, checkout-country tax, anti-bypass geo price floor; requires signed-in customer + CSRF). |
 | `POST` | `/api/v1/public/subscriptions/{subscription_id}/cancel` | Owner-scoped self-serve cancellation (cancels trial immediately before day-8 auto-charge or stops period renewal). |
-| `GET` | `/api/v1/public/downloads/{platform}` | Download SHA-256-checksummed `macos` or `windows` bootstrap launcher ZIP (any active or unexpired 7-day trial subscription unlocks both platforms). |
+| `GET` | `/api/v1/public/subscriptions/{subscription_id}/members` | List users added under a Business subscription (strictly admin/owner-only). |
+| `POST` | `/api/v1/public/subscriptions/{subscription_id}/members` | Add a user email under a Business subscription (capped at 10 added users per subscription). |
+| `DELETE` | `/api/v1/public/subscriptions/{subscription_id}/members/{member_id}` | Remove a user from a Business subscription immediately revoking their download entitlement. |
+| `GET` | `/api/v1/public/downloads/{platform}` | Download SHA-256-checksummed `macos` or `windows` bootstrap launcher ZIP (active/trial owners and Business team members unlock both platforms). |
 | `POST` | `/api/v1/review/scan-iac` | Scan Terraform, Kubernetes YAML, JSON IAM, and Dockerfiles for AWS/GCP/Azure/container misconfigurations. |
 | `POST` | `/api/v1/review/coverage-check` | Parse Cobertura XML (XXE-safe), LCOV, or pytest-cov JSON and enforce total + changed-line diff coverage gates. |
 | `POST` | `/api/v1/review/quality-gate` | Evaluate unified PR merge gates across score, severity counts, secrets, IaC, license policy, and coverage (`pass`/`warn`/`block`). |
