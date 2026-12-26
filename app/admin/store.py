@@ -4,7 +4,7 @@ import threading
 import uuid
 from collections import deque
 from datetime import datetime, timedelta, timezone
-from typing import Any, Deque, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Deque, Dict, List, Optional, Set, Tuple
 
 from app.admin.models import (
     AdminAuditEntry,
@@ -17,8 +17,14 @@ from app.admin.models import (
     SubscriptionStatus,
 )
 from app.admin.tax import calculate_tax, get_country_tax_profile
-from app.core.pricing import BUSINESS_TOTAL_USERS_PER_SUB
+from app.core.pricing import (
+    BUSINESS_TOTAL_USERS_PER_SUB,
+    MAX_TRIAL_PAYMENT_ATTEMPTS,
+    TRIAL_DUNNING_RETRY_OFFSETS_HOURS,
+)
 from app.security.sanitizer import get_cached_sanitizer
+
+TrialChargeCallback = Callable[[SubscriptionRecord, int], Tuple[bool, Optional[str]]]
 
 
 class SubscriptionMemberError(Exception):
@@ -128,16 +134,20 @@ class AdminOperationsStore:
                 for s in self._subscriptions.values()
             )
 
+    def get_subscription(self, subscription_id: str) -> Optional[SubscriptionRecord]:
+        with self._lock:
+            return self._subscriptions.get(subscription_id)
+
     def cancel_subscription(
         self, subscription_id: str, *, owner_user_id: str
     ) -> Optional[SubscriptionRecord]:
-        """Owner-scoped cancellation: stops trial immediately before day-8 charge or sets cancel_at_period_end."""
+        """Owner-scoped cancellation: stops trial/past-due immediately before next charge or ends renewal."""
         now = datetime.now(timezone.utc)
         with self._lock:
             existing = self._subscriptions.get(subscription_id)
             if existing is None or existing.owner_user_id != owner_user_id:
                 return None
-            if existing.status == SubscriptionStatus.TRIALING:
+            if existing.status in (SubscriptionStatus.TRIALING, SubscriptionStatus.PAST_DUE):
                 updated = existing.model_copy(
                     update={
                         "status": SubscriptionStatus.CANCELED,
@@ -145,6 +155,7 @@ class AdminOperationsStore:
                         "next_charge_at": None,
                         "cancel_at_period_end": True,
                         "canceled_at": now,
+                        "cancellation_reason": "canceled_by_owner",
                         "updated_at": now,
                     }
                 )
@@ -155,11 +166,192 @@ class AdminOperationsStore:
                         "next_charge_at": None,
                         "cancel_at_period_end": True,
                         "canceled_at": now,
+                        "cancellation_reason": "canceled_by_owner",
                         "updated_at": now,
                     }
                 )
             self._subscriptions[subscription_id] = updated
             return updated
+
+    def process_due_trial_charges(
+        self,
+        *,
+        now: Optional[datetime] = None,
+        charge_fn: Optional[TrialChargeCallback] = None,
+        seller_country_code: str = "US",
+    ) -> Dict[str, Any]:
+        """Executes idempotent Day-8 auto-charges and 8h/24h/48h retries after Day 7 ends.
+
+        - If not canceled before `trial_ends_at` (completion of Day 7), Attempt 1 runs at
+          `trial_ends_at + 8 hours` (Day 8).
+        - Retries only happen if the previous attempt failed, at +24h and +48h after Day 7.
+        - If payment succeeds on any attempt, status becomes ACTIVE and no further retries run.
+        - If attempt 3 (+48h, Day 9) fails, the subscription is immediately CANCELED.
+        """
+        eval_now = now or datetime.now(timezone.utc)
+        if eval_now.tzinfo is None:
+            eval_now = eval_now.replace(tzinfo=timezone.utc)
+
+        candidates: List[Tuple[SubscriptionRecord, int, str]] = []
+        skipped = 0
+        with self._lock:
+            for sub in self._subscriptions.values():
+                if (
+                    sub.status not in (SubscriptionStatus.TRIALING, SubscriptionStatus.PAST_DUE)
+                    or not sub.auto_renew
+                    or sub.cancel_at_period_end
+                    or sub.trial_ends_at is None
+                    or sub.payment_attempts >= MAX_TRIAL_PAYMENT_ATTEMPTS
+                ):
+                    continue
+                trial_end = sub.trial_ends_at
+                if trial_end.tzinfo is None:
+                    trial_end = trial_end.replace(tzinfo=timezone.utc)
+                offset_hours = TRIAL_DUNNING_RETRY_OFFSETS_HOURS[sub.payment_attempts]
+                scheduled_at = trial_end + timedelta(hours=offset_hours)
+                if eval_now < scheduled_at:
+                    skipped += 1
+                    continue
+                attempt_num = sub.payment_attempts + 1
+                event_id = f"trial-charge-{sub.subscription_id}-{attempt_num}"
+                if event_id in self._seen_event_ids:
+                    skipped += 1
+                    continue
+                candidates.append((sub, attempt_num, event_id))
+
+        succeeded_ids: List[str] = []
+        retried: List[Dict[str, Any]] = []
+        canceled_ids: List[str] = []
+        san = get_cached_sanitizer()
+
+        for sub, attempt_num, event_id in candidates:
+            ok: bool
+            reason: Optional[str]
+            # Invoke pluggable PSP charge outside self._lock (fail-closed if unconfigured).
+            if charge_fn is None:
+                ok, reason = False, "Live payment processor not configured"
+            else:
+                try:
+                    ok, reason = charge_fn(sub, attempt_num)
+                except Exception as exc:
+                    ok, reason = False, f"Payment processor error ({type(exc).__name__})"
+            safe_reason = (
+                (san.sanitize_metadata(reason) or "Payment declined")[:240]
+                if not ok and reason
+                else (None if ok else "Payment declined")
+            )
+
+            # Record idempotently so retries/restarts can never double-charge the user.
+            self.record_payment(
+                PaymentCreateRequest(
+                    subscription_id=sub.subscription_id,
+                    org_id=sub.org_id,
+                    country_code=sub.country_code,
+                    amount_cents=sub.total_with_tax_minor,
+                    currency=sub.currency,
+                    tax_inclusive=True,
+                    override_tax_amount_minor=sub.tax_amount_minor,
+                    status=PaymentStatus.SUCCEEDED if ok else PaymentStatus.FAILED,
+                    provider=sub.provider,
+                    external_event_id=event_id,
+                    masked_payment_method=sub.masked_payment_method,
+                    failure_reason=safe_reason,
+                ),
+                seller_country_code=seller_country_code,
+            )
+
+            action_name = ""
+            audit_target = ""
+            with self._lock:
+                current = self._subscriptions.get(sub.subscription_id)
+                if current is None or current.status == SubscriptionStatus.CANCELED:
+                    action_name = "trial_autocharge_concurrent_cancel"
+                    audit_target = f"{sub.subscription_id}:attempt={attempt_num}:ok={ok}"
+                elif ok:
+                    period_days = 365 if current.billing_cycle == "annual" else 30
+                    period_end = eval_now + timedelta(days=period_days)
+                    self._subscriptions[sub.subscription_id] = current.model_copy(
+                        update={
+                            "status": SubscriptionStatus.ACTIVE,
+                            "payment_attempts": attempt_num,
+                            "last_payment_attempt_at": eval_now,
+                            "last_payment_failure_reason": None,
+                            "current_period_start": eval_now,
+                            "current_period_end": period_end,
+                            "next_charge_at": period_end,
+                            "updated_at": eval_now,
+                        }
+                    )
+                    succeeded_ids.append(sub.subscription_id)
+                    action_name = "trial_autocharge_succeeded"
+                    audit_target = f"{sub.subscription_id}:attempt={attempt_num}"
+                elif attempt_num >= MAX_TRIAL_PAYMENT_ATTEMPTS:
+                    self._subscriptions[sub.subscription_id] = current.model_copy(
+                        update={
+                            "status": SubscriptionStatus.CANCELED,
+                            "payment_attempts": attempt_num,
+                            "last_payment_attempt_at": eval_now,
+                            "last_payment_failure_reason": safe_reason,
+                            "auto_renew": False,
+                            "cancel_at_period_end": True,
+                            "canceled_at": eval_now,
+                            "next_charge_at": None,
+                            "cancellation_reason": "payment_failed_after_3_attempts",
+                            "updated_at": eval_now,
+                        }
+                    )
+                    canceled_ids.append(sub.subscription_id)
+                    action_name = "trial_autocharge_canceled_after_3_failures"
+                    audit_target = (
+                        f"{sub.subscription_id}:attempt={attempt_num}/{MAX_TRIAL_PAYMENT_ATTEMPTS}"
+                    )
+                else:
+                    trial_end = current.trial_ends_at or eval_now
+                    if trial_end.tzinfo is None:
+                        trial_end = trial_end.replace(tzinfo=timezone.utc)
+                    next_offset_hours = TRIAL_DUNNING_RETRY_OFFSETS_HOURS[attempt_num]
+                    next_retry_at = trial_end + timedelta(hours=next_offset_hours)
+                    self._subscriptions[sub.subscription_id] = current.model_copy(
+                        update={
+                            "status": SubscriptionStatus.PAST_DUE,
+                            "payment_attempts": attempt_num,
+                            "last_payment_attempt_at": eval_now,
+                            "last_payment_failure_reason": safe_reason,
+                            "next_charge_at": next_retry_at,
+                            "updated_at": eval_now,
+                        }
+                    )
+                    retried.append(
+                        {
+                            "subscription_id": sub.subscription_id,
+                            "attempt": attempt_num,
+                            "next_retry_at": next_retry_at.isoformat(),
+                            "retry_offset_hours": next_offset_hours,
+                        }
+                    )
+                    action_name = "trial_autocharge_failed_retry_scheduled"
+                    audit_target = (
+                        f"{sub.subscription_id}:attempt={attempt_num}/{MAX_TRIAL_PAYMENT_ATTEMPTS}:"
+                        f"next_offset_h={next_offset_hours}"
+                    )
+
+            if action_name:
+                self.record_audit(
+                    actor_user_id="system-billing",
+                    actor_email="billing@system",
+                    action=action_name,
+                    target=audit_target,
+                )
+
+        return {
+            "evaluated_at": eval_now.isoformat(),
+            "processed": len(candidates),
+            "succeeded": succeeded_ids,
+            "retried": retried,
+            "canceled": canceled_ids,
+            "skipped": skipped,
+            "retry_schedule_hours": list(TRIAL_DUNNING_RETRY_OFFSETS_HOURS),
+        }
 
     def list_subscriptions(
         self, *, status: Optional[SubscriptionStatus] = None

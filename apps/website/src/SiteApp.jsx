@@ -402,10 +402,10 @@ export default function SiteApp() {
         <section className="cta-band">
           <div className="container cta-inner reveal">
             <div>
-              <h2>7-day free trial. Paid billing starts on day 8.</h2>
+              <h2>7-day free trial. Cancel anytime before day 7.</h2>
               <p className="muted">
-                Every plan includes macOS, Windows, and CI coverage with leading worldwide credit
-                cards. Cancel anytime during your trial before auto-renewal begins.
+                Every plan includes macOS, Windows, and CI coverage. Auto-billing starts on day 8
+                only if you do not cancel before day 7.
               </p>
             </div>
             <div className="hero-actions">

@@ -140,9 +140,10 @@ export default function CheckoutModal({
   if (!open || !plan) return null;
   const countryMeta = countries.find((c) => c.country_code === country);
   const trialEligible = quote ? Boolean(quote.trial_eligible) : entitlement?.trial_eligible !== false;
+  const trialEndDate = quote?.trial_ends_at ? String(quote.trial_ends_at).slice(0, 10) : "day 7";
   const firstChargeDate = quote?.first_charge_at
     ? String(quote.first_charge_at).slice(0, 10)
-    : "in 7 days";
+    : "day 8";
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -461,7 +462,9 @@ export default function CheckoutModal({
               </div>
               <div className="quote-row">
                 <span>
-                  {trialEligible ? `Scheduled on Day 8 (${firstChargeDate})` : "Plan Total"}
+                  {trialEligible
+                    ? `Day 8 Auto-Charge (${firstChargeDate}, if not canceled before day 7)`
+                    : "Plan Total"}
                 </span>
                 <strong>
                   {quote
@@ -496,7 +499,7 @@ export default function CheckoutModal({
               />
               <span>
                 {trialEligible
-                  ? `I authorize starting a 7-day free trial and automatic billing after ${firstChargeDate} unless I cancel beforehand.`
+                  ? `I authorize starting a 7-day free trial and automatic billing on day 8 (${firstChargeDate}) unless I cancel before day 7 (${trialEndDate}). Failed charges retry at 8h, 24h, and 48h after day 7 and cancel after 3 failed attempts.`
                   : "I authorize recurring billing after payment confirmation (7-day trial already used on this account)."}
               </span>
             </label>

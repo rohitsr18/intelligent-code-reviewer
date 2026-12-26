@@ -18,6 +18,7 @@ from app.core.pricing import (
     CARD_BRAND_LABELS,
     PLAN_CATALOG,
     TRIAL_DAYS,
+    TRIAL_DUNNING_RETRY_OFFSETS_HOURS,
     UPI_ENABLED_COUNTRIES,
     payment_methods_for_country,
 )
@@ -402,15 +403,22 @@ def build_public_quote(
 
     eff_trial_days = TRIAL_DAYS if trial_eligible else 0
     now_utc = datetime.now(timezone.utc)
-    first_charge_dt = now_utc + timedelta(days=eff_trial_days)
+    trial_end_dt = now_utc + timedelta(days=eff_trial_days)
+    first_charge_dt = (
+        trial_end_dt + timedelta(hours=TRIAL_DUNNING_RETRY_OFFSETS_HOURS[0])
+        if eff_trial_days > 0
+        else now_utc
+    )
     due_today_minor = 0 if eff_trial_days > 0 else tax["total_minor"]
     brand_label = CARD_BRAND_LABELS.get((card_brand or "").strip().lower(), "credit card")
     if eff_trial_days > 0:
         trial_disclosure = (
             f"{eff_trial_days}-day free trial ({tax['currency']} 0 due today). "
-            f"Unless canceled before {first_charge_dt.date().isoformat()}, your tokenized "
-            f"{brand_label} will be charged automatically for the {cycle} plan plus applicable "
-            f"{tax['tax_name']} and renew automatically until canceled."
+            f"Cancel anytime before day 7 ({trial_end_dt.date().isoformat()}). "
+            f"If not canceled, your tokenized {brand_label} will be charged automatically on "
+            f"day 8 ({first_charge_dt.date().isoformat()}, 8h after day 7) for the {cycle} plan "
+            f"plus applicable {tax['tax_name']}. Failed charges retry at 8h, 24h, and 48h after "
+            "day 7; after 3 failed attempts the subscription is canceled automatically on day 9."
         )
     else:
         trial_disclosure = (
@@ -434,9 +442,11 @@ def build_public_quote(
         "unit_monthly_minor": unit_monthly_minor,
         "trial_days": eff_trial_days,
         "trial_eligible": bool(trial_eligible),
+        "trial_ends_at": trial_end_dt.isoformat() if eff_trial_days > 0 else None,
         "due_today_minor": due_today_minor,
         "first_charge_minor": tax["total_minor"],
         "first_charge_at": first_charge_dt.isoformat(),
+        "retry_schedule_hours": list(TRIAL_DUNNING_RETRY_OFFSETS_HOURS),
         "supported_card_brands": payment_methods_for_country(tax["country_code"]),
         "upi_enabled": tax["country_code"] in UPI_ENABLED_COUNTRIES,
         "trial_disclosure": trial_disclosure,

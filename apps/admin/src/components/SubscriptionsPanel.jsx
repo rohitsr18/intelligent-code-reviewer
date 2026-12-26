@@ -344,7 +344,12 @@ export default function SubscriptionsPanel({
                       {s.country_code} / {s.currency}
                     </td>
                     <td>{s.plan_tier}</td>
-                    <td>{s.status}</td>
+                    <td>
+                      {s.status}
+                      {s.payment_attempts > 0
+                        ? ` (${s.payment_attempts}/${s.max_payment_attempts || 3})`
+                        : ""}
+                    </td>
                     <td>{fmtMoney(s.subtotal_minor ?? s.monthly_amount_cents, s.currency, exp)}</td>
                     <td>{taxLabel}</td>
                     <td>

@@ -218,7 +218,7 @@ export default function AccountDownloadsPanel({
       }
       setDlSha(
         res.data?.status === "canceled"
-          ? "Trial canceled — no charge will occur after day 7."
+          ? "Trial canceled — no automatic charge will occur."
           : "Auto-renewal canceled at the end of the current period."
       );
       await onRefresh();
@@ -406,7 +406,17 @@ export default function AccountDownloadsPanel({
                                 </span>
                               ) : null}
                               {s.status === "trialing" && s.trial_ends_at ? (
-                                <span>• Trial ends {String(s.trial_ends_at).slice(0, 10)}</span>
+                                <span>
+                                  • Cancel before day 7 ({String(s.trial_ends_at).slice(0, 10)})
+                                </span>
+                              ) : null}
+                              {s.status === "past_due" && s.payment_attempts > 0 ? (
+                                <span>
+                                  • Payment retry {s.payment_attempts}/{s.max_payment_attempts || 3}
+                                </span>
+                              ) : null}
+                              {s.cancellation_reason === "payment_failed_after_3_attempts" ? (
+                                <span>• Canceled after 3 failed payment attempts</span>
                               ) : null}
                             </>
                           )}
@@ -425,7 +435,9 @@ export default function AccountDownloadsPanel({
                           </strong>
                         ) : null}
                         {!isMember &&
-                        (s.status === "trialing" || (s.status === "active" && s.auto_renew)) &&
+                        (s.status === "trialing" ||
+                          s.status === "past_due" ||
+                          (s.status === "active" && s.auto_renew)) &&
                         !s.cancel_at_period_end ? (
                           <button
                             type="button"

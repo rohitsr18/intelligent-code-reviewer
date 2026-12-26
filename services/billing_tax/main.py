@@ -49,7 +49,11 @@ from app.api.v1.public_site import (
     _mask_email,
 )
 from app.core.config import get_settings
-from app.core.pricing import CARD_BRAND_LABELS, TRIAL_DAYS
+from app.core.pricing import (
+    CARD_BRAND_LABELS,
+    TRIAL_DAYS,
+    TRIAL_DUNNING_RETRY_OFFSETS_HOURS,
+)
 from app.microservices import create_service_app, verify_internal_request
 
 logger = logging.getLogger(__name__)
@@ -221,6 +225,11 @@ def create_app(*, store: Optional[AdminOperationsStore] = None) -> FastAPI:
         eff_trial_days = TRIAL_DAYS if trial_eligible else 0
         trial_start_at = now_utc if eff_trial_days > 0 else None
         trial_ends_at = (now_utc + timedelta(days=eff_trial_days)) if eff_trial_days > 0 else None
+        first_charge_at = (
+            trial_ends_at + timedelta(hours=TRIAL_DUNNING_RETRY_OFFSETS_HOURS[0])
+            if trial_ends_at
+            else None
+        )
         sub_status = SubscriptionStatus.TRIALING
         pay_status = PaymentStatus.PENDING
         provider = "stripe" if settings.payments_enabled else "manual"
@@ -266,7 +275,7 @@ def create_app(*, store: Optional[AdminOperationsStore] = None) -> FastAPI:
                 trial_days=eff_trial_days,
                 trial_start_at=trial_start_at,
                 trial_ends_at=trial_ends_at,
-                next_charge_at=trial_ends_at,
+                next_charge_at=first_charge_at,
                 auto_renew=True,
                 current_period_end=(
                     trial_ends_at if trial_ends_at else now_utc + timedelta(days=period_days)
@@ -553,6 +562,14 @@ def create_app(*, store: Optional[AdminOperationsStore] = None) -> FastAPI:
                 detail=f"Subscription '{subscription_id}' not found",
             )
         return updated
+
+    @billing_app.post(
+        "/internal/v1/billing/process-due-trials",
+        dependencies=[Depends(verify_internal_request)],
+    )
+    async def internal_process_due_trials() -> Dict[str, Any]:
+        seller, _ = _seller_country_and_currency()
+        return ops_store.process_due_trial_charges(seller_country_code=seller)
 
     @billing_app.get(
         "/internal/v1/payments",
