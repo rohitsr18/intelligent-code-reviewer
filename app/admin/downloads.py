@@ -25,10 +25,10 @@ def build_platform_package(
         raise ValueError("platform must be 'macos' or 'windows'.")
 
     safe_sub = "".join(ch for ch in subscription_id if ch.isalnum() or ch == "-")[:32]
-    filename = f"code-sarathi-{app_version}-{plat}-bootstrap.zip"
+    filename = f"codeclap-{app_version}-{plat}-bootstrap.zip"
 
     manifest: Dict[str, object] = {
-        "product": "Code Sarathi",
+        "product": "codeClap",
         "version": app_version,
         "platform": plat,
         "plan_tier": plan_tier,
@@ -41,7 +41,7 @@ def build_platform_package(
     }
 
     readme = (
-        f"Code Sarathi {app_version} — {plat.upper()} Bootstrap Package\n"
+        f"codeClap {app_version} — {plat.upper()} Bootstrap Package\n"
         f"Plan: {plan_tier}\n"
         f"Subscription Ref: {safe_sub}\n\n"
         "IMPORTANT PACKAGING & SECURITY NOTICE\n"
@@ -56,14 +56,14 @@ def build_platform_package(
         if plat == "macos":
             readme += (
                 "macOS Quickstart (Terminal):\n"
-                "  1. Unzip this folder next to your cloned Code Sarathi repository.\n"
-                "  2. chmod +x run-code-sarathi.sh\n"
-                "  3. ./run-code-sarathi.sh\n"
+                "  1. Unzip this folder next to your cloned codeClap repository.\n"
+                "  2. chmod +x run-codeclap.sh\n"
+                "  3. ./run-codeclap.sh\n"
             )
             script = (
                 "#!/usr/bin/env bash\n"
                 "set -euo pipefail\n"
-                'echo "Code Sarathi macOS Bootstrap (' + safe_sub + ')"\n'
+                'echo "codeClap macOS Bootstrap (' + safe_sub + ')"\n'
                 "python3 -m venv .venv\n"
                 "source .venv/bin/activate\n"
                 "pip install -r requirements.txt\n"
@@ -71,18 +71,18 @@ def build_platform_package(
                 'echo "Ready! Start local server with: uvicorn app.main:app --host 127.0.0.1 --port 8080"\n'
             )
             zf.writestr("README.txt", readme)
-            info = zipfile.ZipInfo("run-code-sarathi.sh")
+            info = zipfile.ZipInfo("run-codeclap.sh")
             info.external_attr = 0o755 << 16
             zf.writestr(info, script)
         else:
             readme += (
                 "Windows Quickstart (PowerShell):\n"
-                "  1. Extract this folder next to your cloned Code Sarathi repository.\n"
-                "  2. powershell -ExecutionPolicy Bypass -File .\\run-code-sarathi.ps1\n"
+                "  1. Extract this folder next to your cloned codeClap repository.\n"
+                "  2. powershell -ExecutionPolicy Bypass -File .\\run-codeclap.ps1\n"
             )
             ps_script = (
                 "$ErrorActionPreference = 'Stop'\n"
-                'Write-Host "Code Sarathi Windows Bootstrap (' + safe_sub + ')"\n'
+                'Write-Host "codeClap Windows Bootstrap (' + safe_sub + ')"\n'
                 "py -3.11 -m venv .venv\n"
                 ".\\.venv\\Scripts\\Activate.ps1\n"
                 "pip install -r requirements.txt\n"
@@ -90,7 +90,7 @@ def build_platform_package(
                 'Write-Host "Ready! Start local server with: uvicorn app.main:app --host 127.0.0.1 --port 8080"\n'
             )
             zf.writestr("README.txt", readme)
-            zf.writestr("run-code-sarathi.ps1", ps_script)
+            zf.writestr("run-codeclap.ps1", ps_script)
 
     raw_bytes = buf.getvalue()
     sha256_hex = hashlib.sha256(raw_bytes).hexdigest()

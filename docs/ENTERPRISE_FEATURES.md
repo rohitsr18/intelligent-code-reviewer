@@ -1,6 +1,6 @@
 # Enterprise Features Guide
 
-This guide covers the four enterprise workflow modules added to **Code Sarathi**. All remote side effects are **disabled by default (fail-closed)** and require explicit configuration, allowlists, and human review gates.
+This guide covers the four enterprise workflow modules added to **codeClap**. All remote side effects are **disabled by default (fail-closed)** and require explicit configuration, allowlists, and human review gates.
 
 ---
 
@@ -43,11 +43,11 @@ Synthesizes isolated **Draft** pull requests / merge requests for **strictly ver
 
 ## 3. VS Code & Google Cloud Shell Editor Extension
 
-Located at [extensions/vscode-code-sarathi/](../extensions/vscode-code-sarathi/README.md).
+Located at [extensions/vscode-codeclap/](../extensions/vscode-codeclap/README.md).
 
 - **Real-time feedback:** Debounced `onDidChangeTextDocument` calls lightweight `/api/v1/review/scan-sast`; file save and manual commands call `/api/v1/review/submit` with per-document `AbortController` cancellation.
 - **Quick Fixes:** Code Actions mark fixes as preferred **only** when `is_fix_valid === true` and `validation_method` is `"ast"` or `"json"`; heuristic fixes are explicitly labeled unverified.
-- **Auto-PR preview:** Command `Code Sarathi: Plan Verified Auto-PR Fixes` displays verified patches from `/api/v1/autofix/plan`.
+- **Auto-PR preview:** Command `codeClap: Plan Verified Auto-PR Fixes` displays verified patches from `/api/v1/autofix/plan`.
 - **Token storage & transport:** Bearer/IAP tokens reside exclusively in VS Code `SecretStorage`; remote URLs must use `https://` (`http://` allowed only on loopback). Source code is transmitted over HTTPS for **server-side** DLP redaction before AI calls.
 
 ---

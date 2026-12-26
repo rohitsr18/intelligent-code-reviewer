@@ -5,6 +5,7 @@ import AuditPanel from "./components/AuditPanel.jsx";
 import AuthGate from "./components/AuthGate.jsx";
 import BillingSummaryPanel from "./components/BillingSummaryPanel.jsx";
 import ChangePasswordGate from "./components/ChangePasswordGate.jsx";
+import { CodeClapMark, CodeClapWordmark } from "./components/CodeClapLogo.jsx";
 import PaymentsPanel from "./components/PaymentsPanel.jsx";
 import PerformancePanel from "./components/PerformancePanel.jsx";
 import SubscriptionsPanel from "./components/SubscriptionsPanel.jsx";
@@ -162,11 +163,11 @@ export default function AdminApp() {
         <div className="auth-split">
           <aside className="auth-brand-pane">
             <div className="brand">
-              <div className="brand-icon" aria-hidden="true">
-                CS
-              </div>
+              <CodeClapMark className="brand-svg" />
               <div>
-                <h1 className="brand-title">Code Sarathi</h1>
+                <h1 className="brand-title">
+                  <CodeClapWordmark className="brand-wordmark" />
+                </h1>
                 <p className="brand-subtitle">Command Center</p>
               </div>
             </div>
@@ -220,11 +221,11 @@ export default function AdminApp() {
     <div className="cmd-shell">
       <aside className="cmd-sidebar" aria-label="Admin sections">
         <div className="sidebar-brand">
-          <div className="brand-icon" aria-hidden="true">
-            CS
-          </div>
+          <CodeClapMark className="brand-svg" />
           <div>
-            <div className="sidebar-title">Code Sarathi</div>
+            <div className="sidebar-title">
+              <CodeClapWordmark className="brand-wordmark" />
+            </div>
             <span className="badge badge-version">{currentUser.access_role}</span>
           </div>
         </div>

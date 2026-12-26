@@ -58,7 +58,7 @@ def create_app(
     reg = registry or ServiceRegistry()
     svc_app = create_service_app(
         "autofix",
-        title="Code Sarathi — Agentic Auto-PR Microservice",
+        title="codeClap — Agentic Auto-PR Microservice",
         routers=[(autofix_router, "/api/v1")],
         registry=reg,
     )

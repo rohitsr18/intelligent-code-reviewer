@@ -182,7 +182,7 @@ class Settings(BaseSettings):
     auto_pr_max_patch_bytes: int = Field(
         default=200_000, ge=1024, le=1_000_000, alias="AUTO_PR_MAX_PATCH_BYTES"
     )
-    auto_pr_branch_prefix: str = Field(default="code-sarathi/fix", alias="AUTO_PR_BRANCH_PREFIX")
+    auto_pr_branch_prefix: str = Field(default="codeclap/fix", alias="AUTO_PR_BRANCH_PREFIX")
 
     # Vertex AI Model Garden Enterprise Adapter Tuning (opt-in, admin-gated)
     vertex_tuning_enabled: bool = Field(default=False, alias="VERTEX_TUNING_ENABLED")

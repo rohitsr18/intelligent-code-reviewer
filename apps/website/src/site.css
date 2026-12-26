@@ -1,4 +1,4 @@
-/* Code Sarathi — Global Product Website
+/* codeClap — Global Product Website
  * Original precision-engineering visual system (crisp white canvas + deep slate-obsidian
  * code bands + hairline rules + signature deep teal accent). Zero external CDNs or inline styles.
  */
@@ -24,7 +24,7 @@
   --dark-text: #f1f5f9;
   --dark-muted: #94a3b8;
 
-  /* Distinctive Code Sarathi signature accent (deep engineering teal — WCAG AA 5.4:1 on white) */
+  /* Distinctive codeClap signature accent (deep engineering teal — WCAG AA 5.4:1 on white) */
   --accent: #0f766e;
   --accent-hover: #115e59;
   --accent-soft: rgba(15, 118, 110, 0.08);
@@ -105,14 +105,17 @@ body {
   display: inline-flex; align-items: center; gap: 0.6rem;
   text-decoration: none; color: var(--ink);
 }
-.brand-mark {
-  width: 30px; height: 30px; border-radius: var(--radius-sm);
-  background: var(--ink); color: #fff;
-  display: inline-flex; align-items: center; justify-content: center;
-  font-size: 0.72rem; font-weight: 700; letter-spacing: -0.04em;
-  border: 1px solid var(--ink);
+.brand-svg {
+  width: 32px; height: 32px; display: block; flex-shrink: 0;
+  transition: transform 0.2s var(--ease-spring);
 }
-.brand-name { font-size: 0.96rem; font-weight: 700; letter-spacing: -0.025em; }
+.brand:hover .brand-svg { transform: scale(1.06) rotate(-2deg); }
+.brand-name {
+  font-size: 1.08rem; letter-spacing: -0.04em; line-height: 1;
+  display: inline-flex; align-items: baseline;
+}
+.brand-word-code { font-weight: 500; color: var(--ink); }
+.brand-word-clap { font-weight: 800; color: var(--accent); }
 .site-nav { display: flex; flex-wrap: wrap; gap: 1.5rem; }
 .site-nav a {
   color: var(--ink-muted); text-decoration: none; font-size: 0.86rem; font-weight: 500;
@@ -332,9 +335,9 @@ body {
 .contrast-cell { padding: 1rem 1.15rem; background: var(--bg-subtle); border-bottom: 1px solid var(--line); }
 @media (min-width: 680px) { .contrast-cell { border-bottom: none; border-right: 1px solid var(--line); } }
 .contrast-cell:last-child { border-bottom: none; border-right: none; }
-.contrast-cell.is-sarathi { background: var(--bg-wash); }
+.contrast-cell.is-codeclap { background: var(--bg-wash); }
 .contrast-label { display: block; font-family: var(--font-mono); font-size: 0.7rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--ink-dim); margin-bottom: 0.3rem; }
-.contrast-cell.is-sarathi .contrast-label { color: var(--accent); }
+.contrast-cell.is-codeclap .contrast-label { color: var(--accent); }
 .contrast-cell p { margin: 0; font-size: 0.86rem; color: var(--ink); line-height: 1.48; }
 
 /* Objective Comparison Table */
@@ -350,8 +353,8 @@ body {
   text-transform: uppercase; letter-spacing: 0.07em; color: var(--ink-muted); background: var(--bg-subtle);
 }
 .compare-table tbody th { font-weight: 600; color: var(--ink); }
-.compare-table .col-sarathi { background: var(--bg-wash); border-inline: 1px solid var(--accent-border); }
-.compare-table thead .col-sarathi { color: var(--accent); border-top: 2px solid var(--accent); }
+.compare-table .col-codeclap { background: var(--bg-wash); border-inline: 1px solid var(--accent-border); }
+.compare-table thead .col-codeclap { color: var(--accent); border-top: 2px solid var(--accent); }
 .cmp-yes { color: var(--ink); font-weight: 600; }
 .cmp-muted { color: var(--ink-dim); }
 

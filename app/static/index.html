@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="dark">
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%234f46e5'/%3E%3Ctext x='16' y='21' font-size='13' font-family='monospace' font-weight='bold' text-anchor='middle' fill='white'%3E%26lt;/%26gt;%3C/text%3E%3C/svg%3E">
-  <title>Code Sarathi — Automated Code Review Platform</title>
+  <link rel="icon" type="image/svg+xml" href="/static/codeclap-icon.svg">
+  <title>codeClap — Automated Code Review Platform</title>
   <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
@@ -14,10 +14,10 @@
   <header class="app-header">
     <div class="header-inner">
       <div class="brand">
-        <div class="brand-icon" aria-hidden="true">&lt;/&gt;</div>
+        <img class="brand-svg" src="/static/codeclap-icon.svg" alt="" width="40" height="40" aria-hidden="true">
         <div>
           <div class="brand-title-row">
-            <h1 class="brand-title">Code Sarathi</h1>
+            <h1 class="brand-title"><span class="brand-word-code">code</span><span class="brand-word-clap">Clap</span></h1>
             <span id="app-version-badge" class="badge badge-version">v1.0.0</span>
           </div>
           <p class="brand-subtitle">Automated Security, Architecture &amp; Code Quality Workbench</p>
@@ -457,7 +457,7 @@
   </main>
 
   <footer class="app-footer">
-    <p>Code Sarathi provides automated advisory feedback only — not legal or security certification. Always perform human code review before merging to production.</p>
+    <p>codeClap provides automated advisory feedback only — not legal or security certification. Always perform human code review before merging to production.</p>
     <p class="footer-meta">GDPR rights available under the History &amp; Privacy tab (Export / Delete).</p>
   </footer>
 

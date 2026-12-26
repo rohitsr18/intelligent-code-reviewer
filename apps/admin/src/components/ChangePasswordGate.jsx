@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { apiRequest, setCsrfToken } from "../shared/api.js";
+import { CodeClapMark } from "./CodeClapLogo.jsx";
 
 export default function ChangePasswordGate({
   user,
@@ -82,9 +83,7 @@ export default function ChangePasswordGate({
     <div className="auth-shell-bg">
       <div className="panel pw-gate-card" role="dialog" aria-modal="true" aria-labelledby="pw-gate-title">
         <div className="brand">
-          <div className="brand-icon" aria-hidden="true">
-            CS
-          </div>
+          <CodeClapMark className="brand-svg" />
           <div>
             <h1 id="pw-gate-title" className="brand-title">
               {title}

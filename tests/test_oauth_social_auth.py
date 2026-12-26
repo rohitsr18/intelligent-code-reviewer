@@ -85,7 +85,7 @@ def _configured_settings(**overrides: Any) -> Settings:
         "github_oauth_client_secret": SecretStr("gh-client-secret"),
         "google_oauth_client_id": "google-client-id.apps.googleusercontent.com",
         "google_oauth_client_secret": SecretStr("google-client-secret"),
-        "apple_oauth_client_id": "com.codesarathi.web",
+        "apple_oauth_client_id": "com.codeclap.web",
         "apple_oauth_team_id": "TEAM123456",
         "apple_oauth_key_id": "KEY1234567",
         "apple_oauth_private_key": SecretStr(pem),
@@ -109,7 +109,7 @@ def test_apple_es256_secret_and_rs256_id_token_verification():
     raw_sig = oauth._b64url_decode(p2)
     assert hdr["alg"] == "ES256" and hdr["kid"] == "KEY1234567"
     assert claims["aud"] == "https://appleid.apple.com"
-    assert claims["iss"] == "TEAM123456" and claims["sub"] == "com.codesarathi.web"
+    assert claims["iss"] == "TEAM123456" and claims["sub"] == "com.codeclap.web"
     assert len(raw_sig) == 64
     r = int.from_bytes(raw_sig[:32], "big")
     s = int.from_bytes(raw_sig[32:], "big")
@@ -121,7 +121,7 @@ def test_apple_es256_secret_and_rs256_id_token_verification():
     now = int(time.time())
     good_claims = {
         "iss": "https://appleid.apple.com",
-        "aud": "com.codesarathi.web",
+        "aud": "com.codeclap.web",
         "sub": "001234.abcdef.5678",
         "email": "dev@privaterelay.appleid.com",
         "email_verified": "true",
@@ -131,7 +131,7 @@ def test_apple_es256_secret_and_rs256_id_token_verification():
     }
     ident = verify_apple_id_token(
         sign(good_claims),
-        client_id="com.codesarathi.web",
+        client_id="com.codeclap.web",
         expected_nonce="nonce-ok",
         jwks=jwks,
         apple_user_json=json.dumps({"name": {"firstName": "Aarav", "lastName": "Mehta"}}),
@@ -154,7 +154,7 @@ def test_apple_es256_secret_and_rs256_id_token_verification():
         with pytest.raises(OAuthError) as exc:
             verify_apple_id_token(
                 sign(bad_claims, kid=bad_kid),
-                client_id="com.codesarathi.web",
+                client_id="com.codeclap.web",
                 expected_nonce="nonce-ok",
                 jwks=jwks,
                 now_epoch=now,
@@ -510,7 +510,7 @@ async def test_exchange_code_for_identity_all_providers_and_edge_cases(monkeypat
     apple_tok_good = sign_apple(
         {
             "iss": "https://appleid.apple.com",
-            "aud": "com.codesarathi.web",
+            "aud": "com.codeclap.web",
             "sub": "apple-sub-1",
             "email": "a@privaterelay.appleid.com",
             "email_verified": True,
@@ -522,7 +522,7 @@ async def test_exchange_code_for_identity_all_providers_and_edge_cases(monkeypat
     apple_tok_unknown = sign_apple(
         {
             "iss": "https://appleid.apple.com",
-            "aud": "com.codesarathi.web",
+            "aud": "com.codeclap.web",
             "sub": "apple-sub-1",
             "email": "a@privaterelay.appleid.com",
             "email_verified": True,
@@ -652,7 +652,7 @@ async def test_exchange_code_for_identity_all_providers_and_edge_cases(monkeypat
         mint_apple_client_secret(Settings(_env_file=None, environment="test"))
     assert oauth._parse_apple_user_name("not-json") is None
     assert oauth._parse_apple_user_name(json.dumps({"name": "bad"})) is None
-    assert oauth._clean_display_name("4111 1111 1111 1111", "a@b.com") == "Code Sarathi User"
+    assert oauth._clean_display_name("4111 1111 1111 1111", "a@b.com") == "codeClap User"
     assert oauth._clean_display_name("", "dev@example.com") == "dev"
 
 

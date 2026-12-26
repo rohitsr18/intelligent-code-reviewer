@@ -13,7 +13,7 @@ terraform {
   # Recommended for production state locking:
   # backend "gcs" {
   #   bucket = "<YOUR_TF_STATE_BUCKET>"
-  #   prefix = "code-sarathi/prod"
+  #   prefix = "codeclap/prod"
   # }
 }
 

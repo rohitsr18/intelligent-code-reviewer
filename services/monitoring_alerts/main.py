@@ -58,7 +58,7 @@ def create_app(
 
     mon_app = create_service_app(
         "monitoring-alerts",
-        title="Code Sarathi — 24x7 Monitoring & Alerts Microservice",
+        title="codeClap — 24x7 Monitoring & Alerts Microservice",
         registry=reg,
     )
 

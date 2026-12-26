@@ -28,7 +28,7 @@ Maintainers will not pursue legal action against researchers who act in good fai
 
 ## Security Architecture Summary
 
-Code Sarathi follows defense-in-depth defaults:
+codeClap follows defense-in-depth defaults:
 
 - **Fail-closed production configuration:** Startup rejects missing `IAP_AUDIENCE`, wildcard/`null`/`http://` CORS, placeholder `admin@company.com`, `ENABLE_MOCK_AUTH=true`, disabled DLP/prompt guards, or unapproved `GEMINI_API_KEY` usage in production.
 - **Zero-trust auth & RBAC:** Pure PyCA `cryptography` RFC 7515 ES256/RS256 IAP JWT verification with loop-local key-rotation lock, bounded stale-cache tolerance, strict base64url/`NaN` checks, optional Workspace `hd` domain restriction, and server-side role assignment (untrusted JWT `role` claims are ignored).

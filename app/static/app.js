@@ -1,4 +1,4 @@
-/* Code Sarathi — Production Client Controller (CSP strict, XSS-safe DOM rendering) */
+/* codeClap — Production Client Controller (CSP strict, XSS-safe DOM rendering) */
 "use strict";
 
 const MAX_UPLOAD_BYTES = 500000;
@@ -677,7 +677,7 @@ function exportReportJson() {
   downloadBlob(
     JSON.stringify(state.currentReviewData, null, 2),
     "application/json",
-    `code-sarathi-${state.currentReviewId || "report"}.json`
+    `codeclap-${state.currentReviewId || "report"}.json`
   );
   announce("JSON report downloaded.");
 }
@@ -687,7 +687,7 @@ function exportReportMarkdown() {
   if (!data) return;
   const a = data.analysis || {};
   const lines = [
-    "# Code Sarathi Review Report",
+    "# codeClap Review Report",
     "",
     `- **Review ID:** ${escapeMdLine(data.review_id || "n/a")}`,
     `- **Filename:** ${escapeMdLine(data.filename || "snippet")}`,
@@ -715,7 +715,7 @@ function exportReportMarkdown() {
   downloadBlob(
     lines.join("\n"),
     "text/markdown;charset=utf-8",
-    `code-sarathi-${state.currentReviewId || "report"}.md`
+    `codeclap-${state.currentReviewId || "report"}.md`
   );
   announce("Markdown report downloaded.");
 }
@@ -1218,7 +1218,7 @@ async function exportPrivacyData() {
     downloadBlob(
       JSON.stringify(payload, null, 2),
       "application/json",
-      "code-sarathi-data-export.json"
+      "codeclap-data-export.json"
     );
     showBanner("history-banner", "ok", "Export downloaded.");
   } catch (err) {

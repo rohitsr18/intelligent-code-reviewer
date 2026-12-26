@@ -106,7 +106,7 @@ def _build_router() -> APIRouter:
 def create_app() -> FastAPI:
     return create_service_app(
         "security-dlp",
-        title="Code Sarathi — Security & DLP Microservice",
+        title="codeClap — Security & DLP Microservice",
         routers=[(_build_router(), "")],
     )
 

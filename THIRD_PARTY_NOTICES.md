@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-Code Sarathi is licensed under the [MIT License](LICENSE). This project uses open-source runtime dependencies declared in [requirements.txt](requirements.txt) (and their transitive packages).
+codeClap is licensed under the [MIT License](LICENSE). This project uses open-source runtime dependencies declared in [requirements.txt](requirements.txt) (and their transitive packages).
 
 > **Note:** Exact resolved versions and transitive licenses vary by install environment and time. No checked-in lockfile or SBOM artifact is currently distributed in this repository; for authoritative compliance records, generate a CycloneDX or SPDX Software Bill of Materials (SBOM) in CI against the deployed container image (for example, `cyclonedx-py` or `syft`/`trivy sbom`).
 

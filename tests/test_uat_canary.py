@@ -22,7 +22,7 @@ def test_canary_gate_passes_healthy_and_blocks_degraded_or_missing_headers():
         )
 
     ok, errs = run_canary_checks(
-        "https://canary.code-sarathi.example",
+        "https://canary.codeclap.example",
         probes=5,
         transport=httpx.MockTransport(healthy_handler),
     )
@@ -38,7 +38,7 @@ def test_canary_gate_passes_healthy_and_blocks_degraded_or_missing_headers():
         )
 
     ok_hdr, errs_hdr = run_canary_checks(
-        "https://canary.code-sarathi.example",
+        "https://canary.codeclap.example",
         probes=3,
         transport=httpx.MockTransport(missing_csp_handler),
     )
@@ -50,7 +50,7 @@ def test_canary_gate_passes_healthy_and_blocks_degraded_or_missing_headers():
         return httpx.Response(500, json={"status": "error"})
 
     ok_500, errs_500 = run_canary_checks(
-        "https://canary.code-sarathi.example",
+        "https://canary.codeclap.example",
         probes=3,
         transport=httpx.MockTransport(failing_handler),
     )
@@ -60,7 +60,7 @@ def test_canary_gate_passes_healthy_and_blocks_degraded_or_missing_headers():
     # Plaintext HTTP remote URL refused
     with pytest.raises(ValueError, match="https://"):
         run_canary_checks(
-            "http://canary.code-sarathi.example", transport=httpx.MockTransport(healthy_handler)
+            "http://canary.codeclap.example", transport=httpx.MockTransport(healthy_handler)
         )
 
 

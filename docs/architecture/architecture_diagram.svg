@@ -65,7 +65,7 @@
   <g transform="translate(60, 40)">
     <!-- GCP Accent Bar -->
     <rect x="0" y="0" width="8" height="42" fill="url(#gcpGradient)" rx="4" />
-    <text x="24" y="22" class="title">Code Sarathi | System Architecture</text>
+    <text x="24" y="22" class="title">codeClap | System Architecture</text>
     <text x="24" y="38" class="subtitle">Autonomous Zero-Trust 24/7 AI Code Reviewer &amp; Developer Growth Platform on Google Cloud</text>
     
     <!-- Right side badges -->

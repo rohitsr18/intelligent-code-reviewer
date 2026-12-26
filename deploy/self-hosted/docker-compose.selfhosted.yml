@@ -1,10 +1,10 @@
-# Self-Hosted VPC / Enterprise Bundle for Code Sarathi (Flat / BYOK, behind customer IAP/LB)
+# Self-Hosted VPC / Enterprise Bundle for codeClap (Flat / BYOK, behind customer IAP/LB)
 # Usage:
 #   cp deploy/self-hosted/.env.selfhosted.example .env.selfhosted
 #   docker compose --env-file .env.selfhosted -f deploy/self-hosted/docker-compose.selfhosted.yml up -d
 
 services:
-  code-sarathi-vpc:
+  codeclap-vpc:
     build:
       context: ../..
       dockerfile: Dockerfile

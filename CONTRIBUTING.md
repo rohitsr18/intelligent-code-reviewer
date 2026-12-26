@@ -1,4 +1,4 @@
-# Contributing to Code Sarathi
+# Contributing to codeClap
 
 Thank you for contributing! Please follow these guidelines to keep the codebase secure, maintainable, and well-tested.
 

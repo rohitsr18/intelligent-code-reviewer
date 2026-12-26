@@ -70,7 +70,7 @@ export default function AccountDownloadsPanel({
       const sha = resp.headers.get("X-Content-SHA256") || "";
       const disp = resp.headers.get("Content-Disposition") || "";
       const match = /filename="([^"]+)"/.exec(disp);
-      const fname = match ? match[1] : `code-sarathi-${osId}-bootstrap.zip`;
+      const fname = match ? match[1] : `codeclap-${osId}-bootstrap.zip`;
       const blob = await resp.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");

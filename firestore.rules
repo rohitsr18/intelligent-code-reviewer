@@ -1,6 +1,6 @@
 rules_version = '2';
 
-// Default-deny Firestore Security Rules for Code Sarathi.
+// Default-deny Firestore Security Rules for codeClap.
 // All reads and writes are performed exclusively by the authenticated backend
 // service account (roles/datastore.user), which bypasses client rules.
 // Direct browser/mobile SDK access to reviews, users, and sessions is denied.

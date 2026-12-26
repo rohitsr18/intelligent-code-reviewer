@@ -1,9 +1,9 @@
 {
-  "name": "code-sarathi",
-  "displayName": "Code Sarathi — Automated Code Review",
+  "name": "codeclap",
+  "displayName": "codeClap — Automated Code Review",
   "description": "Real-time security, architecture, and AI-assisted code review feedback directly inside VS Code and Google Cloud Shell Editor.",
   "version": "1.0.0",
-  "publisher": "code-sarathi",
+  "publisher": "codeclap",
   "license": "MIT",
   "engines": {
     "vscode": "^1.85.0"
@@ -28,52 +28,52 @@
   "contributes": {
     "commands": [
       {
-        "command": "codeSarathi.reviewFile",
-        "title": "Code Sarathi: Review Active File"
+        "command": "codecodeClap.reviewFile",
+        "title": "codeClap: Review Active File"
       },
       {
-        "command": "codeSarathi.reviewSelection",
-        "title": "Code Sarathi: Review Selection"
+        "command": "codecodeClap.reviewSelection",
+        "title": "codeClap: Review Selection"
       },
       {
-        "command": "codeSarathi.planAutoFix",
-        "title": "Code Sarathi: Plan Verified Auto-PR Fixes"
+        "command": "codecodeClap.planAutoFix",
+        "title": "codeClap: Plan Verified Auto-PR Fixes"
       },
       {
-        "command": "codeSarathi.configureAuth",
-        "title": "Code Sarathi: Set API / IAP Bearer Token"
+        "command": "codecodeClap.configureAuth",
+        "title": "codeClap: Set API / IAP Bearer Token"
       },
       {
-        "command": "codeSarathi.clearAuth",
-        "title": "Code Sarathi: Clear Stored Token"
+        "command": "codecodeClap.clearAuth",
+        "title": "codeClap: Clear Stored Token"
       }
     ],
     "configuration": {
-      "title": "Code Sarathi",
+      "title": "codeClap",
       "properties": {
-        "codeSarathi.serverUrl": {
+        "codecodeClap.serverUrl": {
           "type": "string",
           "default": "http://127.0.0.1:8080",
-          "description": "Code Sarathi backend URL. Remote hosts must use https:// (plain http:// is allowed only for localhost/127.0.0.1)."
+          "description": "codeClap backend URL. Remote hosts must use https:// (plain http:// is allowed only for localhost/127.0.0.1)."
         },
-        "codeSarathi.enableRealTime": {
+        "codecodeClap.enableRealTime": {
           "type": "boolean",
           "default": true,
           "description": "Run lightweight static SAST checks as you type (uses debounced requests; full AI review runs on save or command)."
         },
-        "codeSarathi.reviewOnSave": {
+        "codecodeClap.reviewOnSave": {
           "type": "boolean",
           "default": true,
-          "description": "Run full Code Sarathi review (server-side DLP + static analyzers + AI) when saving a file."
+          "description": "Run full codeClap review (server-side DLP + static analyzers + AI) when saving a file."
         },
-        "codeSarathi.debounceMs": {
+        "codecodeClap.debounceMs": {
           "type": "number",
           "default": 800,
           "minimum": 300,
           "maximum": 5000,
           "description": "Debounce interval in milliseconds for real-time in-editor SAST scans."
         },
-        "codeSarathi.minSeverity": {
+        "codecodeClap.minSeverity": {
           "type": "string",
           "enum": [
             "info",
@@ -85,14 +85,14 @@
           "default": "low",
           "description": "Minimum finding severity displayed in the Problems panel."
         },
-        "codeSarathi.maxFileSizeBytes": {
+        "codecodeClap.maxFileSizeBytes": {
           "type": "number",
           "default": 500000,
           "minimum": 1024,
           "maximum": 500000,
           "description": "Maximum UTF-8 byte size sent to the review server."
         },
-        "codeSarathi.requestTimeoutMs": {
+        "codecodeClap.requestTimeoutMs": {
           "type": "number",
           "default": 30000,
           "minimum": 3000,

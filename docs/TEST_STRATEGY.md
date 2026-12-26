@@ -1,10 +1,10 @@
 # Test Strategy & SDET Execution Matrix
 
-Code Sarathi follows a layered test matrix separating fast commit gates from nightly, pre-release, and canary rollout checks.
+codeClap follows a layered test matrix separating fast commit gates from nightly, pre-release, and canary rollout checks.
 
 | Test Type | Suites / Tooling | Run Command | When to Run |
 | :--- | :--- | :--- | :--- |
-| **Unit Tests** | Existing unit suites (`tests/test_*.py`, `extensions/vscode-code-sarathi/test/extension.test.ts`) | `pytest -m "not e2e and not perf and not uat"` & `node --test extensions/vscode-code-sarathi/test/extension.test.ts` | Every commit / PR |
+| **Unit Tests** | Existing unit suites (`tests/test_*.py`, `extensions/vscode-codeclap/test/extension.test.ts`) | `pytest -m "not e2e and not perf and not uat"` & `node --test extensions/vscode-codeclap/test/extension.test.ts` | Every commit / PR |
 | **Widget Tests** | Upgraded runtime DOM harness [test_widget_dom.mjs](../tests/ui/test_widget_dom.mjs) + [test_web_ui.py](../tests/test_web_ui.py) | `node --test tests/ui/test_widget_dom.mjs && pytest tests/test_web_ui.py` | Every commit / PR |
 | **Golden Tests** | Deterministic token/contrast/layout baseline [test_golden.py](../tests/test_golden.py) + [ui_golden_baseline.json](../tests/golden/ui_golden_baseline.json); CI pixel harness [playwright_golden.spec.mjs](../tests/golden/playwright_golden.spec.mjs) | `pytest -m golden` (CI pixel: `npx playwright test tests/golden/playwright_golden.spec.mjs`) | Every PR / UI change |
 | **Integration / E2E** | [test_e2e_workflows.py](../tests/test_e2e_workflows.py) + API/webhook/autofix/adapter suites | `pytest -m e2e` | Nightly & pre-release |

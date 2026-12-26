@@ -912,7 +912,7 @@ async def download_platform_software(
     if not entitled:
         raise HTTPException(
             status_code=status.HTTP_402_PAYMENT_REQUIRED,
-            detail="An active subscription or 7-day free trial is required to download Code Sarathi.",
+            detail="An active subscription or 7-day free trial is required to download codeClap.",
         )
 
     matching = entitled[0]
