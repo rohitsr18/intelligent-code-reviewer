@@ -25,10 +25,7 @@ export default function PricingSection({
     : DEFAULT_CARDS;
 
   const taxStripText = countryMeta
-    ? `${countryMeta.country_name} (${countryMeta.currency}) · ${countryMeta.tax_name} ${countryMeta.tax_rate_pct}% ` +
-      (countryMeta.reverse_charge_supported
-        ? "(B2B reverse charge eligible cross-border)"
-        : `(${String(countryMeta.rate_type || "").replace("_", " ")})`)
+    ? `${countryMeta.country_name} (${countryMeta.currency}) · Applicable taxes calculated at checkout`
     : error || "Loading localized pricing catalog…";
 
   return (
