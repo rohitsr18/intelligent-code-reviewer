@@ -569,8 +569,22 @@ select, input[type="text"], input[type="email"], input[type="number"], input[typ
   font-family: var(--font-sans); font-size: 0.88rem;
 }
 select:focus, input:focus { border-color: var(--accent); outline: none; box-shadow: 0 0 0 3px var(--accent-soft); }
-.pw-inline { display: flex; gap: 0.45rem; align-items: center; }
-.pw-inline input { flex: 1; }
+.pw-field { position: relative; display: flex; align-items: center; }
+.pw-field input { flex: 1; padding-right: 2.75rem; }
+.pw-field input[aria-invalid="true"] { border-color: var(--danger-text); }
+.pw-toggle-btn {
+  position: absolute; right: 0.35rem; top: 50%; transform: translateY(-50%);
+  width: 32px; height: 32px; padding: 0; border: none; border-radius: 6px;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: transparent; color: var(--ink-muted); cursor: pointer;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+.pw-toggle-btn:hover { color: var(--ink); background: var(--bg-subtle); }
+.pw-toggle-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pw-icon { width: 18px; height: 18px; display: block; }
+.pw-match-hint { font-size: 0.74rem; font-weight: 500; }
+.pw-match-ok { color: var(--ok-text); }
+.pw-match-err { color: var(--danger-text); }
 .checkbox-row { display: flex; align-items: flex-start; gap: 0.55rem; font-size: 0.82rem; color: var(--ink-secondary); cursor: pointer; }
 .quote-box {
   padding: 0.95rem 1rem; border-radius: var(--radius);
