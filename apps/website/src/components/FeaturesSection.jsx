@@ -200,17 +200,16 @@ function CategoryIcon({ category }) {
   );
 }
 
-const AUTO_CYCLE_MS = 4800;
+const AUTO_CYCLE_MS = 5200;
 
 export default function FeaturesSection() {
   const [activeCategory, setActiveCategory] = useState("all");
   const [activeNum, setActiveNum] = useState("01");
-  const [direction, setDirection] = useState("next");
   const [paused, setPaused] = useState(false);
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const [cycleTick, setCycleTick] = useState(0);
-  const railRef = useRef(null);
+  const tabsRef = useRef(null);
   const isStopped = paused || hovered || focused;
 
   const visibleFeatures = useMemo(
@@ -227,32 +226,31 @@ export default function FeaturesSection() {
   );
   const current = visibleFeatures[activeIndex] || visibleFeatures[0];
 
-  // Smoothly auto-advance through all visible features; pauses on hover, focus, Pause, or reduced motion.
+  // Smoothly auto-advance through visible capabilities; pauses on hover, focus, Pause, or reduced motion.
   useEffect(() => {
     const reduced =
       window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (isStopped || reduced || visibleFeatures.length <= 1) return undefined;
     const id = window.setTimeout(() => {
       const nextIdx = (activeIndex + 1) % visibleFeatures.length;
-      setDirection("next");
       setActiveNum(visibleFeatures[nextIdx].num);
       setCycleTick((t) => t + 1);
     }, AUTO_CYCLE_MS);
     return () => window.clearTimeout(id);
   }, [isStopped, activeIndex, visibleFeatures, cycleTick]);
 
-  // Keep active rail row visible inside the rail container without scrolling the page.
+  // Keep active tab visible inside the horizontal tab bar without scrolling the page.
   useEffect(() => {
-    const rail = railRef.current;
-    if (!rail) return;
-    const activeEl = rail.querySelector(".cap-rail-item.is-active");
+    const bar = tabsRef.current;
+    if (!bar) return;
+    const activeEl = bar.querySelector(".pr-tab.is-active");
     if (!activeEl) return;
-    const elTop = activeEl.offsetTop;
-    const elBottom = elTop + activeEl.offsetHeight;
-    if (elTop < rail.scrollTop) {
-      rail.scrollTo({ top: elTop, behavior: "smooth" });
-    } else if (elBottom > rail.scrollTop + rail.clientHeight) {
-      rail.scrollTo({ top: elBottom - rail.clientHeight, behavior: "smooth" });
+    const elLeft = activeEl.offsetLeft;
+    const elRight = elLeft + activeEl.offsetWidth;
+    if (elLeft < bar.scrollLeft) {
+      bar.scrollTo({ left: Math.max(0, elLeft - 16), behavior: "smooth" });
+    } else if (elRight > bar.scrollLeft + bar.clientWidth) {
+      bar.scrollTo({ left: elRight - bar.clientWidth + 16, behavior: "smooth" });
     }
   }, [current.num, activeCategory]);
 
@@ -260,7 +258,6 @@ export default function FeaturesSection() {
     if (catId === activeCategory) return;
     const nextList =
       catId === "all" ? FEATURES : FEATURES.filter((item) => item.category === catId);
-    setDirection("next");
     setActiveCategory(catId);
     if (!nextList.some((item) => item.num === activeNum)) {
       setActiveNum(nextList[0].num);
@@ -269,8 +266,7 @@ export default function FeaturesSection() {
   };
 
   const selectFeature = (num) => {
-    const targetIdx = visibleFeatures.findIndex((item) => item.num === num);
-    setDirection(targetIdx >= activeIndex ? "next" : "prev");
+    if (num === current.num) return;
     setActiveNum(num);
     setCycleTick((t) => t + 1);
   };
@@ -278,22 +274,35 @@ export default function FeaturesSection() {
   const stepFeature = (delta) => {
     const len = visibleFeatures.length;
     const nextIdx = (activeIndex + delta + len) % len;
-    setDirection(delta >= 0 ? "next" : "prev");
     setActiveNum(visibleFeatures[nextIdx].num);
     setCycleTick((t) => t + 1);
   };
 
   const handleKeyDown = (e) => {
-    if (e.key === "ArrowDown" || e.key === "ArrowRight") {
+    if (e.key === "ArrowRight" || e.key === "ArrowDown") {
       e.preventDefault();
       stepFeature(1);
-    } else if (e.key === "ArrowUp" || e.key === "ArrowLeft") {
+    } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
       e.preventDefault();
       stepFeature(-1);
     }
   };
 
-  const motionClass = direction === "prev" ? "cap-swap-prev" : "cap-swap-next";
+  const previewLines = [
+    { ln: "01", type: "ctx", text: `${current.title} — ${current.tagline}` },
+    ...current.points.map((pt, idx) => ({
+      ln: String(idx + 2).padStart(2, "0"),
+      type: "add",
+      text: pt,
+    })),
+  ];
+
+  const sevTone =
+    current.category === "security"
+      ? "ok"
+      : current.category === "governance"
+        ? "high"
+        : "med";
 
   return (
     <section id="capabilities" className="section">
@@ -330,7 +339,8 @@ export default function FeaturesSection() {
         </div>
 
         <div
-          className="cap-stage reveal reveal-delay-1"
+          className="pr-frame cap-frame reveal reveal-delay-1"
+          aria-label="Interactive capabilities preview"
           onMouseEnter={() => setHovered(true)}
           onMouseLeave={() => {
             setHovered(false);
@@ -345,13 +355,13 @@ export default function FeaturesSection() {
           }}
         >
           <div
-            ref={railRef}
-            className="cap-rail"
+            ref={tabsRef}
+            className="pr-tabs cap-tabs"
             role="tablist"
             aria-label="Capabilities list"
             onKeyDown={handleKeyDown}
           >
-            {visibleFeatures.map((item, idx) => {
+            {visibleFeatures.map((item) => {
               const isActive = item.num === current.num;
               return (
                 <button
@@ -359,97 +369,95 @@ export default function FeaturesSection() {
                   type="button"
                   role="tab"
                   aria-selected={isActive}
-                  className={`cap-rail-item cap-rail-stagger-${Math.min(idx, 11)}${
-                    isActive ? " is-active" : ""
-                  }`}
+                  className={`pr-tab${isActive ? " is-active" : ""}`}
                   onClick={() => selectFeature(item.num)}
                 >
-                  <span className="cap-rail-num mono">{item.num}</span>
-                  <span className="cap-rail-title">{item.title}</span>
-                  <span className="cap-rail-arrow" aria-hidden="true">
-                    →
-                  </span>
+                  <span className="pr-tab-num">{item.num}</span>
+                  {item.title}
                 </button>
               );
             })}
           </div>
 
-          <div className="cap-spotlight-shell">
-            <div className="cap-progress-track" aria-hidden="true">
-              <div
-                key={`cap-timer-${activeCategory}-${current.num}-${cycleTick}`}
-                className={`cap-progress-bar${isStopped ? " is-paused" : ""}`}
-              />
+          <div className="pr-timer-track" aria-hidden="true">
+            <div
+              key={`cap-timer-${activeCategory}-${current.num}-${cycleTick}`}
+              className={`pr-timer-bar${isStopped ? " is-paused" : ""}`}
+            />
+          </div>
+
+          <div className="pr-filebar">
+            <div className="pr-filepath cap-filemeta">
+              <span className="cap-icon-box">
+                <CategoryIcon category={current.category} />
+              </span>
+              <span className="mono">{current.title}</span>
+              <span className="pr-meta">{current.tag}</span>
+            </div>
+            <div className="cap-stepper">
+              <span className="cap-step-count mono">
+                {String(activeIndex + 1).padStart(2, "0")} /{" "}
+                {String(visibleFeatures.length).padStart(2, "0")}
+              </span>
+              <button
+                type="button"
+                className="btn-quiet cap-play-btn"
+                aria-pressed={paused}
+                onClick={() => {
+                  setPaused((p) => !p);
+                  setCycleTick((t) => t + 1);
+                }}
+              >
+                {paused ? "Play" : hovered || focused ? "Paused" : "Pause"}
+              </button>
+              <button
+                type="button"
+                className="btn-quiet cap-step-btn"
+                onClick={() => stepFeature(-1)}
+                aria-label="Previous capability"
+              >
+                ←
+              </button>
+              <button
+                type="button"
+                className="btn-quiet cap-step-btn"
+                onClick={() => stepFeature(1)}
+                aria-label="Next capability"
+              >
+                →
+              </button>
+            </div>
+          </div>
+
+          <div
+            key={`${activeCategory}-${current.num}`}
+            className="pr-body panel-swap"
+            role="tabpanel"
+            aria-live={isStopped ? "polite" : "off"}
+          >
+            <div className="diff-view cap-lines" role="region" aria-label={current.title}>
+              {previewLines.map((line, idx) => (
+                <div
+                  key={`${current.num}-${idx}`}
+                  className={`diff-row cap-line-row diff-${line.type} diff-stagger-${Math.min(idx, 7)}`}
+                >
+                  <span className="diff-ln">{line.ln}</span>
+                  <span className="diff-sig">{line.type === "add" ? "+" : " "}</span>
+                  <span className="diff-code cap-line-text">{line.text}</span>
+                </div>
+              ))}
             </div>
 
-            <article
-              key={`${activeCategory}-${current.num}`}
-              className={`cap-spotlight ${motionClass}`}
-              role="tabpanel"
-              aria-live={isStopped ? "polite" : "off"}
-            >
-              <span className="cap-watermark mono" aria-hidden="true">
-                {current.num}
-              </span>
-
-              <div className="cap-spotlight-top">
-                <div className="cap-badge">
-                  <span className="cap-icon-box">
-                    <CategoryIcon category={current.category} />
-                  </span>
-                  <span className="mono">{current.tag}</span>
-                </div>
-
-                <div className="cap-stepper">
-                  <span className="cap-step-count mono">
-                    {String(activeIndex + 1).padStart(2, "0")} /{" "}
-                    {String(visibleFeatures.length).padStart(2, "0")}
-                  </span>
-                  <button
-                    type="button"
-                    className="btn-quiet cap-play-btn"
-                    aria-pressed={paused}
-                    onClick={() => {
-                      setPaused((p) => !p);
-                      setCycleTick((t) => t + 1);
-                    }}
-                  >
-                    {paused ? "Play" : hovered || focused ? "Paused" : "Pause"}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-quiet cap-step-btn"
-                    onClick={() => stepFeature(-1)}
-                    aria-label="Previous capability"
-                  >
-                    ←
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-quiet cap-step-btn"
-                    onClick={() => stepFeature(1)}
-                    aria-label="Next capability"
-                  >
-                    →
-                  </button>
-                </div>
+            <div className="review-thread thread-reveal cap-thread">
+              <div className="thread-head">
+                <span className={`sev-tag sev-${sevTone}`}>{current.tag.toUpperCase()}</span>
+                <span className="thread-cite mono">
+                  #{current.num} · {current.title}
+                </span>
+                <span className="thread-bot">codeClap</span>
               </div>
-
-              <div className="cap-spotlight-body">
-                <h3>{current.title}</h3>
-                <p className="cap-spotlight-tagline">{current.tagline}</p>
-                <p className="cap-spotlight-summary">{current.summary}</p>
-              </div>
-
-              <ul className="cap-chips">
-                {current.points.map((pt, idx) => (
-                  <li key={pt} className={`cap-chip cap-point-stagger-${idx}`}>
-                    <span className="cap-chip-dot" aria-hidden="true" />
-                    {pt}
-                  </li>
-                ))}
-              </ul>
-            </article>
+              <p className="thread-body">{current.summary}</p>
+            </div>
           </div>
         </div>
       </div>

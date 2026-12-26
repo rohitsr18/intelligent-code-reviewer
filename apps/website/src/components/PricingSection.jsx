@@ -114,7 +114,7 @@ export default function PricingSection({
               >
                 <div className="plan-head">
                   <h3>{plan.name}</h3>
-                  {plan.recommended ? <span className="plan-rec mono">Recommended</span> : null}
+                  {plan.recommended ? <span className="plan-rec mono">Most Popular</span> : null}
                 </div>
                 <div
                   key={`${plan.id}-${activeCycle}-${plan.currency}-${displayMinor}`}
