@@ -262,6 +262,11 @@ class Settings(BaseSettings):
     quality_scores_path: str = Field(
         default="data/quality_scores.json", alias="QUALITY_SCORES_PATH"
     )
+    quality_history_path: str = Field(
+        default="data/quality_scores_history.json", alias="QUALITY_HISTORY_PATH"
+    )
+    pr_outcomes_path: str = Field(default="data/pr_outcomes.json", alias="PR_OUTCOMES_PATH")
+    pr_eval_min_samples: int = Field(default=20, ge=1, le=1000, alias="PR_EVAL_MIN_SAMPLES")
     stripe_webhook_secret: Optional[SecretStr] = Field(default=None, alias="STRIPE_WEBHOOK_SECRET")
     smtp_host: Optional[str] = Field(default=None, alias="SMTP_HOST")
     smtp_port: int = Field(default=587, ge=1, le=65535, alias="SMTP_PORT")

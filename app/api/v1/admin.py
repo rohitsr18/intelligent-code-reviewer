@@ -34,6 +34,7 @@ from app.api.v1.admin_auth import AdminActor, require_admin_permission
 from app.core.config import get_settings
 from app.core.rate_limiter import check_public_rate_limit
 from app.evals.nightly_scores import evaluate_quality_scores
+from app.evals.pr_outcomes import AdminPrOutcomeInput, PrOutcomeStore, get_pr_outcome_store
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/admin", tags=["Admin Operations & Billing"])
@@ -175,6 +176,60 @@ async def recalculate_quality_scores(
         target=f"corpus={snap.get('corpus_version')}:ts={snap.get('calculated_at')}",
     )
     return snap
+
+
+@router.post(
+    "/quality-scores/outcomes",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(check_public_rate_limit)],
+)
+async def record_admin_pr_outcome(
+    req: AdminPrOutcomeInput,
+    response: Response,
+    user: AdminActor = Depends(_require_perf_dep),
+    store: AdminOperationsStore = Depends(get_admin_store),
+    outcome_store: PrOutcomeStore = Depends(get_pr_outcome_store),
+) -> Dict[str, Any]:
+    """Records a verified human-labeled PR finding outcome (accepted/dismissed/missed)."""
+    _set_no_store(response)
+    rec, created = outcome_store.record_outcome(
+        review_id=req.review_id,
+        category=req.category,
+        outcome=req.outcome,
+        actor_email=user.email,
+        finding_id=req.finding_id,
+        note=req.note,
+    )
+    if not created:
+        response.status_code = status.HTTP_200_OK
+    store.record_audit(
+        actor_user_id=user.user_id,
+        actor_email=user.email,
+        action="quality_pr_outcome_recorded",
+        target=f"{rec.review_id}:{rec.category}:{rec.outcome}:created={created}",
+    )
+    return {
+        "outcome_id": rec.outcome_id,
+        "review_id": rec.review_id,
+        "category": rec.category,
+        "outcome": rec.outcome,
+        "finding_id": rec.finding_id,
+        "updated": not created,
+        "recorded_at": rec.recorded_at.isoformat(),
+    }
+
+
+@router.get("/quality-scores/outcomes", dependencies=[Depends(check_public_rate_limit)])
+async def get_admin_pr_outcomes_summary(
+    response: Response,
+    window_days: Optional[int] = Query(default=None, ge=1, le=365),
+    user: AdminActor = Depends(_require_perf_dep),
+    outcome_store: PrOutcomeStore = Depends(get_pr_outcome_store),
+) -> Dict[str, Any]:
+    """Returns aggregate real-world customer PR F1/Recall counts (zero raw emails or code)."""
+    del user
+    _set_no_store(response)
+    return outcome_store.aggregate(window_days=window_days)
 
 
 @router.get("/performance", dependencies=[Depends(check_public_rate_limit)])
