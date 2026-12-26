@@ -4,6 +4,169 @@ import { fmtMoney } from "../shared/format.js";
 import { CardBrandLogo } from "./CardBrandLogo.jsx";
 import { PasswordField, scorePw } from "./UserAuthModal.jsx";
 
+function AccountContactCard({ user, onUpdated }) {
+  const [phoneInput, setPhoneInput] = useState("");
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [msg, setMsg] = useState("");
+
+  const hasPhone = Boolean(user?.phone_masked);
+  const hasOtherSignIn = Boolean(
+    user?.email || (user?.auth_providers || []).some((p) => p !== "password")
+  );
+
+  const handleSave = async (e) => {
+    e.preventDefault();
+    setErr("");
+    setMsg("");
+    setBusy(true);
+    try {
+      const res = await apiRequest("/api/v1/public/auth/phone", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ phone: phoneInput.trim() }),
+      });
+      if (!res.ok || !res.data) {
+        const detail = res.data?.detail;
+        setErr(
+          typeof detail === "string"
+            ? detail
+            : Array.isArray(detail) && detail[0]?.msg
+              ? detail[0].msg
+              : `Could not update phone number (HTTP ${res.status})`
+        );
+        return;
+      }
+      setPhoneInput("");
+      setEditing(false);
+      setMsg(res.data.message || "Phone number updated successfully.");
+      if (onUpdated) await onUpdated(res.data.user);
+    } catch (e2) {
+      setErr(`Phone update failed: ${e2.message || e2}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRemove = async () => {
+    setErr("");
+    setMsg("");
+    setBusy(true);
+    try {
+      const res = await apiRequest("/api/v1/public/auth/phone", { method: "DELETE" });
+      if (!res.ok || !res.data) {
+        setErr(res.data?.detail || `Could not remove phone number (HTTP ${res.status})`);
+        return;
+      }
+      setEditing(false);
+      setMsg(res.data.message || "Phone number removed from your account.");
+      if (onUpdated) await onUpdated(res.data.user);
+    } catch (e2) {
+      setErr(`Phone removal failed: ${e2.message || e2}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="account-security-box">
+      <div className="members-head">
+        <div>
+          <span className="section-kicker">Account Contact Details</span>
+          <p className="muted">
+            Your email ID is locked and cannot be changed. Phone numbers must be unique across all
+            accounts.
+          </p>
+        </div>
+      </div>
+      {err ? (
+        <div className="inline-alert inline-danger" role="alert">
+          {err}
+        </div>
+      ) : null}
+      {msg ? (
+        <div className="inline-alert inline-ok" role="status">
+          {msg}
+        </div>
+      ) : null}
+      <div className="contact-grid">
+        <div className="field">
+          <label htmlFor="acct-email-ro">Email ID (locked)</label>
+          <input
+            id="acct-email-ro"
+            type="email"
+            value={user?.email || "Not set"}
+            readOnly
+            disabled
+          />
+          <span className="fine-print left">Email ID cannot be changed.</span>
+        </div>
+        <div className="field">
+          <label htmlFor="acct-phone-ro">Phone Number</label>
+          <div className="contact-phone-row">
+            <input
+              id="acct-phone-ro"
+              type="text"
+              value={user?.phone_masked || "Not added"}
+              readOnly
+              disabled
+            />
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              disabled={busy}
+              onClick={() => {
+                setEditing((v) => !v);
+                setErr("");
+                setMsg("");
+              }}
+            >
+              {editing ? "Cancel" : hasPhone ? "Update" : "Add Phone"}
+            </button>
+            {hasPhone && hasOtherSignIn ? (
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                disabled={busy}
+                onClick={handleRemove}
+              >
+                Remove
+              </button>
+            ) : null}
+          </div>
+          {hasPhone && !hasOtherSignIn ? (
+            <span className="fine-print left">
+              Your phone number is your only sign-in identifier, so it cannot be removed.
+            </span>
+          ) : (
+            <span className="fine-print left">
+              Remove a phone number before adding it to a different account.
+            </span>
+          )}
+        </div>
+      </div>
+      {editing ? (
+        <form className="contact-phone-form" onSubmit={handleSave}>
+          <input
+            type="tel"
+            required
+            maxLength={24}
+            aria-label="New phone number"
+            placeholder="+1 415 555 0199"
+            value={phoneInput}
+            disabled={busy}
+            onChange={(e) => setPhoneInput(e.target.value)}
+          />
+          <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>
+            {busy ? "Saving…" : "Save Phone"}
+          </button>
+        </form>
+      ) : null}
+    </div>
+  );
+}
+
 function ChangePasswordCard({ user, onChanged }) {
   const [open, setOpen] = useState(false);
   const [currentPassword, setCurrentPassword] = useState("");
@@ -611,6 +774,8 @@ export default function AccountDownloadsPanel({
               7-day free trial and unlock macOS &amp; Windows downloads immediately.
             </div>
           ) : null}
+
+          <AccountContactCard user={user} onUpdated={onRefresh} />
 
           <ChangePasswordCard user={user} onChanged={onRefresh} />
 

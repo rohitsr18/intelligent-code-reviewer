@@ -60,6 +60,7 @@ from app.admin.user_auth import (
     CustomerAuthStore,
     CustomerChangePasswordRequest,
     CustomerLoginRequest,
+    CustomerPhoneUpdateRequest,
     CustomerPublic,
     CustomerRegisterRequest,
     allowed_download_platforms,
@@ -584,6 +585,71 @@ async def customer_change_password(
             else "Password updated successfully."
         ),
     }
+
+
+@router.put("/auth/phone", dependencies=[Depends(check_auth_rate_limit)])
+async def customer_update_phone(
+    req: CustomerPhoneUpdateRequest,
+    response: Response,
+    user: CustomerPublic = Depends(require_customer_user),
+    auth_store: CustomerAuthStore = Depends(get_customer_auth_store),
+    ops_store: AdminOperationsStore = Depends(get_admin_store),
+) -> Dict[str, Any]:
+    """Adds or updates the signed-in user's unique phone number (email remains immutable)."""
+    _set_no_store(response)
+    try:
+        updated = auth_store.update_phone(user.user_id, req.phone)
+    except CustomerAuthError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    ops_store.record_audit(
+        actor_user_id=user.user_id,
+        actor_email=user.email or updated.phone_masked or user.user_id,
+        action="customer_phone_updated",
+        target=f"{user.user_id}:{updated.phone_masked or ''}",
+    )
+    return {
+        "user": updated.model_dump(mode="json"),
+        "message": "Phone number updated successfully.",
+    }
+
+
+@router.delete("/auth/phone", dependencies=[Depends(check_auth_rate_limit)])
+async def customer_remove_phone(
+    response: Response,
+    user: CustomerPublic = Depends(require_customer_user),
+    auth_store: CustomerAuthStore = Depends(get_customer_auth_store),
+    ops_store: AdminOperationsStore = Depends(get_admin_store),
+) -> Dict[str, Any]:
+    """Removes the signed-in user's phone number, freeing it for use on another account."""
+    _set_no_store(response)
+    try:
+        updated = auth_store.remove_phone(user.user_id)
+    except CustomerAuthError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    ops_store.record_audit(
+        actor_user_id=user.user_id,
+        actor_email=user.email or user.phone_masked or user.user_id,
+        action="customer_phone_removed",
+        target=user.user_id,
+    )
+    return {
+        "user": updated.model_dump(mode="json"),
+        "message": "Phone number removed from your account.",
+    }
+
+
+@router.put("/auth/email", dependencies=[Depends(check_auth_rate_limit)])
+async def customer_change_email_forbidden(
+    response: Response,
+    user: CustomerPublic = Depends(require_customer_user),
+) -> Dict[str, Any]:
+    """Explicitly denies changing an account's email address."""
+    del user
+    _set_no_store(response)
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Account email address cannot be changed.",
+    )
 
 
 @router.get("/auth/providers", dependencies=[Depends(check_public_rate_limit)])

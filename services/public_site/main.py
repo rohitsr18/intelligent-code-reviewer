@@ -35,6 +35,7 @@ from app.admin.user_auth import (
     CustomerAuthStore,
     CustomerChangePasswordRequest,
     CustomerLoginRequest,
+    CustomerPhoneUpdateRequest,
     CustomerPublic,
     CustomerRegisterRequest,
     allowed_download_platforms,
@@ -494,6 +495,60 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
                 else "Password updated successfully."
             ),
         }
+
+    @site_app.put(
+        "/api/v1/public/auth/phone",
+        dependencies=[Depends(check_auth_rate_limit)],
+    )
+    async def update_phone(
+        req: CustomerPhoneUpdateRequest,
+        response: Response,
+        user: CustomerPublic = Depends(require_customer_user),
+        auth_store: CustomerAuthStore = Depends(get_customer_auth_store),
+    ) -> Dict[str, Any]:
+        response.headers["Cache-Control"] = "no-store"
+        try:
+            updated = auth_store.update_phone(user.user_id, req.phone)
+        except CustomerAuthError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+        return {
+            "user": updated.model_dump(mode="json"),
+            "message": "Phone number updated successfully.",
+        }
+
+    @site_app.delete(
+        "/api/v1/public/auth/phone",
+        dependencies=[Depends(check_auth_rate_limit)],
+    )
+    async def remove_phone(
+        response: Response,
+        user: CustomerPublic = Depends(require_customer_user),
+        auth_store: CustomerAuthStore = Depends(get_customer_auth_store),
+    ) -> Dict[str, Any]:
+        response.headers["Cache-Control"] = "no-store"
+        try:
+            updated = auth_store.remove_phone(user.user_id)
+        except CustomerAuthError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+        return {
+            "user": updated.model_dump(mode="json"),
+            "message": "Phone number removed from your account.",
+        }
+
+    @site_app.put(
+        "/api/v1/public/auth/email",
+        dependencies=[Depends(check_auth_rate_limit)],
+    )
+    async def change_email_forbidden(
+        response: Response,
+        user: CustomerPublic = Depends(require_customer_user),
+    ) -> Dict[str, Any]:
+        del user
+        response.headers["Cache-Control"] = "no-store"
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account email address cannot be changed.",
+        )
 
     @site_app.get("/api/v1/public/auth/providers", dependencies=[Depends(check_public_rate_limit)])
     async def oauth_providers(response: Response) -> Dict[str, Any]:

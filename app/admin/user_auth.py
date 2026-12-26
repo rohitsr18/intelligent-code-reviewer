@@ -13,7 +13,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Dict, List, Optional, Tuple
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.admin.auth import (
     _DUMMY_HASH,
@@ -52,11 +52,26 @@ class CustomerPublic(BaseModel):
     display_name: str
     email: Optional[str] = None
     email_verified: bool = False
+    email_mutable: bool = False
     phone_masked: Optional[str] = None
     has_password: bool = False
     auth_providers: List[str] = Field(default_factory=list)
     created_at: datetime
     last_login_at: Optional[datetime] = None
+
+
+class CustomerPhoneUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    phone: str = Field(..., min_length=7, max_length=24)
+
+    @field_validator("phone")
+    @classmethod
+    def check_phone(cls, v: str) -> str:
+        norm = normalize_phone(v)
+        if not norm:
+            raise ValueError("Provide a valid phone number.")
+        return norm
 
 
 class CustomerChangePasswordRequest(BaseModel):
@@ -529,6 +544,52 @@ class CustomerAuthStore:
                 expires_at_mono=time.monotonic() + ttl,
             )
             return raw_token, csrf_token, rec_u.to_public(), other_revoked
+
+    def update_phone(self, user_id: str, phone: str) -> CustomerPublic:
+        """Adds or updates a customer's unique phone number atomically.
+
+        Rejects with 409 if another account currently holds the normalized phone number.
+        Replaces any previous phone held by this user, freeing the old number immediately.
+        """
+        try:
+            norm_phone = normalize_phone(phone)
+        except ValueError as exc:
+            raise CustomerAuthError(422, str(exc)) from exc
+        if not norm_phone:
+            raise CustomerAuthError(422, "Provide a valid phone number.")
+
+        with self._lock:
+            rec = self._users.get(user_id)
+            if rec is None:
+                raise CustomerAuthError(404, "Account not found.")
+            holder = self._find_unlocked("phone", norm_phone)
+            if holder is not None and holder.user_id != user_id:
+                raise CustomerAuthError(
+                    409,
+                    "This phone number is already linked to another account. "
+                    "Remove it from that account first.",
+                )
+            rec.phone = norm_phone
+            return rec.to_public()
+
+    def remove_phone(self, user_id: str) -> CustomerPublic:
+        """Removes the customer's phone number, freeing it for other accounts.
+
+        Blocks removal if phone is the account's sole sign-in identifier (no email/OAuth).
+        """
+        with self._lock:
+            rec = self._users.get(user_id)
+            if rec is None:
+                raise CustomerAuthError(404, "Account not found.")
+            if rec.phone is None:
+                return rec.to_public()
+            if not rec.email and not rec.linked_providers:
+                raise CustomerAuthError(
+                    409,
+                    "Cannot remove your phone number because it is your only sign-in identifier.",
+                )
+            rec.phone = None
+            return rec.to_public()
 
     def revoke_session(self, raw_token: str) -> None:
         if raw_token:
