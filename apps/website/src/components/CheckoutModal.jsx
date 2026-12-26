@@ -19,7 +19,6 @@ export default function CheckoutModal({
   const [orgName, setOrgName] = useState("");
   const [email, setEmail] = useState(user?.email || "");
   const [country, setCountry] = useState(defaultCountry);
-  const [platform, setPlatform] = useState(defaultPlatform);
   const [cycle, setCycle] = useState(defaultCycle);
   const [seats, setSeats] = useState(plan?.min_seats || 1);
   const [taxId, setTaxId] = useState("");
@@ -36,7 +35,6 @@ export default function CheckoutModal({
   useEffect(() => {
     if (!open || !plan) return;
     setCountry(defaultCountry);
-    setPlatform(defaultPlatform);
     setCycle(defaultCycle);
     setSeats(Math.max(plan.min_seats || 1, 1));
     if (user?.email) setEmail(user.email);
@@ -44,7 +42,7 @@ export default function CheckoutModal({
     setReceipt(null);
     setIdemKey(makeIdemKey());
     setTimeout(() => orgIdInputRef.current?.focus(), 0);
-  }, [open, plan, user, defaultCountry, defaultPlatform, defaultCycle]);
+  }, [open, plan, user, defaultCountry, defaultCycle]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -66,7 +64,7 @@ export default function CheckoutModal({
         country_code: country,
         seats: Math.max(1, parseInt(seats, 10) || 1),
         billing_cycle: cycle,
-        platform,
+        platform: "both",
         customer_tax_id: taxId.trim() || null,
         is_b2b: isB2b,
       }),
@@ -90,7 +88,7 @@ export default function CheckoutModal({
     return () => {
       cancelled = true;
     };
-  }, [open, plan, country, seats, cycle, platform, taxId, isB2b]);
+  }, [open, plan, country, seats, cycle, taxId, isB2b]);
 
   if (!open || !plan) return null;
   const countryMeta = countries.find((c) => c.country_code === country);
@@ -114,7 +112,7 @@ export default function CheckoutModal({
           country_code: country,
           seats: Math.max(1, parseInt(seats, 10) || 1),
           billing_cycle: cycle,
-          platform,
+          platform: "both",
           customer_tax_id: taxId.trim() || null,
           is_b2b: isB2b,
           accepted_terms: terms,
@@ -217,16 +215,8 @@ export default function CheckoutModal({
                 />
               </div>
               <div className="field">
-                <label htmlFor="co-platform">Platform Entitlement</label>
-                <select
-                  id="co-platform"
-                  value={platform}
-                  onChange={(e) => setPlatform(e.target.value)}
-                >
-                  <option value="macos">macOS (Apple Silicon &amp; Intel)</option>
-                  <option value="windows">Windows 10 / 11</option>
-                  <option value="both">macOS + Windows Team</option>
-                </select>
+                <span className="control-label">Included Platforms</span>
+                <div className="badge-glow">macOS &amp; Windows included (one plan)</div>
               </div>
             </div>
 

@@ -280,8 +280,8 @@ export default function SiteApp() {
               <div className="trust-card">
                 <h3>Subscription-Gated Access</h3>
                 <p>
-                  Every customer signs in before subscribing. Desktop downloads unlock only for
-                  verified active subscriptions matching your licensed OS (`macOS` or `Windows`).
+                  One unified subscription covers both macOS and Windows. Sign in, subscribe once,
+                  and download the software build for whichever device you are using.
                 </p>
               </div>
               <div className="trust-card">

@@ -79,7 +79,7 @@ class SubscriptionCreateRequest(BaseModel):
     tax_rate_override_bps: Optional[int] = Field(default=None, ge=0, le=5000)
     seats: int = Field(default=5, ge=1, le=100_000)
     provider: str = Field(default="manual", pattern=r"^(stripe|razorpay|manual)$")
-    platform: str = Field(default="web", pattern=r"^(web|macos|windows|both)$")
+    platform: str = Field(default="both", pattern=r"^(web|macos|windows|both)$")
     billing_cycle: str = Field(default="monthly", pattern=r"^(monthly|annual)$")
     owner_user_id: Optional[str] = Field(default=None, max_length=64)
     external_subscription_id: Optional[str] = Field(default=None, max_length=128)
@@ -136,7 +136,7 @@ class SubscriptionRecord(BaseModel):
     tax_note: Optional[str] = None
     seats: int = 5
     provider: str = "manual"
-    platform: str = "web"
+    platform: str = "both"
     billing_cycle: str = "monthly"
     owner_user_id: Optional[str] = None
     external_subscription_id: Optional[str] = None

@@ -14,7 +14,6 @@ export default function SubscriptionsPanel({
   const [orgName, setOrgName] = useState("");
   const [countryCode, setCountryCode] = useState(sellerCountry || "US");
   const [userPickedCountry, setUserPickedCountry] = useState(false);
-  const [platform, setPlatform] = useState("macos");
   const [planTier, setPlanTier] = useState("team_flat");
   const [amountMajor, setAmountMajor] = useState("299.00");
   const [seats, setSeats] = useState("10");
@@ -108,7 +107,7 @@ export default function SubscriptionsPanel({
           org_id: orgId.trim(),
           org_name: orgName.trim(),
           country_code: countryCode,
-          platform,
+          platform: "both",
           plan_tier: planTier,
           monthly_amount_cents: minor,
           customer_tax_id: taxId.trim() || null,
@@ -207,17 +206,8 @@ export default function SubscriptionsPanel({
           </select>
         </div>
         <div className="field">
-          <label htmlFor="sub-platform">Platform</label>
-          <select
-            id="sub-platform"
-            value={platform}
-            onChange={(e) => setPlatform(e.target.value)}
-          >
-            <option value="macos">macOS</option>
-            <option value="windows">Windows</option>
-            <option value="both">macOS + Windows</option>
-            <option value="web">Web</option>
-          </select>
+          <span className="hint-text">Included Platforms</span>
+          <span className="badge">macOS + Windows (Unified Plan)</span>
         </div>
         <div className="field">
           <label htmlFor="sub-plan-tier">Plan Tier</label>

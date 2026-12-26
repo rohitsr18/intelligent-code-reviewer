@@ -261,9 +261,6 @@ def get_customer_auth_store() -> CustomerAuthStore:
     return _cust_store
 
 
-def allowed_download_platforms(sub_platform: str) -> List[str]:
-    if sub_platform == "both":
-        return ["macos", "windows"]
-    if sub_platform in ("macos", "windows"):
-        return [sub_platform]
+def allowed_download_platforms(_sub_platform: str = "both") -> List[str]:
+    """Every active subscription entitles the customer to both macOS and Windows downloads."""
     return ["macos", "windows"]

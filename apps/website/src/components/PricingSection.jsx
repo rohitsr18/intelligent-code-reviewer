@@ -71,16 +71,8 @@ export default function PricingSection({
             </div>
           </div>
           <div className="control-group">
-            <label htmlFor="pricing-platform">Default OS</label>
-            <select
-              id="pricing-platform"
-              value={activePlatform}
-              onChange={(e) => onPlatformChange(e.target.value)}
-            >
-              <option value="macos">macOS (Apple Silicon &amp; Intel)</option>
-              <option value="windows">Windows 10 / 11</option>
-              <option value="both">macOS + Windows Team</option>
-            </select>
+            <span className="control-label">Included Platforms</span>
+            <div className="badge-glow">macOS &amp; Windows both included</div>
           </div>
         </div>
 
