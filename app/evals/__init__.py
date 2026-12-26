@@ -1,1 +1,1 @@
-"""Live nightly evaluation harness computing real F1 and Recall for Security, Logging, and Testing."""
+"""Live nightly F1 and Recall evaluation powered strictly by real customer PR outcomes."""
