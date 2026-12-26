@@ -1,4 +1,4 @@
-/* codeClap Admin Command Center — Self-hosted, zero CDN, WCAG AA */
+/* CodeClap Admin Command Center — Self-hosted, zero CDN, WCAG AA */
 :root {
   color-scheme: dark;
   --bg: #050811;
@@ -191,23 +191,24 @@ body {
   color: #fff; display: flex; align-items: center; justify-content: center;
   font-weight: 800; font-family: var(--font-mono); flex-shrink: 0;
 }
-.brand-svg { width: 42px; height: 42px; display: block; flex-shrink: 0; }
+.brand-svg { width: 44px; height: 44px; display: block; flex-shrink: 0; }
 .brand-wordmark { display: inline-flex; align-items: baseline; letter-spacing: -0.048em; }
-.brand-word-code { font-weight: 600; color: var(--text); }
+.brand-word-code { font-weight: 700; color: var(--text); }
 .brand-word-clap {
   font-weight: 800;
-  background: linear-gradient(110deg, #5eead4 0%, #38bdf8 55%, #a5b4fc 100%);
+  background: linear-gradient(112deg, #5eead4 0%, #38bdf8 52%, #a5b4fc 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
+  filter: drop-shadow(0 2px 10px rgba(56, 189, 248, 0.22));
 }
 .brand-word-clap::after {
-  content: ""; display: inline-block; width: 5px; height: 5px; margin-left: 2px;
+  content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 2.5px;
   border-radius: 999px; vertical-align: super;
   background: linear-gradient(135deg, #5eead4, #818cf8);
-  box-shadow: 0 0 8px rgba(56, 189, 248, 0.5);
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.62);
 }
-.brand-title { margin: 0; font-size: 1.38rem; font-weight: 800; }
+.brand-title { margin: 0; font-size: 1.68rem; font-weight: 800; line-height: 1.05; }
 .brand-subtitle { margin: 0.1rem 0 0; font-size: 0.78rem; color: var(--text-secondary); }
 .header-status-group { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 .badge {

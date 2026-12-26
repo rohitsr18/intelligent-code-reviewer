@@ -18,7 +18,7 @@ namespace CodeClap.VisualStudio
             var isLocal = _baseUri.Host == "127.0.0.1" || _baseUri.Host == "localhost";
             if (_baseUri.Scheme != Uri.UriSchemeHttps && !(_baseUri.Scheme == Uri.UriSchemeHttp && isLocal))
             {
-                throw new InvalidOperationException("codeClap requires HTTPS outside localhost.");
+                throw new InvalidOperationException("CodeClap requires HTTPS outside localhost.");
             }
             var handler = new HttpClientHandler { AllowAutoRedirect = false };
             _http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(15) };

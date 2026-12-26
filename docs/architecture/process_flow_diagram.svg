@@ -52,7 +52,7 @@
   <!-- Header Banner -->
   <g transform="translate(60, 40)">
     <rect x="0" y="0" width="8" height="42" fill="url(#gcpBar)" rx="4" />
-    <text x="24" y="22" class="hdr-title">codeClap | End-to-End Review Process Flow</text>
+    <text x="24" y="22" class="hdr-title">CodeClap | End-to-End Review Process Flow</text>
     <text x="24" y="38" class="hdr-sub">Automated 6-Stage Zero-Trust Review, AST Verification &amp; Developer Growth Pipeline</text>
     
     <rect x="910" y="8" width="170" height="26" rx="13" fill="rgba(66, 133, 244, 0.15)" stroke="rgba(66, 133, 244, 0.3)" />

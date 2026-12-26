@@ -63,7 +63,7 @@ PLAN_CATALOG: Dict[str, Dict[str, Any]] = {
             "7-day free trial ($0.00 due today; cancel anytime before day 7)",
             "1 user license with unified macOS, Windows & CI coverage",
             "Cross-model review (Claude / Gemini / GPT) + 21-type local secret redaction",
-            "Tier-1 AST compression, Evidence Gate & no per-review fees from codeClap (BYOK billed by provider)",
+            "Tier-1 AST compression, Evidence Gate & no per-review fees from CodeClap (BYOK billed by provider)",
         ],
     },
     "business": {

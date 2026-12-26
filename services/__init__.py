@@ -1,1 +1,1 @@
-"""Deployable fault-isolated microservice entrypoints for codeClap."""
+"""Deployable fault-isolated microservice entrypoints for CodeClap."""

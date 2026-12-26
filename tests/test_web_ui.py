@@ -18,7 +18,7 @@ def test_root_endpoint_serves_html_ui(client: TestClient):
     assert response.status_code == 200
     assert "text/html" in response.headers["content-type"]
     html = response.text
-    assert "codeClap" in html
+    assert "CodeClap" in html
     assert "v1.0.0" in html
     assert "Run Review" in html
     assert "Privacy Notice:" in html
@@ -30,7 +30,7 @@ def test_ui_alias_endpoint_serves_html(client: TestClient):
     response = client.get("/ui")
     assert response.status_code == 200
     assert "text/html" in response.headers["content-type"]
-    assert "codeClap" in response.text
+    assert "CodeClap" in response.text
 
 
 def test_strict_csp_and_security_headers_on_web_ui(client: TestClient):

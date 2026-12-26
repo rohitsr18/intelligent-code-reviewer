@@ -88,7 +88,7 @@ def run_canary_checks(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="codeClap Canary Rollout Verifier")
+    parser = argparse.ArgumentParser(description="CodeClap Canary Rollout Verifier")
     parser.add_argument("--url", required=True, help="Canary revision HTTPS base URL")
     parser.add_argument("--probes", type=int, default=5, help="Number of readiness probes")
     parser.add_argument(

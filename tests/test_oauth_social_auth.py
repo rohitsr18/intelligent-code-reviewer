@@ -652,7 +652,7 @@ async def test_exchange_code_for_identity_all_providers_and_edge_cases(monkeypat
         mint_apple_client_secret(Settings(_env_file=None, environment="test"))
     assert oauth._parse_apple_user_name("not-json") is None
     assert oauth._parse_apple_user_name(json.dumps({"name": "bad"})) is None
-    assert oauth._clean_display_name("4111 1111 1111 1111", "a@b.com") == "codeClap User"
+    assert oauth._clean_display_name("4111 1111 1111 1111", "a@b.com") == "CodeClap User"
     assert oauth._clean_display_name("", "dev@example.com") == "dev"
 
 

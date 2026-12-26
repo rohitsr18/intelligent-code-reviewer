@@ -48,7 +48,7 @@ export class codeClapActionProvider implements vscode.CodeActionProvider {
 
     if (actions.length > 0) {
       const autoPrAction = new vscode.CodeAction(
-        "codeClap: Plan Verified Auto-PR Fixes",
+        "CodeClap: Plan Verified Auto-PR Fixes",
         vscode.CodeActionKind.QuickFix
       );
       autoPrAction.command = {

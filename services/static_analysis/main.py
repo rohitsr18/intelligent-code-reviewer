@@ -441,7 +441,7 @@ def _build_routers() -> List[Any]:
 def create_app() -> FastAPI:
     return create_service_app(
         "static-analysis",
-        title="codeClap — Static Analysis Microservice",
+        title="CodeClap — Static Analysis Microservice",
         routers=_build_routers(),
     )
 

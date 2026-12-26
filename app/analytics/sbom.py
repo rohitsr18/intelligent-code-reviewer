@@ -66,7 +66,7 @@ def generate_sbom(
             "metadata": {
                 "timestamp": now_iso,
                 "tools": [
-                    {"vendor": "codeClap", "name": "codeclap-sbom-exporter", "version": "1.0.0"}
+                    {"vendor": "CodeClap", "name": "codeclap-sbom-exporter", "version": "1.0.0"}
                 ],
                 "component": {"type": "application", "name": project_name[:120]},
             },

@@ -158,7 +158,7 @@ const FEATURES = [
     tag: "Governance",
     title: "Flat Plans",
     tagline: "One license. Isolated microservices.",
-    summary: "Flat Individual and Business plans with no per-review fees from codeClap.",
+    summary: "Flat Individual and Business plans with no per-review fees from CodeClap.",
     points: [
       "Business: $160 · 10 users (incl. admin)",
       "macOS, Windows & CI included",
@@ -454,7 +454,7 @@ export default function FeaturesSection() {
                 <span className="thread-cite mono">
                   #{current.num} · {current.title}
                 </span>
-                <span className="thread-bot">codeClap</span>
+                <span className="thread-bot">CodeClap</span>
               </div>
               <p className="thread-body">{current.summary}</p>
             </div>

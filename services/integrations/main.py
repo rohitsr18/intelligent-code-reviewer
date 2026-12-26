@@ -14,7 +14,7 @@ from app.microservices import create_service_app, require_internal_or_iap_user
 def create_app() -> FastAPI:
     svc_app = create_service_app(
         "integrations",
-        title="codeClap — SCM Integrations Microservice",
+        title="CodeClap — SCM Integrations Microservice",
         routers=[(integrations_router, "/api/v1")],
     )
     svc_app.dependency_overrides[get_current_user] = require_internal_or_iap_user

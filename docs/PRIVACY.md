@@ -1,6 +1,6 @@
 # Privacy Notice & Data Handling Policy
 
-*Last updated: 2026-12-25. This document describes the technical data flows implemented in codeClap. Deploying organizations remain the data controller and must adapt this notice to applicable jurisdictions and contractual commitments.*
+*Last updated: 2026-12-25. This document describes the technical data flows implemented in CodeClap. Deploying organizations remain the data controller and must adapt this notice to applicable jurisdictions and contractual commitments.*
 
 ## 1. Data Inventory & Retention
 
@@ -53,7 +53,7 @@ In accordance with GDPR Art. 33, the deploying organization (as data controller)
 
 ## 7. Employee Monitoring & EU Works Council Notice
 
-codeClap provides **advisory engineering feedback** — it is not designed for individual performance surveillance or automated HR decisions. Before enabling developer-identifiable dashboards (such as `vw_developer_scorecard` in Looker Studio, which groups on pseudonymous `user_id` without raw `user_email`), organizations operating in the EU/EEA or regulated jurisdictions should:
+CodeClap provides **advisory engineering feedback** — it is not designed for individual performance surveillance or automated HR decisions. Before enabling developer-identifiable dashboards (such as `vw_developer_scorecard` in Looker Studio, which groups on pseudonymous `user_id` without raw `user_email`), organizations operating in the EU/EEA or regulated jurisdictions should:
 
 1. Consult applicable Works Councils or employee-representative bodies.
 2. Complete a Data Protection Impact Assessment (DPIA) where required under GDPR Art. 35.

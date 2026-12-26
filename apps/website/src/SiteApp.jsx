@@ -99,7 +99,7 @@ export default function SiteApp() {
       const retMode = params.get("auth_mode") === "signup" ? "register" : "login";
       if (errCode) {
         const msgMap = {
-          account_not_found: `No codeClap account exists for that ${provName} account. Switch to Create Account to sign up first.`,
+          account_not_found: `No CodeClap account exists for that ${provName} account. Switch to Create Account to sign up first.`,
           account_exists: `An account linked to this ${provName} login already exists. Please sign in instead.`,
           email_exists: `An account with this email already exists. Please sign in instead.`,
           provider_linked_other: `This email is already linked to a different ${provName} account.`,
@@ -238,7 +238,7 @@ export default function SiteApp() {
           <div ref={progressRef} className="scroll-progress-bar" />
         </div>
         <div className="container header-bar">
-          <a href="/site" className="brand" aria-label="codeClap Home">
+          <a href="/site" className="brand" aria-label="CodeClap Home">
             <CodeClapMark className="brand-svg" />
             <CodeClapWordmark className="brand-name" />
           </a>
@@ -500,7 +500,7 @@ export default function SiteApp() {
             </div>
           </div>
           <div className="footer-bottom">
-            <span>© 2026 codeClap</span>
+            <span>© 2026 CodeClap</span>
             <span className="footer-bottom-meta mono">
               Zero raw card data stored · Privacy-first architecture · Local DLP redaction
             </span>

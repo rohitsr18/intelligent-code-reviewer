@@ -1,14 +1,14 @@
 <idea-plugin>
   <id>com.codeclap.jetbrains</id>
-  <name>codeClap</name>
-  <vendor>codeClap</vendor>
+  <name>CodeClap</name>
+  <vendor>CodeClap</vendor>
   <description>Real-time security, IaC, quality, and cross-model code review feedback inside JetBrains IDEs.</description>
   <depends>com.intellij.modules.platform</depends>
   <extensions defaultExtensionNs="com.intellij">
     <localInspection
       shortName="codeClapReview"
-      displayName="codeClap code review"
-      groupName="codeClap"
+      displayName="CodeClap code review"
+      groupName="CodeClap"
       enabledByDefault="true"
       level="WARNING"
       implementationClass="com.codeclap.jetbrains.CodeClapInspection"/>

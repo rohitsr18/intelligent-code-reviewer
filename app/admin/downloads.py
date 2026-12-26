@@ -28,7 +28,7 @@ def build_platform_package(
     filename = f"codeclap-{app_version}-{plat}-bootstrap.zip"
 
     manifest: Dict[str, object] = {
-        "product": "codeClap",
+        "product": "CodeClap",
         "version": app_version,
         "platform": plat,
         "plan_tier": plan_tier,
@@ -41,7 +41,7 @@ def build_platform_package(
     }
 
     readme = (
-        f"codeClap {app_version} — {plat.upper()} Bootstrap Package\n"
+        f"CodeClap {app_version} — {plat.upper()} Bootstrap Package\n"
         f"Plan: {plan_tier}\n"
         f"Subscription Ref: {safe_sub}\n\n"
         "IMPORTANT PACKAGING & SECURITY NOTICE\n"
@@ -56,14 +56,14 @@ def build_platform_package(
         if plat == "macos":
             readme += (
                 "macOS Quickstart (Terminal):\n"
-                "  1. Unzip this folder next to your cloned codeClap repository.\n"
+                "  1. Unzip this folder next to your cloned CodeClap repository.\n"
                 "  2. chmod +x run-codeclap.sh\n"
                 "  3. ./run-codeclap.sh\n"
             )
             script = (
                 "#!/usr/bin/env bash\n"
                 "set -euo pipefail\n"
-                'echo "codeClap macOS Bootstrap (' + safe_sub + ')"\n'
+                'echo "CodeClap macOS Bootstrap (' + safe_sub + ')"\n'
                 "python3 -m venv .venv\n"
                 "source .venv/bin/activate\n"
                 "pip install -r requirements.txt\n"
@@ -77,12 +77,12 @@ def build_platform_package(
         else:
             readme += (
                 "Windows Quickstart (PowerShell):\n"
-                "  1. Extract this folder next to your cloned codeClap repository.\n"
+                "  1. Extract this folder next to your cloned CodeClap repository.\n"
                 "  2. powershell -ExecutionPolicy Bypass -File .\\run-codeclap.ps1\n"
             )
             ps_script = (
                 "$ErrorActionPreference = 'Stop'\n"
-                'Write-Host "codeClap Windows Bootstrap (' + safe_sub + ')"\n'
+                'Write-Host "CodeClap Windows Bootstrap (' + safe_sub + ')"\n'
                 "py -3.11 -m venv .venv\n"
                 ".\\.venv\\Scripts\\Activate.ps1\n"
                 "pip install -r requirements.txt\n"

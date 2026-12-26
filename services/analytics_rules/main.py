@@ -81,7 +81,7 @@ def create_app(
 ) -> FastAPI:
     svc_app = create_service_app(
         "analytics-rules",
-        title="codeClap — Analytics & Rules Microservice",
+        title="CodeClap — Analytics & Rules Microservice",
         routers=[
             (rules_router, "/api/v1"),
             (_build_internal_router(), ""),

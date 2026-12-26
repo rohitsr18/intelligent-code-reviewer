@@ -89,7 +89,7 @@ export default function CompareSection() {
               <tr>
                 <th scope="col">Capability</th>
                 <th scope="col" className="col-codeclap">
-                  codeClap
+                  CodeClap
                 </th>
                 <th scope="col">Standard PR Bots</th>
                 <th scope="col">Static Linters</th>

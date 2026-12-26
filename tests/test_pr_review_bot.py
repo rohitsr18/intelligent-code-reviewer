@@ -46,7 +46,7 @@ def test_format_markdown_pr_comment_clean():
         },
     }
     comment = format_markdown_pr_comment(clean_data)
-    assert "## 🤖 codeClap Review Report" in comment
+    assert "## 🤖 CodeClap Review Report" in comment
     assert "**Quality Score:** 🟢 **`95/100`**" in comment
     assert "✅ No Critical Defects Found" in comment
     assert "Type Safety" in comment

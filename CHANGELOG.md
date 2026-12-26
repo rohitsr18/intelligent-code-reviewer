@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to codeClap are documented in this file. The format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+All notable changes to CodeClap are documented in this file. The format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased] — Enterprise Features & Round 2 Post-Remediation Hardening
 
@@ -36,4 +36,4 @@ All notable changes to codeClap are documented in this file. The format loosely 
 - Hardened `Dockerfile` (read-only `/app`, `--no-server-header`, `THIRD_PARTY_NOTICES.md`) and GitHub Actions CI/CD workflows (blocking `pip-audit`, `--cov-fail-under=90`, verified `head_sha` checkout, `@sha256:` digest deploys, explicit `--service-account`).
 
 ## [1.0.0] — Initial Production-Hardened Release
-- Initial codeClap platform with Cloud Run, Vertex AI/Gemini, IAP JWT auth, pre-LLM DLP, static analyzers, BigQuery views, Firestore storage, and self-hosted strict-CSP Web UI.
+- Initial CodeClap platform with Cloud Run, Vertex AI/Gemini, IAP JWT auth, pre-LLM DLP, static analyzers, BigQuery views, Firestore storage, and self-hosted strict-CSP Web UI.

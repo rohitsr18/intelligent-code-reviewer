@@ -172,7 +172,7 @@ export default function PricingSection({
           <p className="fine-print left">
             {catalog.fx_disclaimer} {countryMeta.tax_note}{" "}
             {catalog.geo_disclaimer ? `${catalog.geo_disclaimer} ` : ""}
-            codeClap does not bill per file or per re-review; optional BYOK model API usage is
+            CodeClap does not bill per file or per re-review; optional BYOK model API usage is
             billed directly by your LLM provider, and standard fair-use rate limits apply.
           </p>
         ) : null}

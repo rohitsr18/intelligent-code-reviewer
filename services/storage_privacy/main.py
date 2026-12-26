@@ -227,7 +227,7 @@ def create_app(
     reg = registry or ServiceRegistry()
     svc_app = create_service_app(
         "storage-privacy",
-        title="codeClap — Storage & Privacy Microservice",
+        title="CodeClap — Storage & Privacy Microservice",
         routers=[
             (_build_internal_router(), ""),
             (_build_review_read_router(), ""),
