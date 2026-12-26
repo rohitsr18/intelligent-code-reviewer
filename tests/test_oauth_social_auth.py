@@ -651,4 +651,74 @@ async def test_exchange_code_for_identity_all_providers_and_edge_cases(monkeypat
     with pytest.raises(OAuthError):
         mint_apple_client_secret(Settings(_env_file=None, environment="test"))
     assert oauth._parse_apple_user_name("not-json") is None
+    assert oauth._parse_apple_user_name(json.dumps({"name": "bad"})) is None
     assert oauth._clean_display_name("4111 1111 1111 1111", "a@b.com") == "Code Sarathi User"
+    assert oauth._clean_display_name("", "dev@example.com") == "dev"
+
+
+@pytest.mark.asyncio
+async def test_oauth_fail_closed_error_paths(monkeypatch):
+    cfg = _configured_settings()
+    with pytest.raises(OAuthError):
+        build_authorization_url("unknown", state="s", code_challenge="c", nonce="n", settings=cfg)
+    with pytest.raises(OAuthError):
+        oauth.OAuthFlowStore().create(provider="unknown", mode="login")
+    with pytest.raises(OAuthError):
+        oauth.OAuthFlowStore().create(provider="github", mode="invalid")
+    with pytest.raises(OAuthError):
+        oauth.OAuthFlowStore().consume(provider="github", state="", bind_cookie="b")
+    with pytest.raises(OAuthError):
+        mint_apple_client_secret(
+            _configured_settings(apple_oauth_private_key=SecretStr("not-a-valid-pem"))
+        )
+    rsa_pem = (
+        rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        .private_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PrivateFormat.PKCS8,
+            encryption_algorithm=serialization.NoEncryption(),
+        )
+        .decode("utf-8")
+    )
+    with pytest.raises(OAuthError):
+        mint_apple_client_secret(_configured_settings(apple_oauth_private_key=SecretStr(rsa_pem)))
+    with pytest.raises(OAuthError):
+        verify_apple_id_token("bad", client_id="c", expected_nonce="n", jwks={"keys": []})
+    with pytest.raises(OAuthError):
+        verify_apple_id_token("a.b.c", client_id="c", expected_nonce="n", jwks={"keys": []})
+    with pytest.raises(OAuthError):
+        oauth._rsa_public_key_from_jwk({"kty": "EC"})
+    with pytest.raises(OAuthError):
+        build_redirect_uri(
+            "github", _configured_settings(oauth_public_base_url="ftp://invalid.example")
+        )
+
+    real_async_client = httpx.AsyncClient
+
+    def err_handler(request: httpx.Request) -> httpx.Response:
+        if "github.com/login/oauth/access_token" in str(request.url):
+            return httpx.Response(500)
+        if "oauth2.googleapis.com/token" in str(request.url):
+            return httpx.Response(200, json={})
+        if "appleid.apple.com/auth/token" in str(request.url):
+            return httpx.Response(401)
+        if "appleid.apple.com/auth/keys" in str(request.url):
+            return httpx.Response(502)
+        return httpx.Response(500)
+
+    monkeypatch.setattr(
+        oauth.httpx,
+        "AsyncClient",
+        lambda *a, **kw: real_async_client(*a, transport=httpx.MockTransport(err_handler), **kw),
+    )
+    for prov in ("github", "google", "apple"):
+        with pytest.raises(OAuthError):
+            await oauth.exchange_code_for_identity(
+                prov, code="c", code_verifier="v", expected_nonce="n", settings=cfg
+            )
+    with pytest.raises(OAuthError):
+        await oauth._fetch_apple_jwks(force_refresh=True)
+    with pytest.raises(OAuthError):
+        await oauth.exchange_code_for_identity(
+            "unknown", code="c", code_verifier="v", expected_nonce="n", settings=cfg
+        )
