@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field, field_validator
 from app.core.config import get_settings
 
 _RULE_ID_RE = re.compile(r"^[A-Z0-9][A-Z0-9._-]{1,63}\Z")
-_LOCAL_DEV_HMAC_KEY = b"code-sarathi-local-dev-only-pseudonym-key"
+_LOCAL_DEV_HMAC_KEY = b"codeclap-local-dev-only-pseudonym-key"
 
 
 def _resolve_pseudonym_key() -> bytes:

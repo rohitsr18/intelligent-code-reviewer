@@ -1,7 +1,7 @@
 import * as vscode from "vscode";
 import type { QuickFixSpec } from "./diagnostics.ts";
 
-export class CodeSarathiActionProvider implements vscode.CodeActionProvider {
+export class codeClapActionProvider implements vscode.CodeActionProvider {
   public static readonly providedCodeActionKinds = [vscode.CodeActionKind.QuickFix];
 
   private readonly fixesByDoc = new Map<string, QuickFixSpec[]>();
@@ -48,11 +48,11 @@ export class CodeSarathiActionProvider implements vscode.CodeActionProvider {
 
     if (actions.length > 0) {
       const autoPrAction = new vscode.CodeAction(
-        "Code Sarathi: Plan Verified Auto-PR Fixes",
+        "codeClap: Plan Verified Auto-PR Fixes",
         vscode.CodeActionKind.QuickFix
       );
       autoPrAction.command = {
-        command: "codeSarathi.planAutoFix",
+        command: "codecodeClap.planAutoFix",
         title: "Plan Verified Auto-PR Fixes",
       };
       actions.push(autoPrAction);

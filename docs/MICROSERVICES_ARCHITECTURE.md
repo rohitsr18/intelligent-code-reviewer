@@ -1,6 +1,6 @@
 # Microservices Architecture Guide
 
-Code Sarathi supports both:
+codeClap supports both:
 - **Modular monolith mode** (`app.main:app`) for lightweight local development and existing single-service deployments.
 - **Fault-isolated 13-service microservices mode** (`services/*/main.py`) so a crash, hang, traffic spike, quota exhaustion, or credential compromise in one service cannot hamper any other service.
 - **Separated ReactJS Frontend Folders**:
@@ -77,7 +77,7 @@ export INTERNAL_SERVICE_TOKEN="$(openssl rand -hex 24)"
 docker compose up --build
 ```
 
-Only `gateway` binds to `127.0.0.1:8080`. All 12 internal containers run on the private `code-sarathi-internal` network with `read_only: true`, `no-new-privileges:true`, `cap_drop: [ALL]`, and independent CPU/memory limits.
+Only `gateway` binds to `127.0.0.1:8080`. All 12 internal containers run on the private `codeclap-internal` network with `read_only: true`, `no-new-privileges:true`, `cap_drop: [ALL]`, and independent CPU/memory limits.
 
 ## Deploying to Cloud Run
 

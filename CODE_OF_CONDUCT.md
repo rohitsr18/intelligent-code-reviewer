@@ -2,7 +2,7 @@
 
 ## Our Pledge
 
-We are committed to fostering an open, respectful, and harassment-free environment for everyone contributing to Code Sarathi, regardless of background, experience level, or identity.
+We are committed to fostering an open, respectful, and harassment-free environment for everyone contributing to codeClap, regardless of background, experience level, or identity.
 
 ## Expected Behavior
 

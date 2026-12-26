@@ -1,4 +1,4 @@
-/* Code Sarathi — Self-Hosted Production Design System (Zero External CDNs) */
+/* codeClap — Self-Hosted Production Design System (Zero External CDNs) */
 :root {
   color-scheme: dark;
   --bg-canvas: #070a12;
@@ -152,20 +152,15 @@ body {
   gap: 0.85rem;
 }
 
-.brand-icon {
-  width: 42px;
-  height: 42px;
-  border-radius: var(--radius-md);
-  background: linear-gradient(135deg, var(--accent-strong), #7c3aed);
-  color: #fff;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-weight: 800;
-  font-family: var(--font-mono);
-  font-size: 1rem;
+.brand-svg {
+  width: 40px;
+  height: 40px;
+  display: block;
   flex-shrink: 0;
 }
+
+.brand-word-code { font-weight: 500; color: var(--text-primary, #f8fafc); }
+.brand-word-clap { font-weight: 800; color: #2dd4bf; }
 
 .brand-title-row {
   display: flex;

@@ -1,43 +1,43 @@
 const ROWS = [
   {
     feature: "Cross-family model review (anti-echo-chamber)",
-    sarathi: "Built-in toggle",
+    codeclap: "Built-in toggle",
     aiBots: "Usually single model",
     sast: "Not applicable",
   },
   {
     feature: "Pre-push local secret & proprietary block redaction",
-    sarathi: "Included (15+ patterns)",
+    codeclap: "Included (15+ patterns)",
     aiBots: "Post-push / cloud",
     sast: "Local regex only",
   },
   {
     feature: "Zero-token Tier-1 pass + AST-compressed packet",
-    sarathi: "Yes",
+    codeclap: "Yes",
     aiBots: "Rare",
     sast: "Static rules only",
   },
   {
     feature: "Evidence-gated comments + auto-resolve quiet mode",
-    sarathi: "Enforced",
+    codeclap: "Enforced",
     aiBots: "Varies by tuning",
     sast: "Rule-based",
   },
   {
     feature: "MCP tool-scope & prompt-injection checks",
-    sarathi: "Built-in scanner",
+    codeclap: "Built-in scanner",
     aiBots: "Limited",
     sast: "Limited coverage",
   },
   {
     feature: "AI slop, dead code & unknown-API heuristics",
-    sarathi: "Included",
+    codeclap: "Included",
     aiBots: "Ad-hoc prompting",
     sast: "Partial (dead code)",
   },
   {
     feature: "Pricing & OS entitlement",
-    sarathi: "Flat seat · macOS + Win",
+    codeclap: "Flat seat · macOS + Win",
     aiBots: "Often usage / per-PR",
     sast: "Often enterprise tier",
   },
@@ -61,8 +61,8 @@ export default function CompareSection() {
             <thead>
               <tr>
                 <th scope="col">Capability</th>
-                <th scope="col" className="col-sarathi">
-                  Code Sarathi
+                <th scope="col" className="col-codeclap">
+                  codeClap
                 </th>
                 <th scope="col">Typical AI PR Bots</th>
                 <th scope="col">Traditional SAST</th>
@@ -72,8 +72,8 @@ export default function CompareSection() {
               {ROWS.map((row) => (
                 <tr key={row.feature}>
                   <th scope="row">{row.feature}</th>
-                  <td className="col-sarathi">
-                    <span className="cmp-yes">{row.sarathi}</span>
+                  <td className="col-codeclap">
+                    <span className="cmp-yes">{row.codeclap}</span>
                   </td>
                   <td className="cmp-muted">{row.aiBots}</td>
                   <td className="cmp-muted">{row.sast}</td>

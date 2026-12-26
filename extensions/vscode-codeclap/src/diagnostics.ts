@@ -88,7 +88,7 @@ export function buildDiagnosticSpecs(
     const endLine = Math.max(startLine, Math.min(maxLine - 1, Math.floor(rawEnd) - 1));
 
     const label = String(f.severity || "info").toUpperCase();
-    const title = String(f.title || "Code Sarathi Finding");
+    const title = String(f.title || "codeClap Finding");
     const desc = String(f.description || "").trim();
     const impact = f.impact ? `\nImpact: ${String(f.impact).trim()}` : "";
     const message = desc ? `[${label}] ${title}: ${desc}${impact}` : `[${label}] ${title}${impact}`;
@@ -98,8 +98,8 @@ export function buildDiagnosticSpecs(
       const verified = isStrictlyVerifiedFix(f);
       quickFix = {
         title: verified
-          ? `Code Sarathi: Apply syntax-verified fix (${f.rule_id || "Fix"})`
-          : `Code Sarathi: Apply unverified fix — review carefully (${f.rule_id || "Fix"})`,
+          ? `codeClap: Apply syntax-verified fix (${f.rule_id || "Fix"})`
+          : `codeClap: Apply unverified fix — review carefully (${f.rule_id || "Fix"})`,
         replacement: f.suggested_fix,
         startLine,
         endLine,
@@ -112,8 +112,8 @@ export function buildDiagnosticSpecs(
       endLine,
       severity: mapSeverity(f.severity),
       message,
-      code: String(f.rule_id || "CODE-SARATHI"),
-      source: "Code Sarathi",
+      code: String(f.rule_id || "CODECLAP"),
+      source: "codeClap",
       quickFix,
     });
   }

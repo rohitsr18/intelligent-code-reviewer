@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { apiRequest, setUserCsrfToken } from "./shared/api.js";
 import { detectClientDevice } from "./shared/device.js";
 import AccountDownloadsPanel from "./components/AccountDownloadsPanel.jsx";
+import { CodeClapMark, CodeClapWordmark } from "./components/CodeClapLogo.jsx";
 import CheckoutModal from "./components/CheckoutModal.jsx";
 import CompareSection from "./components/CompareSection.jsx";
 import FeaturesSection from "./components/FeaturesSection.jsx";
@@ -72,7 +73,7 @@ export default function SiteApp() {
       const retMode = params.get("auth_mode") === "signup" ? "register" : "login";
       if (errCode) {
         const msgMap = {
-          account_not_found: `No Code Sarathi account exists for that ${provName} account. Switch to Create Account to sign up first.`,
+          account_not_found: `No codeClap account exists for that ${provName} account. Switch to Create Account to sign up first.`,
           account_exists: `An account linked to this ${provName} login already exists. Please sign in instead.`,
           email_exists: `An account with this email already exists. Please sign in instead.`,
           provider_linked_other: `This email is already linked to a different ${provName} account.`,
@@ -211,11 +212,9 @@ export default function SiteApp() {
           <div ref={progressRef} className="scroll-progress-bar" />
         </div>
         <div className="container header-bar">
-          <a href="/site" className="brand" aria-label="Code Sarathi Home">
-            <span className="brand-mark mono" aria-hidden="true">
-              &lt;/&gt;
-            </span>
-            <strong className="brand-name">Code Sarathi</strong>
+          <a href="/site" className="brand" aria-label="codeClap Home">
+            <CodeClapMark className="brand-svg" />
+            <CodeClapWordmark className="brand-name" />
           </a>
           <nav className="site-nav" aria-label="Primary navigation">
             {[
@@ -403,10 +402,8 @@ export default function SiteApp() {
         <div className="container footer-grid">
           <div className="footer-brand">
             <div className="brand">
-              <span className="brand-mark mono" aria-hidden="true">
-                &lt;/&gt;
-              </span>
-              <strong className="brand-name">Code Sarathi</strong>
+              <CodeClapMark className="brand-svg" />
+              <CodeClapWordmark className="brand-name" />
             </div>
             <p className="muted">
               Autonomous code review with cross-model checks, local pre-push redaction, and

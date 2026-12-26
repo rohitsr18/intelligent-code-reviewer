@@ -15,7 +15,7 @@ RUN pip install --no-cache-dir --user -r requirements.txt
 
 FROM python:3.11-slim
 
-LABEL org.opencontainers.image.title="Code Sarathi" \
+LABEL org.opencontainers.image.title="codeClap" \
       org.opencontainers.image.description="Automated Code Review Platform on GCP" \
       org.opencontainers.image.licenses="MIT"
 

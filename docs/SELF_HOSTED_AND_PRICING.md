@@ -3,7 +3,7 @@
 > *Note: Tier definitions below are technical deployment capabilities exposed by `GET /api/v1/review/plan-info`. Commercial pricing terms and SLAs are governed solely by signed customer agreements.*
 
 ## Why Zero Per-Review Metering?
-Regulated enterprises and active development teams avoid tools that penalize frequent commits, PR re-reviews, or large files. Code Sarathi enforces **zero per-file and zero per-re-review fee counters**:
+Regulated enterprises and active development teams avoid tools that penalize frequent commits, PR re-reviews, or large files. codeClap enforces **zero per-file and zero per-re-review fee counters**:
 - **`community_byok`:** Free pre-push Gatekeeper + zero-cost Tier-1 deterministic analyzers (`SAST`, `MCP`, `AI Slop`, `Blast-Radius`, `Packet Compression`) + Bring-Your-Own-Key (`Gemini`, `OpenAI`, `Anthropic`).
 - **`team_flat`:** Flat team billing with unlimited PR re-reviews, Auto-Resolve + Quiet Mode, Evidence Gate, and persistent Team Memory.
 - **`enterprise_vpc`:** Full VPC/self-hosted deployment behind your corporate IAP or API Gateway, regional data residency, 9-service fault-isolated mesh, and optional air-gapped Tier-1 mode.

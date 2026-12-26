@@ -1,11 +1,15 @@
-# Code Sarathi — Automated Code Review Platform
+<p align="left">
+  <img src="docs/architecture/codeclap-logo.svg" alt="codeClap logo" width="240" />
+</p>
+
+# codeClap — Automated Code Review Platform
 
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.110+-009688.svg)](https://fastapi.tiangolo.com)
 [![Google Cloud](https://img.shields.io/badge/GCP-Cloud%20Run%20%7C%20Vertex%20AI%20%7C%20BigQuery-4285F4.svg)](https://cloud.google.com)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-An automated code review workbench built for **Google Cloud Platform**. Code Sarathi combines best-effort pre-LLM secret/PII redaction, deterministic static security and architecture analyzers, Google Gemini models on Vertex AI (or optional dev-only AI Studio API keys), team coding standards in BigQuery, and AST/delimiter fix checks.
+An automated code review workbench built for **Google Cloud Platform**. codeClap combines best-effort pre-LLM secret/PII redaction, deterministic static security and architecture analyzers, Google Gemini models on Vertex AI (or optional dev-only AI Studio API keys), team coding standards in BigQuery, and AST/delimiter fix checks.
 
 > **Advisory notice:** Automated reviews, scores, and offline dependency baselines augment human peer review — they do not replace manual approval, security testing, or legal review. See [docs/TERMS.md](docs/TERMS.md).
 
@@ -234,7 +238,7 @@ Production deployments must use **Vertex AI IAM/ADC**, **Google Cloud IAP behind
 
 ## Microservices Architecture Mode
 
-In addition to the default single-service entrypoint (`app.main:app`), Code Sarathi can run as **9 fault-isolated microservices** (`gateway`, `security-dlp`, `static-analysis`, `review-orchestrator`, `storage-privacy`, `analytics-rules`, `integrations`, `autofix`, `tuning-adapters`) with least-privilege IAM, OIDC/shared-token internal auth, circuit breakers, bulkheads, and hard deadlines so one degraded service does not hamper peers. Run locally with `docker compose up --build`, or deploy to Cloud Run via `terraform -var="deploy_microservices=true"` and `.github/workflows/cd-microservices.yml`. See [docs/MICROSERVICES_ARCHITECTURE.md](docs/MICROSERVICES_ARCHITECTURE.md).
+In addition to the default single-service entrypoint (`app.main:app`), codeClap can run as **9 fault-isolated microservices** (`gateway`, `security-dlp`, `static-analysis`, `review-orchestrator`, `storage-privacy`, `analytics-rules`, `integrations`, `autofix`, `tuning-adapters`) with least-privilege IAM, OIDC/shared-token internal auth, circuit breakers, bulkheads, and hard deadlines so one degraded service does not hamper peers. Run locally with `docker compose up --build`, or deploy to Cloud Run via `terraform -var="deploy_microservices=true"` and `.github/workflows/cd-microservices.yml`. See [docs/MICROSERVICES_ARCHITECTURE.md](docs/MICROSERVICES_ARCHITECTURE.md).
 
 ---
 
@@ -249,7 +253,7 @@ In addition to the default single-service entrypoint (`app.main:app`), Code Sara
 - [Deployment Runbook](docs/DEPLOYMENT_RUNBOOK.md)
 - [Looker Studio Setup Guide](docs/LOOKER_STUDIO_SETUP.md)
 - [Enterprise Features Guide](docs/ENTERPRISE_FEATURES.md)
-- [VS Code & Cloud Shell Extension](extensions/vscode-code-sarathi/README.md)
+- [VS Code & Cloud Shell Extension](extensions/vscode-codeclap/README.md)
 - [Contributing Guide](CONTRIBUTING.md)
 - [Code of Conduct](CODE_OF_CONDUCT.md)
 - [Changelog](CHANGELOG.md)

@@ -35,7 +35,7 @@ jobs:
           GAR_REPO: ${{ vars.GAR_REPO || 'reviewer-repo' }}
         run: |
           gcloud auth configure-docker "${GAR_LOCATION}-docker.pkg.dev" --quiet
-          IMAGE_TAG="${GAR_LOCATION}-docker.pkg.dev/${PROJECT_ID}/${GAR_REPO}/code-sarathi:${GITHUB_SHA}"
+          IMAGE_TAG="${GAR_LOCATION}-docker.pkg.dev/${PROJECT_ID}/${GAR_REPO}/codeclap:${GITHUB_SHA}"
           docker build -t "$IMAGE_TAG" .
           docker push "$IMAGE_TAG"
           IMAGE_DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' "$IMAGE_TAG")

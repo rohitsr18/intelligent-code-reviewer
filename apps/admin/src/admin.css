@@ -1,4 +1,4 @@
-/* Code Sarathi Admin Command Center — Self-hosted, zero CDN, WCAG AA */
+/* codeClap Admin Command Center — Self-hosted, zero CDN, WCAG AA */
 :root {
   color-scheme: dark;
   --bg: #050811;
@@ -191,6 +191,10 @@ body {
   color: #fff; display: flex; align-items: center; justify-content: center;
   font-weight: 800; font-family: var(--font-mono); flex-shrink: 0;
 }
+.brand-svg { width: 42px; height: 42px; display: block; flex-shrink: 0; }
+.brand-wordmark { display: inline-flex; align-items: baseline; letter-spacing: -0.04em; }
+.brand-word-code { font-weight: 500; color: var(--text); }
+.brand-word-clap { font-weight: 800; color: #2dd4bf; }
 .brand-title { margin: 0; font-size: 1.25rem; font-weight: 800; }
 .brand-subtitle { margin: 0.1rem 0 0; font-size: 0.78rem; color: var(--text-secondary); }
 .header-status-group { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }

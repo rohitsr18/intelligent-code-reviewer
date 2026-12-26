@@ -14,7 +14,7 @@ const DIFFERENTIATORS = [
     ],
     baselineLabel: "Single-model reviewers",
     baseline: "One vendor model writes and grades its own assumptions.",
-    sarathi: "Independent model family challenges edge cases and hidden logic flaws.",
+    codeclap: "Independent model family challenges edge cases and hidden logic flaws.",
   },
   {
     num: "02",
@@ -29,7 +29,7 @@ const DIFFERENTIATORS = [
     ],
     baselineLabel: "Cloud-only PR bots",
     baseline: "Secrets are scanned after code is pushed to remote infrastructure.",
-    sarathi: "Credentials and marked proprietary code are redacted on your workstation first.",
+    codeclap: "Credentials and marked proprietary code are redacted on your workstation first.",
   },
   {
     num: "03",
@@ -44,14 +44,14 @@ const DIFFERENTIATORS = [
     ],
     baselineLabel: "Full-diff LLM forwarding",
     baseline: "Sends raw boilerplate and trivial lint issues to metered model calls.",
-    sarathi: "Deterministic checks resolve basics locally; LLMs focus strictly on logic and risk.",
+    codeclap: "Deterministic checks resolve basics locally; LLMs focus strictly on logic and risk.",
   },
   {
     num: "04",
     tag: "Signal Quality",
     title: "Evidence Gate & Quiet Mode",
     summary:
-      "Teams mute noisy reviewers quickly. Code Sarathi drops speculative comments that fail to cite a concrete line, hunk, or caller, bundles minor nitpicks into one digest, and auto-resolves fixed threads.",
+      "Teams mute noisy reviewers quickly. codeClap drops speculative comments that fail to cite a concrete line, hunk, or caller, bundles minor nitpicks into one digest, and auto-resolves fixed threads.",
     points: [
       "Findings require verifiable line, hunk, or inspected caller citations",
       "Low-severity style notes collapse into a single summary comment",
@@ -59,7 +59,7 @@ const DIFFERENTIATORS = [
     ],
     baselineLabel: "Unbounded inline chatter",
     baseline: "Posts dozens of speculative style comments on every commit push.",
-    sarathi: "Evidence-backed findings only, with collapsed nitpicks and auto-resolution.",
+    codeclap: "Evidence-backed findings only, with collapsed nitpicks and auto-resolution.",
   },
   {
     num: "05",
@@ -74,14 +74,14 @@ const DIFFERENTIATORS = [
     ],
     baselineLabel: "Traditional SAST",
     baseline: "Matches legacy syntax patterns without MCP or hallucination heuristics.",
-    sarathi: "Covers both classic OWASP risks and agentic/MCP attack surfaces.",
+    codeclap: "Covers both classic OWASP risks and agentic/MCP attack surfaces.",
   },
   {
     num: "06",
     tag: "Merge Governance",
     title: "Blast-Radius & Postmortem Rules",
     summary:
-      "A clean diff can still break downstream callers. Code Sarathi pairs git churn history with caller graphs to rank PR risk (Low, Medium, High) and stores incident notes as persistent repository rules.",
+      "A clean diff can still break downstream callers. codeClap pairs git churn history with caller graphs to rank PR risk (Low, Medium, High) and stores incident notes as persistent repository rules.",
     points: [
       "Identifies high-churn files and wide downstream fan-out before merge",
       "Classifies sensitive auth, billing, and gateway changes for senior review",
@@ -89,7 +89,7 @@ const DIFFERENTIATORS = [
     ],
     baselineLabel: "Stateless per-PR diffs",
     baseline: "Treats every changed file with equal risk and forgets past outages.",
-    sarathi: "Weights merge risk by blast radius and retains team-specific lessons.",
+    codeclap: "Weights merge risk by blast radius and retains team-specific lessons.",
   },
 ];
 
@@ -152,9 +152,9 @@ export default function FeaturesSection() {
                 <span className="contrast-label">{current.baselineLabel}</span>
                 <p>{current.baseline}</p>
               </div>
-              <div className="contrast-cell is-sarathi">
-                <span className="contrast-label">Code Sarathi</span>
-                <p>{current.sarathi}</p>
+              <div className="contrast-cell is-codeclap">
+                <span className="contrast-label">codeClap</span>
+                <p>{current.codeclap}</p>
               </div>
             </div>
           </article>

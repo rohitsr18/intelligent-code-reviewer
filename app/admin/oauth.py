@@ -119,12 +119,12 @@ def _clean_display_name(raw: Optional[str], fallback_email: str) -> str:
         candidate = fallback_email.split("@", 1)[0]
     candidate = re.sub(r"[\r\n\t\x00-\x1f\x7f]+", " ", candidate).strip()[:80]
     if not candidate:
-        candidate = "Code Sarathi User"
+        candidate = "codeClap User"
     try:
         cleaned = _reject_raw_pan(candidate)
     except ValueError:
-        return "Code Sarathi User"
-    return cleaned or "Code Sarathi User"
+        return "codeClap User"
+    return cleaned or "codeClap User"
 
 
 def _secret_value(secret: Any) -> str:

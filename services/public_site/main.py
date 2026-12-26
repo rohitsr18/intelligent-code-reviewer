@@ -147,7 +147,7 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
     reg = registry or ServiceRegistry()
     site_app = create_service_app(
         "public-site",
-        title="Code Sarathi — Public Website, Auth & Pricing Microservice",
+        title="codeClap — Public Website, Auth & Pricing Microservice",
         registry=reg,
     )
 
@@ -480,7 +480,7 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
         if not active:
             raise HTTPException(
                 status_code=status.HTTP_402_PAYMENT_REQUIRED,
-                detail="An active subscription is required to download Code Sarathi.",
+                detail="An active subscription is required to download codeClap.",
             )
         matching = active[0]
         zip_bytes, filename, sha256_hex = build_platform_package(

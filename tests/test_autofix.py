@@ -47,7 +47,7 @@ def test_patch_path_and_branch_validators():
         with pytest.raises(ValueError):
             validate_safe_patch_path(bad)
 
-    assert validate_branch_name("code-sarathi/fix/abc123") == "code-sarathi/fix/abc123"
+    assert validate_branch_name("codeclap/fix/abc123") == "codeclap/fix/abc123"
     for bad_br in ("../main", "feat..bad", "bad/", "branch.lock", "bad branch"):
         with pytest.raises(ValueError):
             validate_branch_name(bad_br)

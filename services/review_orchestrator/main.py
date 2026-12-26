@@ -541,7 +541,7 @@ def create_app(
     reg = registry or ServiceRegistry()
     svc_app = create_service_app(
         "review-orchestrator",
-        title="Code Sarathi — Review Orchestrator Microservice",
+        title="codeClap — Review Orchestrator Microservice",
         routers=[(_build_orchestrator_router(reg), "")],
         registry=reg,
     )

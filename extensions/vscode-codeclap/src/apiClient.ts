@@ -26,7 +26,7 @@ export interface SastResponsePayload {
 export function validateServerUrl(rawUrl: string): string {
   const trimmed = String(rawUrl || "").trim().replace(/\/+$/, "");
   if (!trimmed) {
-    throw new Error("Code Sarathi server URL is empty.");
+    throw new Error("codeClap server URL is empty.");
   }
   const parsed = new URL(trimmed);
   if (parsed.username || parsed.password) {
@@ -40,7 +40,7 @@ export function validateServerUrl(rawUrl: string): string {
   if (parsed.protocol === "http:" && isLoopback) {
     return trimmed;
   }
-  throw new Error("Remote Code Sarathi servers must use https:// (http:// allowed only for localhost/127.0.0.1).");
+  throw new Error("Remote codeClap servers must use https:// (http:// allowed only for localhost/127.0.0.1).");
 }
 
 export interface RequestOptions {
@@ -90,7 +90,7 @@ async function postJson<T>(
       const errData = (await resp.json().catch(() => ({}))) as { detail?: unknown };
       const detail =
         typeof errData.detail === "string" ? errData.detail : `HTTP ${resp.status}`;
-      throw new Error(`Code Sarathi returned ${detail}`);
+      throw new Error(`codeClap returned ${detail}`);
     }
     return (await resp.json()) as T;
   } finally {

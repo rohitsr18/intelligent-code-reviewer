@@ -1,7 +1,7 @@
 import * as path from "path";
 import * as vscode from "vscode";
 import { planAutoFix, runFastSastScan, submitFullReview } from "./apiClient.ts";
-import { CodeSarathiActionProvider } from "./codeActions.ts";
+import { codeClapActionProvider } from "./codeActions.ts";
 import {
   buildDiagnosticSpecs,
   normalizeLanguageId,
@@ -9,17 +9,17 @@ import {
   type QuickFixSpec,
 } from "./diagnostics.ts";
 
-const SECRET_TOKEN_KEY = "codeSarathi.bearerToken";
+const SECRET_TOKEN_KEY = "codecodeClap.bearerToken";
 
 export function activate(context: vscode.ExtensionContext): void {
-  const diagnostics = vscode.languages.createDiagnosticCollection("code-sarathi");
-  const actionProvider = new CodeSarathiActionProvider();
-  const outputChannel = vscode.window.createOutputChannel("Code Sarathi");
+  const diagnostics = vscode.languages.createDiagnosticCollection("codeclap");
+  const actionProvider = new codeClapActionProvider();
+  const outputChannel = vscode.window.createOutputChannel("codeClap");
   const statusBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
-  statusBar.text = "$(shield) Code Sarathi: Ready";
+  statusBar.text = "$(shield) codeClap: Ready";
   statusBar.tooltip =
-    "Code Sarathi sends code over HTTPS to your configured server for server-side DLP redaction and review.";
-  statusBar.command = "codeSarathi.reviewFile";
+    "codeClap sends code over HTTPS to your configured server for server-side DLP redaction and review.";
+  statusBar.command = "codecodeClap.reviewFile";
   statusBar.show();
 
   const debounceTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -27,7 +27,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const lastReviewIds = new Map<string, string>();
 
   function getConfig() {
-    const cfg = vscode.workspace.getConfiguration("codeSarathi");
+    const cfg = vscode.workspace.getConfiguration("codecodeClap");
     return {
       serverUrl: cfg.get<string>("serverUrl", "http://127.0.0.1:8080"),
       enableRealTime: cfg.get<boolean>("enableRealTime", true),
@@ -100,7 +100,7 @@ export function activate(context: vscode.ExtensionContext): void {
     const language = normalizeLanguageId(doc.languageId);
     const filename = path.basename(doc.fileName || "untitled");
 
-    statusBar.text = mode === "full" ? "$(sync~spin) Code Sarathi: Reviewing..." : "$(sync~spin) Code Sarathi: Scanning...";
+    statusBar.text = mode === "full" ? "$(sync~spin) codeClap: Reviewing..." : "$(sync~spin) codeClap: Scanning...";
     try {
       if (mode === "fast") {
         const res = await runFastSastScan(
@@ -113,7 +113,7 @@ export function activate(context: vscode.ExtensionContext): void {
           minSeverity: cfg.minSeverity,
         });
         applySpecs(doc, specs);
-        statusBar.text = specs.length > 0 ? `$(warning) Code Sarathi: ${specs.length}` : "$(pass) Code Sarathi: Clean";
+        statusBar.text = specs.length > 0 ? `$(warning) codeClap: ${specs.length}` : "$(pass) codeClap: Clean";
       } else {
         const res = await submitFullReview(
           {
@@ -134,21 +134,21 @@ export function activate(context: vscode.ExtensionContext): void {
         });
         applySpecs(doc, specs);
         const score = res.analysis?.overall_score ?? 0;
-        statusBar.text = `$(shield) Code Sarathi: ${score}/100`;
+        statusBar.text = `$(shield) codeClap: ${score}/100`;
         if ((res.redactions_count || 0) > 0) {
           vscode.window.showWarningMessage(
-            `Code Sarathi masked ${res.redactions_count} secret/PII match(es) server-side before AI review. Rotate exposed credentials.`
+            `codeClap masked ${res.redactions_count} secret/PII match(es) server-side before AI review. Rotate exposed credentials.`
           );
         }
         if (res.is_safe_prompt === false) {
           vscode.window.showWarningMessage(
-            `Code Sarathi PromptGuard flagged suspicious content (${(res.flags || []).join(", ")}).`
+            `codeClap PromptGuard flagged suspicious content (${(res.flags || []).join(", ")}).`
           );
         }
       }
     } catch (err) {
       if (err instanceof Error && err.name === "AbortError") return;
-      statusBar.text = "$(error) Code Sarathi: Offline";
+      statusBar.text = "$(error) codeClap: Offline";
       outputChannel.appendLine(`Error (${mode}): ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       if (activeControllers.get(docKey) === controller) {
@@ -162,7 +162,7 @@ export function activate(context: vscode.ExtensionContext): void {
     outputChannel,
     statusBar,
     vscode.languages.registerCodeActionsProvider({ pattern: "**/*" }, actionProvider, {
-      providedCodeActionKinds: CodeSarathiActionProvider.providedCodeActionKinds,
+      providedCodeActionKinds: codeClapActionProvider.providedCodeActionKinds,
     }),
     vscode.workspace.onDidChangeTextDocument((e) => {
       const cfg = getConfig();
@@ -192,21 +192,21 @@ export function activate(context: vscode.ExtensionContext): void {
       diagnostics.delete(doc.uri);
       actionProvider.clearFixes(key);
     }),
-    vscode.commands.registerCommand("codeSarathi.reviewFile", () => {
+    vscode.commands.registerCommand("codecodeClap.reviewFile", () => {
       const editor = vscode.window.activeTextEditor;
       if (editor) void scanDocument(editor.document, "full");
     }),
-    vscode.commands.registerCommand("codeSarathi.reviewSelection", () => {
+    vscode.commands.registerCommand("codecodeClap.reviewSelection", () => {
       const editor = vscode.window.activeTextEditor;
       if (!editor || editor.selection.isEmpty) return;
       void scanDocument(editor.document, "full", editor.document.getText(editor.selection));
     }),
-    vscode.commands.registerCommand("codeSarathi.planAutoFix", async () => {
+    vscode.commands.registerCommand("codecodeClap.planAutoFix", async () => {
       const editor = vscode.window.activeTextEditor;
       if (!editor) return;
       const reviewId = lastReviewIds.get(editor.document.uri.toString());
       if (!reviewId) {
-        vscode.window.showInformationMessage("Run 'Code Sarathi: Review Active File' first to generate an Auto-PR plan.");
+        vscode.window.showInformationMessage("Run 'codeClap: Review Active File' first to generate an Auto-PR plan.");
         return;
       }
       const cfg = getConfig();
@@ -231,20 +231,20 @@ export function activate(context: vscode.ExtensionContext): void {
         vscode.window.showErrorMessage(`Auto-PR plan failed: ${err instanceof Error ? err.message : String(err)}`);
       }
     }),
-    vscode.commands.registerCommand("codeSarathi.configureAuth", async () => {
+    vscode.commands.registerCommand("codecodeClap.configureAuth", async () => {
       const token = await vscode.window.showInputBox({
-        prompt: "Enter your Code Sarathi API or Google Cloud IAP Bearer Token (stored securely in VS Code SecretStorage)",
+        prompt: "Enter your codeClap API or Google Cloud IAP Bearer Token (stored securely in VS Code SecretStorage)",
         password: true,
         ignoreFocusOut: true,
       });
       if (token && token.trim()) {
         await context.secrets.store(SECRET_TOKEN_KEY, token.trim());
-        vscode.window.showInformationMessage("Code Sarathi token saved to SecretStorage.");
+        vscode.window.showInformationMessage("codeClap token saved to SecretStorage.");
       }
     }),
-    vscode.commands.registerCommand("codeSarathi.clearAuth", async () => {
+    vscode.commands.registerCommand("codecodeClap.clearAuth", async () => {
       await context.secrets.delete(SECRET_TOKEN_KEY);
-      vscode.window.showInformationMessage("Code Sarathi token removed from SecretStorage.");
+      vscode.window.showInformationMessage("codeClap token removed from SecretStorage.");
     })
   );
 }

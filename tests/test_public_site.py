@@ -242,11 +242,11 @@ async def test_public_website_customer_auth_subscription_gate_and_downloads(monk
             sha_hdr = r_dl_win.headers["x-content-sha256"]
             assert hashlib.sha256(r_dl_win.content).hexdigest() == sha_hdr
             with zipfile.ZipFile(io.BytesIO(r_dl_win.content)) as zf:
-                assert "run-code-sarathi.ps1" in zf.namelist()
+                assert "run-codeclap.ps1" in zf.namelist()
             r_dl_mac_same = await user_a.get("/api/v1/public/downloads/macos")
             assert r_dl_mac_same.status_code == 200
             with zipfile.ZipFile(io.BytesIO(r_dl_mac_same.content)) as zf:
-                assert "run-code-sarathi.sh" in zf.namelist()
+                assert "run-codeclap.sh" in zf.namelist()
 
             # Free tier (community_byok) is rejected (422)
             assert (

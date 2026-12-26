@@ -126,7 +126,7 @@ locals {
 resource "google_service_account" "ms_sa" {
   for_each     = local.microservice_specs
   account_id   = "sa-cs-${each.key}"
-  display_name = "Code Sarathi Microservice SA (${each.key})"
+  display_name = "codeClap Microservice SA (${each.key})"
 }
 
 # Least-privilege data/AI IAM strictly scoped to owning service only

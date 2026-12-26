@@ -1,4 +1,4 @@
-# Local fault-isolated 13-service deployment for Code Sarathi.
+# Local fault-isolated 13-service deployment for codeClap.
 # Run with: INTERNAL_SERVICE_TOKEN=$(openssl rand -hex 24) docker compose up --build
 
 x-common-service: &common-service
@@ -14,7 +14,7 @@ x-common-service: &common-service
   cap_drop:
     - ALL
   networks:
-    - code-sarathi-internal
+    - codeclap-internal
   environment: &common-env
     ENVIRONMENT: development
     ENABLE_MOCK_AUTH: "true"
@@ -229,5 +229,5 @@ services:
           memory: 512M
 
 networks:
-  code-sarathi-internal:
+  codeclap-internal:
     driver: bridge
