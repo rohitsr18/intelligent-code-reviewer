@@ -8,6 +8,7 @@ export default function UsersPanel({ roles = [], onError, onStatus }) {
   const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
   const [accessRole, setAccessRole] = useState("website_manager");
+  const [requireChange, setRequireChange] = useState(true);
 
   const loadUsers = useCallback(async () => {
     const res = await apiRequest("/api/v1/admin/users");
@@ -31,6 +32,7 @@ export default function UsersPanel({ roles = [], onError, onStatus }) {
           phone: phone.trim() || null,
           password,
           access_role: accessRole,
+          require_password_change: requireChange,
         }),
       });
       if (!res.ok) {
@@ -147,6 +149,15 @@ export default function UsersPanel({ roles = [], onError, onStatus }) {
             value={password}
             onChange={(e) => setPassword(e.target.value)}
           />
+          <label className="hint-text" htmlFor="usr-must-change">
+            <input
+              id="usr-must-change"
+              type="checkbox"
+              checked={requireChange}
+              onChange={(e) => setRequireChange(e.target.checked)}
+            />{" "}
+            Require strong password change on first sign-in (expires every 45 days)
+          </label>
         </div>
         <div className="action-row">
           <button type="submit" className="btn btn-sm btn-primary">
@@ -165,13 +176,14 @@ export default function UsersPanel({ roles = [], onError, onStatus }) {
               <th scope="col">Role</th>
               <th scope="col">Permissions</th>
               <th scope="col">Status</th>
+              <th scope="col">Password Policy</th>
               <th scope="col">Actions</th>
             </tr>
           </thead>
           <tbody>
             {!users.length ? (
               <tr>
-                <td colSpan={6} className="hint-text">
+                <td colSpan={7} className="hint-text">
                   No password-based admin accounts yet.
                 </td>
               </tr>
@@ -197,6 +209,15 @@ export default function UsersPanel({ roles = [], onError, onStatus }) {
                   </td>
                   <td>{(u.permissions || []).join(", ")}</td>
                   <td>{u.is_active ? "active" : "disabled"}</td>
+                  <td>
+                    {u.must_change_password ? (
+                      <span className="badge badge-warn">Temp PW — must change</span>
+                    ) : u.password_expired ? (
+                      <span className="badge badge-warn">Expired</span>
+                    ) : (
+                      <span className="hint-text">Expires in {u.password_days_remaining}d</span>
+                    )}
+                  </td>
                   <td>
                     <div className="meta-chips">
                       <button

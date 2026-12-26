@@ -133,10 +133,12 @@ async def test_admin_auth_api_csrf_otp_and_granular_rbac_roles(monkeypatch):
     orig_em = settings.admin_bootstrap_email
     orig_ph = settings.admin_bootstrap_phone
     orig_pw = settings.admin_bootstrap_password
+    orig_must = settings.admin_bootstrap_must_change_password
     try:
         settings.admin_bootstrap_email = "boss@company.local"
         settings.admin_bootstrap_phone = "+15551234567"
         settings.admin_bootstrap_password = SecretStr("Bootstrap!Boss123")
+        settings.admin_bootstrap_must_change_password = False
 
         get_admin_store().record_payment(
             PaymentCreateRequest(
@@ -302,6 +304,7 @@ async def test_admin_auth_api_csrf_otp_and_granular_rbac_roles(monkeypatch):
         settings.admin_bootstrap_email = orig_em
         settings.admin_bootstrap_phone = orig_ph
         settings.admin_bootstrap_password = orig_pw
+        settings.admin_bootstrap_must_change_password = orig_must
         auth_store._otp_sender = None
         auth_store.reset_all()
         get_alert_engine().reset()

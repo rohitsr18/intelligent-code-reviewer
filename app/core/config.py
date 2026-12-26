@@ -266,6 +266,12 @@ class Settings(BaseSettings):
     admin_bootstrap_password: Optional[SecretStr] = Field(
         default=None, alias="ADMIN_BOOTSTRAP_PASSWORD"
     )
+    admin_bootstrap_must_change_password: bool = Field(
+        default=True, alias="ADMIN_BOOTSTRAP_MUST_CHANGE_PASSWORD"
+    )
+    admin_password_max_age_days: int = Field(
+        default=45, ge=1, le=365, alias="ADMIN_PASSWORD_MAX_AGE_DAYS"
+    )
     admin_otp_webhook_url: Optional[SecretStr] = Field(default=None, alias="ADMIN_OTP_WEBHOOK_URL")
     admin_otp_debug_log: bool = Field(default=False, alias="ADMIN_OTP_DEBUG_LOG")
     admin_session_ttl_seconds: int = Field(

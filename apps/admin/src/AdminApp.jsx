@@ -4,6 +4,7 @@ import AlertsPanel from "./components/AlertsPanel.jsx";
 import AuditPanel from "./components/AuditPanel.jsx";
 import AuthGate from "./components/AuthGate.jsx";
 import BillingSummaryPanel from "./components/BillingSummaryPanel.jsx";
+import ChangePasswordGate from "./components/ChangePasswordGate.jsx";
 import PaymentsPanel from "./components/PaymentsPanel.jsx";
 import PerformancePanel from "./components/PerformancePanel.jsx";
 import SubscriptionsPanel from "./components/SubscriptionsPanel.jsx";
@@ -12,6 +13,8 @@ import UsersPanel from "./components/UsersPanel.jsx";
 export default function AdminApp() {
   const [authReady, setAuthReady] = useState(false);
   const [currentUser, setCurrentUser] = useState(null);
+  const [changingPassword, setChangingPassword] = useState(false);
+  const [pwMaxAgeDays, setPwMaxAgeDays] = useState(45);
   const [bootstrapInfo, setBootstrapInfo] = useState(null);
   const [roles, setRoles] = useState([]);
   const [activeNav, setActiveNav] = useState("overview");
@@ -33,6 +36,7 @@ export default function AdminApp() {
       if (meRes.ok && meRes.data?.user) {
         setCsrfToken(meRes.data.csrf_token || "");
         setCurrentUser(meRes.data.user);
+        if (meRes.data.password_max_age_days) setPwMaxAgeDays(meRes.data.password_max_age_days);
         setRoles(meRes.data.roles || []);
         setAuthReady(true);
         return;
@@ -58,7 +62,7 @@ export default function AdminApp() {
   }, [checkSession]);
 
   const loadAll = useCallback(async () => {
-    if (!currentUser) return;
+    if (!currentUser || currentUser.password_change_required) return;
     setErrorMsg("");
     try {
       const ovRes = await apiRequest(
@@ -123,6 +127,7 @@ export default function AdminApp() {
     await apiRequest("/api/v1/admin/auth/logout", { method: "POST" }).catch(() => {});
     setCsrfToken("");
     setCurrentUser(null);
+    setChangingPassword(false);
     setOverview(null);
     setActiveNav("overview");
     setStatusMsg("Signed out safely.");
@@ -191,6 +196,26 @@ export default function AdminApp() {
     );
   }
 
+  if (currentUser.password_change_required || changingPassword) {
+    return (
+      <ChangePasswordGate
+        user={currentUser}
+        forced={Boolean(currentUser.password_change_required)}
+        maxAgeDays={pwMaxAgeDays}
+        onChanged={(updatedUser) => {
+          setCurrentUser(updatedUser);
+          setChangingPassword(false);
+          setErrorMsg("");
+          setStatusMsg(
+            `Password updated. Next rotation due in ${updatedUser.password_days_remaining} days.`
+          );
+        }}
+        onCancel={() => setChangingPassword(false)}
+        onSignOut={handleSignOut}
+      />
+    );
+  }
+
   return (
     <div className="cmd-shell">
       <aside className="cmd-sidebar" aria-label="Admin sections">
@@ -220,7 +245,25 @@ export default function AdminApp() {
           <div className="sidebar-user">
             <strong>{currentUser.display_name || currentUser.email}</strong>
             <span className="hint-text">{currentUser.email}</span>
+            {currentUser.auth_source !== "iap_admin" ? (
+              <span
+                className={`badge ${
+                  currentUser.password_days_remaining <= 7 ? "badge-warn" : "badge-version"
+                }`}
+              >
+                Password expires in {currentUser.password_days_remaining}d
+              </span>
+            ) : null}
           </div>
+          {currentUser.auth_source !== "iap_admin" ? (
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => setChangingPassword(true)}
+            >
+              Change Password
+            </button>
+          ) : null}
           <button type="button" className="btn btn-sm btn-danger" onClick={handleSignOut}>
             Sign Out
           </button>

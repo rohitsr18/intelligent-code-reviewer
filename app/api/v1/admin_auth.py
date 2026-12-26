@@ -3,6 +3,7 @@
 import hmac
 import logging
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
@@ -18,6 +19,7 @@ from app.admin.auth import (
     AdminUserCreateRequest,
     AdminUserPublic,
     AdminUserUpdateRequest,
+    ChangePasswordRequest,
     ForgotPasswordRequest,
     ResetPasswordRequest,
     get_admin_auth_store,
@@ -46,6 +48,11 @@ class AdminActor:
     permissions: Tuple[str, ...]
     auth_source: str  # "session_cookie" | "session_bearer" | "iap_admin"
     csrf_token: Optional[str] = None
+    must_change_password: bool = False
+    password_expired: bool = False
+    password_change_required: bool = False
+    password_expires_at: Optional[datetime] = None
+    password_days_remaining: int = 45
 
 
 def _no_store(response: Response) -> None:
@@ -86,6 +93,11 @@ async def resolve_admin_actor(
             permissions=tuple(user.permissions),
             auth_source="session_bearer",
             csrf_token=csrf,
+            must_change_password=user.must_change_password,
+            password_expired=user.password_expired,
+            password_change_required=user.password_change_required,
+            password_expires_at=user.password_expires_at,
+            password_days_remaining=user.password_days_remaining,
         )
 
     if cookie_token:
@@ -111,6 +123,11 @@ async def resolve_admin_actor(
             permissions=tuple(user.permissions),
             auth_source="session_cookie",
             csrf_token=csrf,
+            must_change_password=user.must_change_password,
+            password_expired=user.password_expired,
+            password_change_required=user.password_change_required,
+            password_expires_at=user.password_expires_at,
+            password_days_remaining=user.password_days_remaining,
         )
 
     # Fallback: verified IAP JWT / mock auth Role.ADMIN maps to super_admin
@@ -136,12 +153,23 @@ async def resolve_admin_actor(
 
 
 def require_admin_permission(
-    permission: str, *, allow_microservice_headers: bool = False
+    permission: str,
+    *,
+    allow_microservice_headers: bool = False,
+    allow_password_change_pending: bool = False,
 ) -> Callable:
     async def _dep(request: Request) -> AdminActor:
         actor = await resolve_admin_actor(
             request, allow_microservice_headers=allow_microservice_headers
         )
+        if not allow_password_change_pending and actor.password_change_required:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=(
+                    "Password change required before accessing the admin console "
+                    "(temporary password or 45-day expiration reached)."
+                ),
+            )
         if permission not in actor.permissions:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
@@ -152,7 +180,9 @@ def require_admin_permission(
     return _dep
 
 
-_require_overview_dep = require_admin_permission("overview")
+_require_overview_allow_pw_dep = require_admin_permission(
+    "overview", allow_password_change_pending=True
+)
 _require_users_dep = require_admin_permission("users_manage")
 
 
@@ -236,7 +266,7 @@ async def admin_logout(
 @auth_router.get("/auth/me", dependencies=[Depends(check_public_rate_limit)])
 async def admin_me(
     response: Response,
-    actor: AdminActor = Depends(_require_overview_dep),
+    actor: AdminActor = Depends(_require_overview_allow_pw_dep),
 ) -> Dict[str, Any]:
     _no_store(response)
     return {
@@ -247,9 +277,55 @@ async def admin_me(
             "access_role": actor.access_role.value,
             "permissions": list(actor.permissions),
             "auth_source": actor.auth_source,
+            "must_change_password": actor.must_change_password,
+            "password_expired": actor.password_expired,
+            "password_change_required": actor.password_change_required,
+            "password_expires_at": (
+                actor.password_expires_at.isoformat() if actor.password_expires_at else None
+            ),
+            "password_days_remaining": actor.password_days_remaining,
         },
         "csrf_token": actor.csrf_token,
+        "password_max_age_days": get_settings().admin_password_max_age_days,
         "roles": role_metadata(),
+    }
+
+
+@auth_router.post("/auth/change-password", dependencies=[Depends(check_auth_rate_limit)])
+async def admin_change_password(
+    req: ChangePasswordRequest,
+    request: Request,
+    response: Response,
+    actor: AdminActor = Depends(_require_overview_allow_pw_dep),
+    auth_store: AdminAuthStore = Depends(get_admin_auth_store),
+    ops_store: AdminOperationsStore = Depends(get_admin_store),
+) -> Dict[str, Any]:
+    _no_store(response)
+    if actor.auth_source == "iap_admin":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="IAP-managed accounts must rotate passwords through Google Workspace.",
+        )
+    try:
+        new_token, new_csrf, updated_user = auth_store.change_password(
+            actor.user_id,
+            req.current_password,
+            req.new_password,
+            client_ip=get_client_ip(request),
+        )
+    except AdminAuthError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    _set_session_cookie(response, new_token)
+    ops_store.record_audit(
+        actor_user_id=updated_user.user_id,
+        actor_email=updated_user.email or updated_user.phone_masked or updated_user.user_id,
+        action="admin_password_changed",
+        target=f"expires_at={updated_user.password_expires_at.date().isoformat()}",
+    )
+    return {
+        "user": updated_user.model_dump(mode="json"),
+        "csrf_token": new_csrf,
+        "password_max_age_days": get_settings().admin_password_max_age_days,
     }
 
 

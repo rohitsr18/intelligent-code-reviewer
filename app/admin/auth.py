@@ -19,7 +19,7 @@ import secrets
 import threading
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from enum import Enum
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -55,6 +55,7 @@ _MAX_USERS = 10_000
 _MAX_SESSIONS = 20_000
 _MAX_OTPS = 5_000
 _MAX_TRACKER_KEYS = 20_000
+_PASSWORD_HISTORY_SIZE = 5
 
 # Ephemeral per-process HMAC key used solely to hash short-lived OTP codes in memory
 _OTP_HMAC_KEY = secrets.token_bytes(32)
@@ -165,6 +166,24 @@ def validate_password_strength(password: str) -> str:
     return password
 
 
+def validate_strong_password_strict(password: str) -> str:
+    """Strict policy for rotating temporary/expired admin passwords (all 4 character classes)."""
+    if len(password) < 12 or len(password) > 128:
+        raise ValueError("Password must be between 12 and 128 characters.")
+    missing: List[str] = []
+    if not any(c.islower() for c in password):
+        missing.append("lowercase letter")
+    if not any(c.isupper() for c in password):
+        missing.append("uppercase letter")
+    if not any(c.isdigit() for c in password):
+        missing.append("number")
+    if not any(not c.isalnum() for c in password):
+        missing.append("symbol")
+    if missing:
+        raise ValueError(f"Password must include: {', '.join(missing)}.")
+    return password
+
+
 def hash_password(password: str) -> str:
     salt = secrets.token_bytes(16)
     digest = hashlib.pbkdf2_hmac(
@@ -219,6 +238,22 @@ class AdminUserPublic(BaseModel):
     is_active: bool
     created_at: datetime
     last_login_at: Optional[datetime] = None
+    must_change_password: bool = False
+    password_changed_at: datetime
+    password_expires_at: datetime
+    password_expired: bool = False
+    password_days_remaining: int = 45
+    password_change_required: bool = False
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(..., min_length=1, max_length=128)
+    new_password: str = Field(..., min_length=12, max_length=128)
+
+    @field_validator("new_password")
+    @classmethod
+    def check_strict_pw(cls, v: str) -> str:
+        return validate_strong_password_strict(v)
 
 
 class AdminLoginRequest(BaseModel):
@@ -250,6 +285,7 @@ class AdminUserCreateRequest(BaseModel):
     phone: Optional[str] = Field(default=None, max_length=24)
     password: str = Field(..., min_length=12, max_length=128)
     access_role: AdminAccessRole = AdminAccessRole.SUPPORT_VIEWER
+    require_password_change: bool = False
 
     @field_validator("display_name")
     @classmethod
@@ -290,20 +326,32 @@ class _InternalUserRecord:
         password_hash: str,
         access_role: AdminAccessRole,
         is_active: bool = True,
+        must_change_password: bool = False,
+        password_changed_at: Optional[datetime] = None,
     ) -> None:
+        now = datetime.now(timezone.utc)
         self.user_id = user_id
         self.display_name = display_name
         self.email = email
         self.phone = phone
         self.password_hash = password_hash
+        self.password_history: List[str] = [password_hash]
         self.access_role = access_role
         self.is_active = is_active
-        self.created_at = datetime.now(timezone.utc)
+        self.created_at = now
         self.last_login_at: Optional[datetime] = None
+        self.must_change_password = must_change_password
+        self.password_changed_at = password_changed_at or now
         self.failed_attempts = 0
         self.locked_until_mono = 0.0
 
     def to_public(self) -> AdminUserPublic:
+        now = datetime.now(timezone.utc)
+        max_age = get_settings().admin_password_max_age_days
+        expires_at = self.password_changed_at + timedelta(days=max_age)
+        remaining_secs = (expires_at - now).total_seconds()
+        expired = remaining_secs <= 0
+        days_left = 0 if expired else max(1, int((remaining_secs + 86_399) // 86_400))
         return AdminUserPublic(
             user_id=self.user_id,
             display_name=self.display_name,
@@ -315,6 +363,12 @@ class _InternalUserRecord:
             is_active=self.is_active,
             created_at=self.created_at,
             last_login_at=self.last_login_at,
+            must_change_password=self.must_change_password,
+            password_changed_at=self.password_changed_at,
+            password_expires_at=expires_at,
+            password_expired=expired,
+            password_days_remaining=days_left,
+            password_change_required=(self.must_change_password or expired),
         )
 
 
@@ -430,8 +484,13 @@ class AdminAuthStore:
                 phone=phone,
                 password_hash=hash_password(raw_pw),
                 access_role=AdminAccessRole.SUPER_ADMIN,
+                must_change_password=bool(cfg.admin_bootstrap_must_change_password),
             )
-            logger.info("AUDIT admin_bootstrap_user_created user_id=%s", uid)
+            logger.info(
+                "AUDIT admin_bootstrap_user_created user_id=%s must_change_password=%s",
+                uid,
+                bool(cfg.admin_bootstrap_must_change_password),
+            )
 
     def has_any_user(self) -> bool:
         self.ensure_env_bootstrap()
@@ -479,6 +538,7 @@ class AdminAuthStore:
                 phone=req.phone,
                 password_hash=pw_hash,
                 access_role=req.access_role,
+                must_change_password=req.require_password_change,
             )
             self._users[uid] = rec
             return rec.to_public()
@@ -727,10 +787,80 @@ class AdminAuthStore:
                 masked,
             )
 
-    def reset_password_with_otp(self, identifier: str, otp: str, new_password: str) -> str:
-        """Verifies OTP, updates password hash, and revokes all active sessions."""
+    def change_password(
+        self,
+        user_id: str,
+        current_password: str,
+        new_password: str,
+        *,
+        client_ip: str = "local",
+    ) -> Tuple[str, str, AdminUserPublic]:
+        """Verifies current password, enforces strict strength + no reuse, resets 45-day timer & rotates session."""
         self.ensure_env_bootstrap()
-        validate_password_strength(new_password)
+        try:
+            validate_strong_password_strict(new_password)
+        except ValueError as exc:
+            raise AdminAuthError(422, str(exc)) from exc
+        if new_password == current_password:
+            raise AdminAuthError(400, "New password must be different from your current password.")
+
+        safe_ip = (client_ip or "local")[:64]
+        with self._lock:
+            rec = self._users.get(user_id)
+            if rec is None or not rec.is_active:
+                raise AdminAuthError(401, "Account is not active.")
+            pw_to_check = rec.password_hash
+            history_snapshot = list(rec.password_history)
+
+        if not verify_password(current_password, pw_to_check):
+            with self._lock:
+                rec_f = self._users.get(user_id)
+                if rec_f is not None:
+                    now2 = time.monotonic()
+                    fkey = (safe_ip, rec_f.user_id)
+                    cur_cnt, _ = self._ip_user_failures.get(fkey, (0, 0.0))
+                    cur_cnt += 1
+                    if cur_cnt >= _MAX_LOGIN_FAILURES:
+                        self._ip_user_failures[fkey] = (0, now2 + _LOCKOUT_SECONDS)
+                    else:
+                        self._ip_user_failures[fkey] = (cur_cnt, 0.0)
+            raise AdminAuthError(401, "Current password is incorrect.")
+
+        for old_hash in history_snapshot:
+            if verify_password(new_password, old_hash):
+                raise AdminAuthError(400, "Cannot reuse your current or recently used password.")
+
+        new_hash = hash_password(new_password)
+        now_utc = datetime.now(timezone.utc)
+        with self._lock:
+            rec2 = self._users.get(user_id)
+            if rec2 is None or not rec2.is_active:
+                raise AdminAuthError(401, "Account is not active.")
+            rec2.password_hash = new_hash
+            rec2.password_history.append(new_hash)
+            rec2.password_history = rec2.password_history[-_PASSWORD_HISTORY_SIZE:]
+            rec2.must_change_password = False
+            rec2.password_changed_at = now_utc
+            rec2.failed_attempts = 0
+            rec2.locked_until_mono = 0.0
+            stale_ip_locks = [fk for fk in self._ip_user_failures if fk[1] == user_id]
+            for fk in stale_ip_locks:
+                self._ip_user_failures.pop(fk, None)
+            self._revoke_user_sessions_unlocked(user_id)
+            raw_token = secrets.token_urlsafe(32)
+            csrf_token = secrets.token_urlsafe(24)
+            ttl = get_settings().admin_session_ttl_seconds
+            self._sessions[_hash_token(raw_token)] = _SessionRecord(
+                user_id=user_id,
+                csrf_token=csrf_token,
+                expires_at_mono=time.monotonic() + ttl,
+            )
+            return raw_token, csrf_token, rec2.to_public()
+
+    def reset_password_with_otp(self, identifier: str, otp: str, new_password: str) -> str:
+        """Verifies OTP, enforces strict strength + no reuse, resets 45-day timer & revokes sessions."""
+        self.ensure_env_bootstrap()
+        validate_strong_password_strict(new_password)
         try:
             kind, norm_val = classify_identifier(identifier)
         except ValueError as exc:
@@ -755,13 +885,23 @@ class AdminAuthStore:
             # Single-use OTP consumed immediately
             self._otps.pop(rec.user_id, None)
             uid = rec.user_id
+            history_snapshot = list(rec.password_history)
+
+        for old_hash in history_snapshot:
+            if verify_password(new_password, old_hash):
+                raise AdminAuthError(400, "Cannot reuse your current or recently used password.")
 
         new_hash = hash_password(new_password)
+        now_utc = datetime.now(timezone.utc)
         with self._lock:
             rec2 = self._users.get(uid)
             if rec2 is None:
                 raise AdminAuthError(400, "Invalid or expired OTP.")
             rec2.password_hash = new_hash
+            rec2.password_history.append(new_hash)
+            rec2.password_history = rec2.password_history[-_PASSWORD_HISTORY_SIZE:]
+            rec2.must_change_password = False
+            rec2.password_changed_at = now_utc
             rec2.failed_attempts = 0
             rec2.locked_until_mono = 0.0
             stale_ip_locks = [fk for fk in self._ip_user_failures if fk[1] == uid]
