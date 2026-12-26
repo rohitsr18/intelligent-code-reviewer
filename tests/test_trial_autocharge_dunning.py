@@ -95,6 +95,8 @@ def test_succeeds_on_first_try_day_8_and_never_retries():
     assert calls == [1]
     updated = store.get_subscription(sub.subscription_id)
     assert updated.status == SubscriptionStatus.ACTIVE
+    assert updated.payment_confirmed is True
+    assert updated.payment_confirmed_at is not None
     assert updated.payment_attempts == 1
 
     # Running at +24h and +48h MUST NOT charge again!

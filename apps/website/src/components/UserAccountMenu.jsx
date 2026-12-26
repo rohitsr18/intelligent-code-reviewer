@@ -2,6 +2,9 @@ import { useEffect, useRef, useState } from "react";
 
 function getStatusMeta(entitlement) {
   if (!entitlement) return { label: "No plan", tone: "dim" };
+  if (entitlement.access_code === "PAYMENT_PENDING") {
+    return { label: "Awaiting payment", tone: "warn" };
+  }
   if (entitlement.subscription_ended) return { label: "Ended", tone: "error" };
   const subs = entitlement.subscriptions || [];
   const active = subs.find((s) => s.status === "active" || s.status === "trialing");

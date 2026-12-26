@@ -10,7 +10,6 @@ import pytest
 
 from app.admin.alerts import get_alert_engine
 from app.admin.catalog import build_public_quote, compute_unit_price_minor
-from app.admin.models import SubscriptionStatus
 from app.admin.monitor import get_performance_monitor
 from app.admin.store import get_admin_store
 from app.admin.user_auth import USER_CSRF_HEADER, USER_SESSION_COOKIE, get_customer_auth_store
@@ -200,7 +199,7 @@ async def test_public_website_customer_auth_subscription_gate_and_downloads(monk
                 )
             ).json()
 
-            # First-time user gets 7-day free trial ($0 due today) -> BOTH OS downloads unlocked!
+            # Checkout starts PENDING_PAYMENT — NEVER unlocked before payment gateway confirmation!
             r_win1 = await user_a.post(
                 "/api/v1/public/subscribe",
                 json=win_payload,
@@ -213,7 +212,14 @@ async def test_public_website_customer_auth_subscription_gate_and_downloads(monk
             assert win_data["due_today_minor"] == 0
             assert win_data["card_brand"] == "mastercard"
             assert win_data["card_last4"] == "4242"
-            assert win_data["download_ready"] is True
+            assert win_data["subscription_status"] == "pending_payment"
+            assert win_data["payment_confirmed"] is False
+            assert win_data["download_ready"] is False
+            assert win_data["allowed_downloads"] == []
+
+            # Downloads stay locked (402) until gateway confirms payment
+            assert (await user_a.get("/api/v1/public/downloads/windows")).status_code == 402
+            assert (await user_a.get("/api/v1/public/downloads/macos")).status_code == 402
 
             # Idempotent retry returns duplicate=True
             r_win2 = await user_a.post(
@@ -245,7 +251,26 @@ async def test_public_website_customer_auth_subscription_gate_and_downloads(monk
                 )
             ).status_code == 404
 
-            # Active 7-day trial unlocks BOTH Windows and macOS ZIPs!
+            # Admin manual activation MUST be blocked (409) before gateway confirms payment
+            assert (await anon.get("/api/v1/admin/subscriptions", headers=eng)).status_code == 403
+            r_manual_block = await anon.put(
+                f"/api/v1/admin/subscriptions/{win_data['subscription_id']}/status",
+                json={"status": "active"},
+                headers=adm,
+            )
+            assert r_manual_block.status_code == 409
+
+            # Verified payment gateway confirmation IMMEDIATELY unlocks BOTH Windows and macOS ZIPs
+            sub_conf, outcome = get_admin_store().confirm_subscription_payment(
+                win_data["subscription_id"],
+                amount_paid_minor=win_data["total_minor"],
+                currency=win_data["currency"],
+                provider="stripe",
+                event_id="evt_win_confirm_1",
+                invoice_id="inv_win_1",
+            )
+            assert outcome == "confirmed" and sub_conf is not None and sub_conf.payment_confirmed
+
             r_dl_win = await user_a.get("/api/v1/public/downloads/windows")
             assert r_dl_win.status_code == 200
             assert r_dl_win.headers["content-type"] == "application/zip"
@@ -267,7 +292,7 @@ async def test_public_website_customer_auth_subscription_gate_and_downloads(monk
                 )
             ).status_code == 422
 
-            # Repeat subscription by User A is NOT trial-eligible -> due_today > 0, download_ready=False
+            # Repeat subscription by User A is NOT trial-eligible -> due_today > 0, pending_payment
             r_repeat = await user_a.post(
                 "/api/v1/public/subscribe",
                 json={
@@ -289,26 +314,37 @@ async def test_public_website_customer_auth_subscription_gate_and_downloads(monk
             assert r_repeat.json()["trial_days"] == 0
             assert r_repeat.json()["trial_eligible"] is False
             assert r_repeat.json()["due_today_minor"] > 0
+            assert r_repeat.json()["subscription_status"] == "pending_payment"
             assert r_repeat.json()["download_ready"] is False
 
-            # User A cancels their 7-day trial -> auto-renew disabled, downloads immediately locked!
+            # User A cancels their confirmed active subscription -> non-refundable, keeps period access
             r_cancel = await user_a.post(
                 f"/api/v1/public/subscriptions/{win_data['subscription_id']}/cancel",
                 headers={USER_CSRF_HEADER: csrf_a},
             )
             assert r_cancel.status_code == 200
-            assert r_cancel.json()["status"] == "canceled"
+            assert r_cancel.json()["status"] == "active"
             assert r_cancel.json()["auto_renew"] is False
-            assert (await user_a.get("/api/v1/public/downloads/macos")).status_code == 402
+            assert r_cancel.json()["cancel_at_period_end"] is True
+            assert (await user_a.get("/api/v1/public/downloads/macos")).status_code == 200
 
-            # Admin activates repeat paid subscription -> downloads unlocked again!
-            assert (await anon.get("/api/v1/admin/subscriptions", headers=eng)).status_code == 403
-            r_act = await anon.put(
+            # Admin cannot manually unlock the unconfirmed repeat subscription (409)
+            r_act_block = await anon.put(
                 f"/api/v1/admin/subscriptions/{r_repeat.json()['subscription_id']}/status",
                 json={"status": "active"},
                 headers=adm,
             )
-            assert r_act.status_code == 200
+            assert r_act_block.status_code == 409
+            # Once repeat subscription payment is confirmed by gateway, access stays unlocked
+            _sub2, outcome2 = get_admin_store().confirm_subscription_payment(
+                r_repeat.json()["subscription_id"],
+                amount_paid_minor=r_repeat.json()["total_minor"],
+                currency=r_repeat.json()["currency"],
+                provider="stripe",
+                event_id="evt_repeat_confirm_1",
+                invoice_id="inv_repeat_1",
+            )
+            assert outcome2 == "confirmed"
             assert (await user_a.get("/api/v1/public/downloads/macos")).status_code == 200
 
             # Strict fail-closed subscription gate rejects unauthenticated callers (401)
@@ -509,8 +545,15 @@ async def test_trial_card_validation_expired_trial_and_session_lifecycle(monkeyp
             )
         assert (await client.get("/api/v1/public/downloads/windows")).status_code == 402
 
-        # Canceling an ACTIVE subscription stops auto-renew at period end without locking immediately
-        store.update_subscription_status(sub_id, SubscriptionStatus.ACTIVE)
+        # Canceling a payment-confirmed ACTIVE subscription stops auto-renew at period end
+        confirmed_sub, outcome = store.confirm_subscription_payment(
+            sub_id,
+            amount_paid_minor=r_sub.json()["total_minor"],
+            currency=r_sub.json()["currency"],
+            provider="stripe",
+            event_id="evt_edge_confirm_1",
+        )
+        assert outcome == "confirmed" and confirmed_sub is not None
         r_cancel_active = await client.post(
             f"/api/v1/public/subscriptions/{sub_id}/cancel",
             headers={USER_CSRF_HEADER: csrf},

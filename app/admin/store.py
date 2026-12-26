@@ -40,13 +40,19 @@ class AdminOperationsStore:
     def __init__(self, max_payments: int = 5000, max_audit: int = 2000) -> None:
         self._lock = threading.Lock()
         self._subscriptions: Dict[str, SubscriptionRecord] = {}
+        self._subscription_emails: Dict[str, str] = {}
         self._subscription_members: Dict[str, List[SubscriptionMemberRecord]] = {}
         self._payments: Deque[PaymentRecord] = deque(maxlen=max_payments)
         self._seen_event_ids: Set[str] = set()
+        self._notified_confirm_events: Set[str] = set()
         self._audit: Deque[AdminAuditEntry] = deque(maxlen=max_audit)
 
     def create_subscription(
-        self, req: SubscriptionCreateRequest, *, seller_country_code: str = "US"
+        self,
+        req: SubscriptionCreateRequest,
+        *,
+        seller_country_code: str = "US",
+        contact_email: Optional[str] = None,
     ) -> SubscriptionRecord:
         now = datetime.now(timezone.utc)
         sub_id = f"sub-{uuid.uuid4().hex[:10]}"
@@ -118,7 +124,143 @@ class AdminOperationsStore:
         with self._lock:
             self._subscriptions[sub_id] = rec
             self._subscription_members[sub_id] = []
+            if contact_email and contact_email.strip():
+                self._subscription_emails[sub_id] = contact_email.strip().lower()
         return rec
+
+    def get_subscription_contact_email(self, subscription_id: str) -> Optional[str]:
+        with self._lock:
+            return self._subscription_emails.get(subscription_id)
+
+    def find_subscription_for_gateway(self, ref: Optional[str]) -> Optional[SubscriptionRecord]:
+        cleaned = (ref or "").strip()
+        if not cleaned:
+            return None
+        with self._lock:
+            exact = self._subscriptions.get(cleaned)
+            if exact is not None:
+                return exact
+            return next(
+                (
+                    s
+                    for s in self._subscriptions.values()
+                    if s.external_subscription_id and s.external_subscription_id == cleaned
+                ),
+                None,
+            )
+
+    def confirm_subscription_payment(
+        self,
+        subscription_ref: Optional[str],
+        *,
+        amount_paid_minor: int,
+        currency: str,
+        provider: str,
+        event_id: str,
+        invoice_id: Optional[str] = None,
+        external_subscription_id: Optional[str] = None,
+        confirmed_at: Optional[datetime] = None,
+    ) -> Tuple[Optional[SubscriptionRecord], str]:
+        """Atomically validates gateway payment confirmation and unlocks the subscription.
+
+        Returns (subscription_record_or_none, outcome) where outcome is one of:
+        - "confirmed" (newly unlocked)
+        - "already_confirmed" (idempotent duplicate)
+        - "not_found"
+        - "currency_mismatch" (kept locked)
+        - "amount_mismatch" (kept locked)
+        """
+        eval_now = confirmed_at or datetime.now(timezone.utc)
+        if eval_now.tzinfo is None:
+            eval_now = eval_now.replace(tzinfo=timezone.utc)
+        norm_cur = (currency or "").strip().upper()
+        cleaned_ref = (subscription_ref or "").strip()
+        if not cleaned_ref:
+            return None, "not_found"
+
+        with self._lock:
+            sub = self._subscriptions.get(cleaned_ref)
+            if sub is None:
+                sub = next(
+                    (
+                        s
+                        for s in self._subscriptions.values()
+                        if s.external_subscription_id and s.external_subscription_id == cleaned_ref
+                    ),
+                    None,
+                )
+            if sub is None:
+                return None, "not_found"
+
+            if sub.currency.upper() != norm_cur:
+                return sub, "currency_mismatch"
+
+            expected_minor = sub.total_with_tax_minor
+            if expected_minor > 0 and amount_paid_minor < expected_minor:
+                return sub, "amount_mismatch"
+            if amount_paid_minor <= 0 and expected_minor > 0:
+                return sub, "amount_mismatch"
+
+            if (
+                sub.payment_confirmed
+                and sub.status == SubscriptionStatus.ACTIVE
+                and sub.payment_confirmation_event_id == event_id
+            ):
+                return sub, "already_confirmed"
+
+            period_days = 365 if sub.billing_cycle == "annual" else 30
+            period_end = eval_now + timedelta(days=period_days)
+            updated = sub.model_copy(
+                update={
+                    "status": SubscriptionStatus.ACTIVE,
+                    "payment_confirmed": True,
+                    "payment_confirmed_at": eval_now,
+                    "payment_confirmation_event_id": event_id[:128] if event_id else None,
+                    "payment_confirmation_invoice_id": invoice_id[:128] if invoice_id else None,
+                    "payment_confirmation_provider": provider[:32] if provider else sub.provider,
+                    "external_subscription_id": (
+                        external_subscription_id[:128]
+                        if external_subscription_id
+                        else sub.external_subscription_id
+                    ),
+                    "payment_attempts": max(sub.payment_attempts, 1),
+                    "last_payment_attempt_at": eval_now,
+                    "last_payment_failure_reason": None,
+                    "auto_renew": True,
+                    "cancel_at_period_end": False,
+                    "canceled_at": None,
+                    "cancellation_reason": None,
+                    "current_period_start": eval_now,
+                    "current_period_end": period_end,
+                    "next_charge_at": period_end,
+                    "updated_at": eval_now,
+                }
+            )
+            self._subscriptions[sub.subscription_id] = updated
+            return updated, "confirmed"
+
+    def mark_confirmation_email_sent(
+        self, subscription_id: str, event_id: str, sent_at: Optional[datetime] = None
+    ) -> bool:
+        """Marks a confirmation email as sent idempotently per (subscription_id, event_id)."""
+        key = f"{subscription_id}:{event_id}"
+        now_dt = sent_at or datetime.now(timezone.utc)
+        with self._lock:
+            if key in self._notified_confirm_events:
+                return False
+            self._notified_confirm_events.add(key)
+            if len(self._notified_confirm_events) > 10_000:
+                self._notified_confirm_events = set(list(self._notified_confirm_events)[-5000:])
+            existing = self._subscriptions.get(subscription_id)
+            if existing is not None:
+                self._subscriptions[subscription_id] = existing.model_copy(
+                    update={"confirmation_email_sent_at": now_dt, "updated_at": now_dt}
+                )
+            return True
+
+    def has_sent_confirmation_email(self, subscription_id: str, event_id: str) -> bool:
+        with self._lock:
+            return f"{subscription_id}:{event_id}" in self._notified_confirm_events
 
     def update_subscription_status(
         self, subscription_id: str, status: SubscriptionStatus
@@ -207,7 +349,11 @@ class AdminOperationsStore:
                 return None
             if existing.status in (SubscriptionStatus.CANCELED, SubscriptionStatus.EXPIRED):
                 return existing
-            if existing.status in (SubscriptionStatus.TRIALING, SubscriptionStatus.PAST_DUE):
+            if existing.status in (
+                SubscriptionStatus.PENDING_PAYMENT,
+                SubscriptionStatus.TRIALING,
+                SubscriptionStatus.PAST_DUE,
+            ):
                 updated = existing.model_copy(
                     update={
                         "status": SubscriptionStatus.CANCELED,
@@ -333,6 +479,10 @@ class AdminOperationsStore:
                     self._subscriptions[sub.subscription_id] = current.model_copy(
                         update={
                             "status": SubscriptionStatus.ACTIVE,
+                            "payment_confirmed": True,
+                            "payment_confirmed_at": eval_now,
+                            "payment_confirmation_event_id": event_id[:128],
+                            "payment_confirmation_provider": current.provider,
                             "payment_attempts": attempt_num,
                             "last_payment_attempt_at": eval_now,
                             "last_payment_failure_reason": None,
@@ -423,6 +573,10 @@ class AdminOperationsStore:
         return sorted(items, key=lambda s: s.updated_at, reverse=True)
 
     def _is_sub_active_or_trialing_unlocked(self, sub: SubscriptionRecord) -> bool:
+        if not sub.payment_confirmed:
+            return False
+        if sub.status == SubscriptionStatus.PENDING_PAYMENT:
+            return False
         now = datetime.now(timezone.utc)
         if sub.status == SubscriptionStatus.ACTIVE:
             if sub.current_period_end is None:

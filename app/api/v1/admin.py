@@ -2,7 +2,6 @@
 
 import json
 import logging
-import re
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
@@ -22,14 +21,15 @@ from app.admin.models import (
     TaxQuoteRequest,
 )
 from app.admin.monitor import PerformanceMonitor, get_performance_monitor
+from app.admin.payment_confirmation import process_stripe_webhook_event
 from app.admin.store import AdminOperationsStore, get_admin_store
 from app.admin.tax import (
     TAX_DISCLAIMER,
     calculate_tax,
     get_country_tax_profile,
     list_country_tax_profiles,
-    resolve_country_for_webhook,
 )
+from app.admin.user_auth import CustomerAuthStore, get_customer_auth_store
 from app.api.v1.admin_auth import AdminActor, require_admin_permission
 from app.core.config import get_settings
 from app.core.rate_limiter import check_public_rate_limit
@@ -38,7 +38,6 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/admin", tags=["Admin Operations & Billing"])
 
 
-_STRIPE_ORG_SAFE_RE = re.compile(r"[^A-Za-z0-9._-]+")
 _MAX_STRIPE_WEBHOOK_BYTES = 1_048_576
 
 _require_overview_dep = require_admin_permission("overview")
@@ -232,12 +231,24 @@ async def update_subscription_status(
     alerts: AlertEngine = Depends(get_alert_engine),
 ) -> SubscriptionRecord:
     _set_no_store(response)
-    updated = store.update_subscription_status(subscription_id, req.status)
-    if updated is None:
+    existing = store.get_subscription(subscription_id)
+    if existing is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Subscription '{subscription_id}' not found",
         )
+    if (
+        req.status in (SubscriptionStatus.ACTIVE, SubscriptionStatus.TRIALING)
+        and not existing.payment_confirmed
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Cannot unlock subscription before payment is confirmed by the payment gateway."
+            ),
+        )
+    updated = store.update_subscription_status(subscription_id, req.status)
+    assert updated is not None
     store.record_audit(
         actor_user_id=user.user_id,
         actor_email=user.email,
@@ -331,6 +342,7 @@ async def stripe_billing_webhook(
     request: Request,
     store: AdminOperationsStore = Depends(get_admin_store),
     alerts: AlertEngine = Depends(get_alert_engine),
+    auth_store: CustomerAuthStore = Depends(get_customer_auth_store),
 ) -> Dict[str, Any]:
     """Fail-closed Stripe billing webhook verified by HMAC-SHA256 + timestamp replay guard."""
     settings = get_settings()
@@ -374,80 +386,13 @@ async def stripe_billing_webhook(
             detail="Webhook payload must be a JSON object.",
         )
 
-    event_id = str(event.get("id") or "")
-    event_type = str(event.get("type") or "")
-    obj = ((event.get("data") or {}).get("object")) if isinstance(event.get("data"), dict) else {}
-    if not isinstance(obj, dict):
-        obj = {}
-
-    if event_type in ("invoice.payment_succeeded", "invoice.payment_failed"):
-        raw_org_id = str(obj.get("customer") or "unknown-org")
-        sanitized_org = _STRIPE_ORG_SAFE_RE.sub("-", raw_org_id).strip("-")[:64]
-        safe_org_id = (
-            sanitized_org if (sanitized_org and sanitized_org[0].isalnum()) else "stripe-org"
-        )
-        raw_amount = (
-            obj.get("amount_paid") if event_type.endswith("succeeded") else obj.get("amount_due")
-        )
-        amount = (
-            int(raw_amount)
-            if isinstance(raw_amount, int) and not isinstance(raw_amount, bool) and raw_amount >= 0
-            else 0
-        )
-        currency = str(obj.get("currency") or "USD").upper()[:3]
-        if len(currency) != 3 or not currency.isalpha():
-            currency = "USD"
-        cust_addr = obj.get("customer_address")
-        country_hint = (
-            str(cust_addr.get("country") or "")
-            if isinstance(cust_addr, dict)
-            else str(obj.get("account_country") or "")
-        )
-        resolved_country = resolve_country_for_webhook(
-            country_hint or None, currency, settings.billing_seller_country
-        )
-        resolved_currency = get_country_tax_profile(resolved_country).currency
-        raw_tax = obj.get("tax")
-        tax_minor = (
-            int(raw_tax)
-            if isinstance(raw_tax, int) and not isinstance(raw_tax, bool) and raw_tax >= 0
-            else None
-        )
-        pay_status = (
-            PaymentStatus.SUCCEEDED if event_type.endswith("succeeded") else PaymentStatus.FAILED
-        )
-        req = PaymentCreateRequest(
-            subscription_id=str(obj.get("subscription") or "")[:64] or None,
-            org_id=safe_org_id,
-            country_code=resolved_country,
-            amount_cents=amount,
-            currency=resolved_currency,
-            tax_inclusive=True,
-            override_tax_amount_minor=tax_minor,
-            status=pay_status,
-            provider="stripe",
-            external_invoice_id=str(obj.get("id") or "")[:128] or None,
-            external_event_id=event_id[:128] or None,
-            masked_payment_method="Stripe Invoice",
-            failure_reason="Invoice payment failed" if pay_status == PaymentStatus.FAILED else None,
-        )
-        rec, created = store.record_payment(
-            req, seller_country_code=settings.billing_seller_country
-        )
-        if created:
-            store.record_audit(
-                actor_user_id="stripe-webhook",
-                actor_email="stripe@webhook.local",
-                action=f"stripe_{event_type.replace('.', '_')}",
-                target=(
-                    f"{rec.payment_id}:{rec.org_id}:{rec.status.value}:"
-                    f"{rec.country_code}:{rec.currency}:{rec.total_minor}"
-                ),
-            )
-            await alerts.evaluate_all(store=store)
-        return {"status": "processed" if created else "duplicate", "payment_id": rec.payment_id}
-
-    return {"status": "ignored", "event_type": event_type}
+    return await process_stripe_webhook_event(
+        event,
+        store=store,
+        alerts=alerts,
+        auth_store=auth_store,
+        settings=settings,
+    )
 
 
 @router.get(
