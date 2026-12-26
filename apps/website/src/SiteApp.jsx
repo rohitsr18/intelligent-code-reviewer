@@ -206,7 +206,7 @@ export default function SiteApp() {
       } else {
         pendingAccountRef.current = true;
         setAuthModalMode("login");
-        setAuthReason("Please sign in to access My Account & Software Downloads.");
+        setAuthReason("Please sign in to access My Account.");
         setAuthModalOpen(true);
       }
     };

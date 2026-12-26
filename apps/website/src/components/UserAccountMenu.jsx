@@ -153,7 +153,7 @@ export default function UserAccountMenu({
               <path d="M7.5 9.5L12 14l4.5-4.5" />
               <path d="M4 18.5h16" />
             </svg>
-            <span>My Account &amp; Software Downloads</span>
+            <span>My Account</span>
           </button>
 
           <div className="user-menu-divider" role="separator" />
