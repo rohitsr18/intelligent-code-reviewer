@@ -19,3 +19,8 @@ docker compose --env-file .env.selfhosted -f deploy/self-hosted/docker-compose.s
 - Container binds strictly to `127.0.0.1:8080` so TLS termination and identity enforcement stay behind your corporate IAP/API gateway.
 - Runs as non-root UID `10001` with `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges:true`, and strict CPU/memory caps.
 - Set `tier1_only: true` in API/bot calls for air-gapped deterministic reviews with zero external LLM traffic.
+
+## Country-Based Currency & Indicative Tax Handling
+- The Admin Operations Console (`/admin`) derives billing currency (ISO 4217, including zero-decimal currencies such as `JPY`, `KRW`, and `VND`) and indicative indirect taxes (`GST`, `VAT`, `JCT`, state-dependent `Sales Tax`, etc.) directly from the customer's ISO 3166-1 alpha-2 country code.
+- Set `BILLING_SELLER_COUNTRY` (default `US`) to control cross-border B2B reverse-charge eligibility and the default reporting currency.
+- *Disclaimer:* Built-in rates are indicative starting baselines using integer basis-point `Decimal` (`ROUND_HALF_UP`) math. Use an override rate % for jurisdiction-specific taxes (such as US state sales tax or Canadian provincial HST/PST/QST), and confirm statutory tax filing obligations with a qualified tax advisor or certified tax provider (e.g., Stripe Tax / Avalara).

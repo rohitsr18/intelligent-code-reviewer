@@ -19,9 +19,17 @@ from app.admin.models import (
     SubscriptionRecord,
     SubscriptionStatus,
     SubscriptionStatusUpdateRequest,
+    TaxQuoteRequest,
 )
 from app.admin.monitor import PerformanceMonitor, get_performance_monitor
 from app.admin.store import AdminOperationsStore, get_admin_store
+from app.admin.tax import (
+    TAX_DISCLAIMER,
+    calculate_tax,
+    get_country_tax_profile,
+    list_country_tax_profiles,
+    resolve_country_for_webhook,
+)
 from app.auth.models import AuthenticatedUser, Role
 from app.auth.rbac import require_role
 from app.core.config import get_settings
@@ -62,6 +70,12 @@ async def get_admin_overview(
 ) -> Dict[str, Any]:
     _set_no_store(response)
     settings = get_settings()
+    seller_country = settings.billing_seller_country.strip().upper()
+    try:
+        default_currency = get_country_tax_profile(seller_country).currency
+    except ValueError:
+        seller_country = "US"
+        default_currency = "USD"
     breakers = _circuit_breakers_from_request(request)
     all_alerts = await alerts.evaluate_all(
         monitor=monitor,
@@ -76,12 +90,14 @@ async def get_admin_overview(
     return {
         "admin_email": user.email,
         "performance": monitor.snapshot(window_seconds=window_seconds),
-        "billing": store.billing_summary(),
+        "billing": store.billing_summary(default_currency=default_currency),
         "circuit_breakers": breakers or {},
         "active_alerts": active_alerts,
         "alerts_total": len(all_alerts),
         "recent_audit": [a.model_dump(mode="json") for a in store.list_audit_logs(limit=20)],
         "config": {
+            "seller_country": seller_country,
+            "default_currency": default_currency,
             "payments_enabled": settings.payments_enabled,
             "webhook_configured": bool(
                 settings.admin_alert_webhook_url
@@ -92,6 +108,41 @@ async def get_admin_overview(
             "p95_latency_threshold_ms": settings.admin_alert_p95_latency_ms,
         },
     }
+
+
+@router.get("/tax-profiles", dependencies=[Depends(check_api_rate_limit)])
+async def get_tax_profiles(
+    response: Response,
+    user: AuthenticatedUser = Depends(require_role(Role.ADMIN)),
+) -> Dict[str, Any]:
+    del user
+    _set_no_store(response)
+    settings = get_settings()
+    seller_country = settings.billing_seller_country.strip().upper()
+    return {
+        "seller_country": seller_country,
+        "profiles": list_country_tax_profiles(),
+        "disclaimer": TAX_DISCLAIMER,
+    }
+
+
+@router.post("/tax-quote", dependencies=[Depends(check_api_rate_limit)])
+async def quote_tax(
+    req: TaxQuoteRequest,
+    response: Response,
+    user: AuthenticatedUser = Depends(require_role(Role.ADMIN)),
+) -> Dict[str, Any]:
+    del user
+    _set_no_store(response)
+    settings = get_settings()
+    return calculate_tax(
+        subtotal_minor=req.subtotal_minor,
+        country_code=req.country_code,
+        seller_country_code=settings.billing_seller_country,
+        customer_tax_id=req.customer_tax_id,
+        is_b2b=req.is_b2b,
+        tax_rate_override_bps=req.tax_rate_override_bps,
+    )
 
 
 @router.get("/performance", dependencies=[Depends(check_api_rate_limit)])
@@ -136,12 +187,16 @@ async def create_subscription(
     alerts: AlertEngine = Depends(get_alert_engine),
 ) -> SubscriptionRecord:
     _set_no_store(response)
-    rec = store.create_subscription(req)
+    seller_country = get_settings().billing_seller_country
+    rec = store.create_subscription(req, seller_country_code=seller_country)
     store.record_audit(
         actor_user_id=user.user_id,
         actor_email=user.email,
         action="subscription_created",
-        target=f"{rec.subscription_id}:{rec.org_id}:{rec.plan_tier}",
+        target=(
+            f"{rec.subscription_id}:{rec.org_id}:{rec.plan_tier}:"
+            f"{rec.country_code}:{rec.currency}:{rec.total_with_tax_minor}"
+        ),
     )
     logger.info(
         "AUDIT admin_subscription_created actor=%s sub=%s", user.user_id, rec.subscription_id
@@ -211,13 +266,17 @@ async def record_payment(
     alerts: AlertEngine = Depends(get_alert_engine),
 ) -> PaymentRecord:
     _set_no_store(response)
-    rec, created = store.record_payment(req)
+    seller_country = get_settings().billing_seller_country
+    rec, created = store.record_payment(req, seller_country_code=seller_country)
     if created:
         store.record_audit(
             actor_user_id=user.user_id,
             actor_email=user.email,
             action="payment_recorded",
-            target=f"{rec.payment_id}:{rec.org_id}:{rec.status.value}",
+            target=(
+                f"{rec.payment_id}:{rec.org_id}:{rec.status.value}:"
+                f"{rec.country_code}:{rec.currency}:{rec.total_minor}"
+            ),
         )
         await alerts.evaluate_all(store=store)
     else:
@@ -296,14 +355,33 @@ async def stripe_billing_webhook(
         currency = str(obj.get("currency") or "USD").upper()[:3]
         if len(currency) != 3 or not currency.isalpha():
             currency = "USD"
+        cust_addr = obj.get("customer_address")
+        country_hint = (
+            str(cust_addr.get("country") or "")
+            if isinstance(cust_addr, dict)
+            else str(obj.get("account_country") or "")
+        )
+        resolved_country = resolve_country_for_webhook(
+            country_hint or None, currency, settings.billing_seller_country
+        )
+        resolved_currency = get_country_tax_profile(resolved_country).currency
+        raw_tax = obj.get("tax")
+        tax_minor = (
+            int(raw_tax)
+            if isinstance(raw_tax, int) and not isinstance(raw_tax, bool) and raw_tax >= 0
+            else None
+        )
         pay_status = (
             PaymentStatus.SUCCEEDED if event_type.endswith("succeeded") else PaymentStatus.FAILED
         )
         req = PaymentCreateRequest(
             subscription_id=str(obj.get("subscription") or "")[:64] or None,
             org_id=safe_org_id,
+            country_code=resolved_country,
             amount_cents=amount,
-            currency=currency,
+            currency=resolved_currency,
+            tax_inclusive=True,
+            override_tax_amount_minor=tax_minor,
             status=pay_status,
             provider="stripe",
             external_invoice_id=str(obj.get("id") or "")[:128] or None,
@@ -311,13 +389,18 @@ async def stripe_billing_webhook(
             masked_payment_method="Stripe Invoice",
             failure_reason="Invoice payment failed" if pay_status == PaymentStatus.FAILED else None,
         )
-        rec, created = store.record_payment(req)
+        rec, created = store.record_payment(
+            req, seller_country_code=settings.billing_seller_country
+        )
         if created:
             store.record_audit(
                 actor_user_id="stripe-webhook",
                 actor_email="stripe@webhook.local",
                 action=f"stripe_{event_type.replace('.', '_')}",
-                target=f"{rec.payment_id}:{rec.org_id}:{rec.status.value}",
+                target=(
+                    f"{rec.payment_id}:{rec.org_id}:{rec.status.value}:"
+                    f"{rec.country_code}:{rec.currency}:{rec.total_minor}"
+                ),
             )
             await alerts.evaluate_all(store=store)
         return {"status": "processed" if created else "duplicate", "payment_id": rec.payment_id}
