@@ -15,7 +15,13 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Res
 from pydantic import BaseModel, Field
 
 from app.admin.alerts import verify_stripe_signature
-from app.admin.catalog import PLATFORM_CATALOG, build_public_catalog, build_public_quote
+from app.admin.catalog import (
+    PLATFORM_CATALOG,
+    build_public_catalog,
+    build_public_quote,
+    parse_regional_pricing_overrides,
+)
+from app.admin.geo import resolve_internal_geo
 from app.admin.models import (
     AdminAuditEntry,
     PaymentCreateRequest,
@@ -82,19 +88,39 @@ def create_app(*, store: Optional[AdminOperationsStore] = None) -> FastAPI:
         dependencies=[Depends(verify_internal_request)],
     )
     async def internal_catalog(
-        country: str = Query(default="US", min_length=2, max_length=2),
+        request: Request,
+        country: Optional[str] = Query(default=None, min_length=2, max_length=2),
     ) -> Dict[str, Any]:
+        settings = get_settings()
+        geo = resolve_internal_geo(
+            request.headers,
+            trust_geo_headers=settings.trust_geo_headers,
+            default_country=settings.default_geo_country,
+        )
+        overrides = parse_regional_pricing_overrides(settings.regional_pricing_overrides_json)
         return build_public_catalog(
-            country_code=country,
-            payments_enabled=get_settings().payments_enabled,
+            country_code=country or geo.country_code,
+            payments_enabled=settings.payments_enabled,
+            detected_country_code=geo.country_code,
+            geo_source=geo.source,
+            geo_detected=geo.detected,
+            geo_price_protection_mode=settings.geo_price_protection_mode,
+            regional_overrides=overrides,
         )
 
     @billing_app.post(
         "/internal/v1/quote",
         dependencies=[Depends(verify_internal_request)],
     )
-    async def internal_quote(req: PublicQuoteRequest) -> Dict[str, Any]:
+    async def internal_quote(req: PublicQuoteRequest, request: Request) -> Dict[str, Any]:
+        settings = get_settings()
         seller, _ = _seller_country_and_currency()
+        geo = resolve_internal_geo(
+            request.headers,
+            trust_geo_headers=settings.trust_geo_headers,
+            default_country=settings.default_geo_country,
+        )
+        overrides = parse_regional_pricing_overrides(settings.regional_pricing_overrides_json)
         return build_public_quote(
             plan_tier=req.plan_tier,
             country_code=req.country_code,
@@ -104,6 +130,11 @@ def create_app(*, store: Optional[AdminOperationsStore] = None) -> FastAPI:
             seller_country_code=seller,
             customer_tax_id=req.customer_tax_id,
             is_b2b=req.is_b2b,
+            detected_country_code=geo.country_code,
+            geo_source=geo.source,
+            geo_detected=geo.detected,
+            geo_price_protection_mode=settings.geo_price_protection_mode,
+            regional_overrides=overrides,
         )
 
     @billing_app.post(
@@ -113,6 +144,7 @@ def create_app(*, store: Optional[AdminOperationsStore] = None) -> FastAPI:
     )
     async def internal_subscribe(
         req: PublicSubscribeRequest,
+        request: Request,
         response: Response,
         idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
         owner_user_id: Optional[str] = Header(default=None, alias="X-Customer-User-Id"),
@@ -130,6 +162,12 @@ def create_app(*, store: Optional[AdminOperationsStore] = None) -> FastAPI:
 
         settings = get_settings()
         seller, _ = _seller_country_and_currency()
+        geo = resolve_internal_geo(
+            request.headers,
+            trust_geo_headers=settings.trust_geo_headers,
+            default_country=settings.default_geo_country,
+        )
+        overrides = parse_regional_pricing_overrides(settings.regional_pricing_overrides_json)
         quote = build_public_quote(
             plan_tier=req.plan_tier,
             country_code=req.country_code,
@@ -139,12 +177,38 @@ def create_app(*, store: Optional[AdminOperationsStore] = None) -> FastAPI:
             seller_country_code=seller,
             customer_tax_id=req.customer_tax_id,
             is_b2b=req.is_b2b,
+            detected_country_code=geo.country_code,
+            geo_source=geo.source,
+            geo_detected=geo.detected,
+            geo_price_protection_mode=settings.geo_price_protection_mode,
+            regional_overrides=overrides,
         )
+        masked_email = _mask_email(req.contact_email)
+        if (
+            settings.geo_price_protection_mode == "strict_match"
+            and geo.detected
+            and quote["geo_mismatch"]
+        ):
+            ops_store.record_audit(
+                actor_user_id=owner_user_id or "public-site",
+                actor_email=masked_email,
+                action="website_geo_mismatch_blocked",
+                target=(
+                    f"{req.org_id}:{req.plan_tier}:geo={geo.country_code}:"
+                    f"billing={quote['country_code']}:floor={quote['price_floor_applied']}"
+                ),
+            )
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=(
+                    f"Selected billing country ({quote['country_code']}) does not match your "
+                    f"detected location ({geo.country_code})."
+                ),
+            )
         is_free = quote["subtotal_minor"] == 0
         sub_status = SubscriptionStatus.ACTIVE if is_free else SubscriptionStatus.TRIALING
         pay_status = PaymentStatus.SUCCEEDED if is_free else PaymentStatus.PENDING
         provider = "stripe" if (settings.payments_enabled and not is_free) else "manual"
-        masked_email = _mask_email(req.contact_email)
         period_days = 365 if req.billing_cycle == "annual" else 30
         payment_label = req.masked_payment_method or (
             "Free BYOK Tier"
@@ -204,7 +268,8 @@ def create_app(*, store: Optional[AdminOperationsStore] = None) -> FastAPI:
             target=(
                 f"{sub_rec.subscription_id}:{req.org_id}:{req.plan_tier}:{req.platform}:"
                 f"{quote['billing_cycle']}:{quote['country_code']}:{quote['currency']}:"
-                f"{quote['total_minor']}"
+                f"{quote['total_minor']}:geo={quote['detected_country_code']}:"
+                f"pricing={quote['pricing_country_code']}:floor={quote['price_floor_applied']}"
             ),
         )
         platform_meta = PLATFORM_CATALOG[req.platform]
@@ -231,6 +296,14 @@ def create_app(*, store: Optional[AdminOperationsStore] = None) -> FastAPI:
             "billing_cycle": quote["billing_cycle"],
             "seats": quote["seats"],
             "country_code": quote["country_code"],
+            "billing_country_code": quote["billing_country_code"],
+            "detected_country_code": quote["detected_country_code"],
+            "geo_source": quote["geo_source"],
+            "geo_detected": quote["geo_detected"],
+            "pricing_country_code": quote["pricing_country_code"],
+            "price_floor_applied": quote["price_floor_applied"],
+            "geo_mismatch": quote["geo_mismatch"],
+            "geo_price_note": quote["geo_price_note"],
             "currency": quote["currency"],
             "minor_unit_exponent": quote["minor_unit_exponent"],
             "subtotal_minor": quote["subtotal_minor"],
@@ -243,6 +316,7 @@ def create_app(*, store: Optional[AdminOperationsStore] = None) -> FastAPI:
             "launch_command": platform_meta["launch_command"],
             "tax_disclaimer": quote["tax_disclaimer"],
             "fx_disclaimer": quote["fx_disclaimer"],
+            "geo_disclaimer": quote["geo_disclaimer"],
         }
         if safe_idem:
             with _idem_lock:

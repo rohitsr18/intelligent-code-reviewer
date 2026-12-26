@@ -4,11 +4,20 @@ All checkout quotes and subscriptions MUST compute amounts from this module on t
 client-side payloads can never tamper with plan pricing, discounts, or tax rates.
 """
 
+import json
+import logging
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
+from app.admin.geo import GEO_DISCLAIMER
 from app.admin.tax import COUNTRY_TAX_PROFILES, calculate_tax, get_country_tax_profile
 from app.core.pricing import PLAN_CATALOG
+
+logger = logging.getLogger(__name__)
+
+# Optional per-country USD-cent baseline overrides (e.g., PPP regional pricing).
+# Leave empty for FX parity; configure via REGIONAL_PRICING_OVERRIDES_JSON in deployment.
+REGIONAL_PRICE_USD_CENTS: Dict[str, Dict[str, int]] = {}
 
 # Base monthly price per seat (in USD cents) — predictable flat billing with zero per-review fees
 PLAN_BASE_PRICE_USD_CENTS: Dict[str, int] = {
@@ -230,20 +239,111 @@ FEATURE_PILLARS: List[Dict[str, Any]] = [
 ]
 
 
-def compute_unit_price_minor(plan_tier: str, country_code: str) -> int:
-    """Converts USD baseline monthly unit price into the country's ISO 4217 minor unit."""
+def parse_regional_pricing_overrides(raw_json: Optional[str]) -> Dict[str, Dict[str, int]]:
+    """Safely parses REGIONAL_PRICING_OVERRIDES_JSON into {COUNTRY: {plan_tier: usd_cents}}."""
+    if not raw_json or not raw_json.strip():
+        return {}
+    try:
+        parsed = json.loads(raw_json)
+    except json.JSONDecodeError:
+        logger.warning("Invalid REGIONAL_PRICING_OVERRIDES_JSON; ignoring overrides.")
+        return {}
+    if not isinstance(parsed, dict):
+        logger.warning("REGIONAL_PRICING_OVERRIDES_JSON must be a JSON object; ignoring.")
+        return {}
+    cleaned: Dict[str, Dict[str, int]] = {}
+    for raw_cc, plans in parsed.items():
+        if not isinstance(raw_cc, str) or not isinstance(plans, dict):
+            continue
+        cc = raw_cc.strip().upper()
+        if cc not in COUNTRY_TAX_PROFILES:
+            continue
+        plan_map: Dict[str, int] = {}
+        for tier, raw_cents in plans.items():
+            if tier not in PLAN_BASE_PRICE_USD_CENTS:
+                continue
+            if (
+                isinstance(raw_cents, int)
+                and not isinstance(raw_cents, bool)
+                and 0 <= raw_cents <= 100_000_000
+            ):
+                plan_map[tier] = raw_cents
+        if plan_map:
+            cleaned[cc] = plan_map
+    return cleaned
+
+
+def compute_usd_baseline_cents(
+    plan_tier: str,
+    country_code: str,
+    *,
+    regional_overrides: Optional[Dict[str, Dict[str, int]]] = None,
+) -> int:
+    """Returns the authoritative USD-cent monthly baseline for a plan in a country."""
     if plan_tier not in PLAN_BASE_PRICE_USD_CENTS:
         raise ValueError(f"Unsupported plan_tier '{plan_tier}'.")
-    base_usd_cents = PLAN_BASE_PRICE_USD_CENTS[plan_tier]
-    if base_usd_cents == 0:
+    norm_cc = (country_code or "US").strip().upper()
+    if regional_overrides and norm_cc in regional_overrides:
+        override = regional_overrides[norm_cc].get(plan_tier)
+        if override is not None:
+            return override
+    if norm_cc in REGIONAL_PRICE_USD_CENTS:
+        override = REGIONAL_PRICE_USD_CENTS[norm_cc].get(plan_tier)
+        if override is not None:
+            return override
+    return PLAN_BASE_PRICE_USD_CENTS[plan_tier]
+
+
+def convert_usd_cents_to_local_minor(usd_cents: int, country_code: str) -> int:
+    """Converts a USD-cent amount into the target country's ISO 4217 minor unit."""
+    if usd_cents == 0:
         return 0
     profile = get_country_tax_profile(country_code)
     fx = Decimal(FX_RATES_FROM_USD.get(profile.currency, "1.00"))
-    usd_major = Decimal(base_usd_cents) / Decimal(100)
+    usd_major = Decimal(usd_cents) / Decimal(100)
     local_major = usd_major * fx
-    # Round whole-unit display nicely for zero-decimal currencies, nearest minor unit otherwise
     factor = Decimal(10) ** profile.minor_unit_exponent
     return int((local_major * factor).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+
+def resolve_unit_price_with_geo_floor(
+    plan_tier: str,
+    billing_country_code: str,
+    *,
+    detected_country_code: Optional[str] = None,
+    geo_detected: bool = False,
+    regional_overrides: Optional[Dict[str, Dict[str, int]]] = None,
+) -> Tuple[int, str, bool, bool]:
+    """Prevents regional price bypass by charging max(billing_country, detected_geo_country).
+
+    Returns (unit_monthly_minor, pricing_country_code, price_floor_applied, geo_mismatch).
+    """
+    billing_cc = (billing_country_code or "US").strip().upper()
+    billing_usd = compute_usd_baseline_cents(
+        plan_tier, billing_cc, regional_overrides=regional_overrides
+    )
+    if not geo_detected or not detected_country_code:
+        return (convert_usd_cents_to_local_minor(billing_usd, billing_cc), billing_cc, False, False)
+
+    det_cc = detected_country_code.strip().upper()
+    mismatch = det_cc != billing_cc
+    det_usd = compute_usd_baseline_cents(plan_tier, det_cc, regional_overrides=regional_overrides)
+    if mismatch and det_usd > billing_usd:
+        return (convert_usd_cents_to_local_minor(det_usd, billing_cc), det_cc, True, True)
+    return (convert_usd_cents_to_local_minor(billing_usd, billing_cc), billing_cc, False, mismatch)
+
+
+def compute_unit_price_minor(
+    plan_tier: str,
+    country_code: str,
+    *,
+    regional_overrides: Optional[Dict[str, Dict[str, int]]] = None,
+) -> int:
+    """Converts USD baseline monthly unit price into the country's ISO 4217 minor unit."""
+    usd_cents = compute_usd_baseline_cents(
+        plan_tier, country_code, regional_overrides=regional_overrides
+    )
+    return convert_usd_cents_to_local_minor(usd_cents, country_code)
 
 
 def build_public_quote(
@@ -252,12 +352,17 @@ def build_public_quote(
     country_code: str,
     seats: int,
     billing_cycle: str = "monthly",
-    platform: str = "macos",
+    platform: str = "both",
     seller_country_code: str = "US",
     customer_tax_id: Optional[str] = None,
     is_b2b: bool = False,
+    detected_country_code: Optional[str] = None,
+    geo_source: str = "fallback_default",
+    geo_detected: bool = False,
+    geo_price_protection_mode: str = "highest_of_geo_and_billing",
+    regional_overrides: Optional[Dict[str, Dict[str, int]]] = None,
 ) -> Dict[str, Any]:
-    """Computes an authoritative server-side plan + tax quote for the public website."""
+    """Computes an authoritative server-side plan + anti-arbitrage floor + checkout tax quote."""
     if plan_tier not in PLAN_CATALOG:
         raise ValueError(f"Unsupported plan_tier '{plan_tier}'.")
     cycle = billing_cycle.strip().lower()
@@ -267,9 +372,25 @@ def build_public_quote(
     if plat not in PLATFORM_CATALOG:
         raise ValueError("platform must be 'macos', 'windows', or 'both'.")
 
+    billing_cc = (country_code or "US").strip().upper()
+    det_cc = (
+        detected_country_code.strip().upper()
+        if (detected_country_code and detected_country_code.strip().upper() in COUNTRY_TAX_PROFILES)
+        else billing_cc
+    )
+    det_profile = get_country_tax_profile(det_cc)
+
     min_seats = PLAN_MIN_SEATS[plan_tier]
     safe_seats = max(min_seats, min(int(seats), 100_000))
-    unit_monthly_minor = compute_unit_price_minor(plan_tier, country_code)
+    unit_monthly_minor, pricing_cc, price_floor_applied, geo_mismatch = (
+        resolve_unit_price_with_geo_floor(
+            plan_tier,
+            billing_cc,
+            detected_country_code=det_cc,
+            geo_detected=geo_detected,
+            regional_overrides=regional_overrides,
+        )
+    )
 
     if cycle == "annual":
         gross_minor = unit_monthly_minor * safe_seats * 12
@@ -281,13 +402,28 @@ def build_public_quote(
         discount_minor = 0
         subtotal_minor = gross_minor
 
+    # Tax is ALWAYS calculated using the user's selected billing country at checkout.
     tax = calculate_tax(
         subtotal_minor=subtotal_minor,
-        country_code=country_code,
+        country_code=billing_cc,
         seller_country_code=seller_country_code,
         customer_tax_id=customer_tax_id,
         is_b2b=is_b2b,
     )
+    if price_floor_applied:
+        geo_price_note = (
+            f"Location detected as {det_profile.country_name} ({det_cc}). "
+            f"To prevent regional price bypass, plan pricing uses the higher {pricing_cc} baseline, "
+            f"while {tax['tax_name']} is calculated for your selected billing country ({billing_cc})."
+        )
+    elif geo_mismatch:
+        geo_price_note = (
+            f"Location detected as {det_profile.country_name} ({det_cc}). "
+            f"{tax['tax_name']} is calculated for your selected billing country ({billing_cc})."
+        )
+    else:
+        geo_price_note = ""
+
     return {
         "plan_tier": plan_tier,
         "plan_name": PLAN_CATALOG[plan_tier]["name"],
@@ -303,6 +439,16 @@ def build_public_quote(
         "subtotal_minor": tax["subtotal_minor"],
         "country_code": tax["country_code"],
         "country_name": tax["country_name"],
+        "billing_country_code": tax["country_code"],
+        "detected_country_code": det_cc,
+        "detected_country_name": det_profile.country_name,
+        "geo_source": geo_source,
+        "geo_detected": geo_detected,
+        "pricing_country_code": pricing_cc,
+        "price_floor_applied": price_floor_applied,
+        "geo_mismatch": geo_mismatch,
+        "geo_price_protection_mode": geo_price_protection_mode,
+        "geo_price_note": geo_price_note,
         "currency": tax["currency"],
         "minor_unit_exponent": tax["minor_unit_exponent"],
         "tax_name": tax["tax_name"],
@@ -314,18 +460,46 @@ def build_public_quote(
         "tax_note": tax["tax_note"],
         "tax_disclaimer": tax["disclaimer"],
         "fx_disclaimer": FX_DISCLAIMER,
+        "geo_disclaimer": GEO_DISCLAIMER,
     }
 
 
-def build_public_catalog(*, country_code: str, payments_enabled: bool) -> Dict[str, Any]:
+def build_public_catalog(
+    *,
+    country_code: str,
+    payments_enabled: bool,
+    detected_country_code: Optional[str] = None,
+    geo_source: str = "fallback_default",
+    geo_detected: bool = False,
+    geo_price_protection_mode: str = "highest_of_geo_and_billing",
+    regional_overrides: Optional[Dict[str, Dict[str, int]]] = None,
+) -> Dict[str, Any]:
     norm_cc = (country_code or "US").strip().upper()
     if norm_cc not in COUNTRY_TAX_PROFILES:
         norm_cc = "US"
     profile = get_country_tax_profile(norm_cc)
 
+    det_cc = (
+        detected_country_code.strip().upper()
+        if (detected_country_code and detected_country_code.strip().upper() in COUNTRY_TAX_PROFILES)
+        else norm_cc
+    )
+    det_profile = get_country_tax_profile(det_cc)
+    any_floor_applied = False
+    pricing_country = norm_cc
+
     plans_out: List[Dict[str, Any]] = []
     for tier_id, meta in PLAN_CATALOG.items():
-        unit_minor = compute_unit_price_minor(tier_id, norm_cc)
+        unit_minor, plan_pricing_cc, floored, _ = resolve_unit_price_with_geo_floor(
+            tier_id,
+            norm_cc,
+            detected_country_code=det_cc,
+            geo_detected=geo_detected,
+            regional_overrides=regional_overrides,
+        )
+        if floored:
+            any_floor_applied = True
+            pricing_country = plan_pricing_cc
         plans_out.append(
             {
                 "id": tier_id,
@@ -333,6 +507,8 @@ def build_public_catalog(*, country_code: str, payments_enabled: bool) -> Dict[s
                 "billing_model": meta["billing_model"],
                 "min_seats": PLAN_MIN_SEATS[tier_id],
                 "unit_monthly_minor": unit_minor,
+                "pricing_country_code": plan_pricing_cc,
+                "price_floor_applied": floored,
                 "annual_discount_pct": round(ANNUAL_DISCOUNT_BPS / 100.0, 2),
                 "currency": profile.currency,
                 "minor_unit_exponent": profile.minor_unit_exponent,
@@ -349,6 +525,17 @@ def build_public_catalog(*, country_code: str, payments_enabled: bool) -> Dict[s
     ]
     return {
         "active_country": profile.to_dict(),
+        "detected_country": {
+            "country_code": det_profile.country_code,
+            "country_name": det_profile.country_name,
+            "currency": det_profile.currency,
+            "source": geo_source,
+            "detected": geo_detected,
+        },
+        "pricing_country_code": pricing_country,
+        "price_floor_applied": any_floor_applied,
+        "geo_mismatch": bool(geo_detected and det_cc != norm_cc),
+        "geo_price_protection_mode": geo_price_protection_mode,
         "countries": countries,
         "plans": plans_out,
         "platforms": list(PLATFORM_CATALOG.values()),
@@ -358,4 +545,5 @@ def build_public_catalog(*, country_code: str, payments_enabled: bool) -> Dict[s
             "stripe_hosted_pending" if payments_enabled else "manual_enterprise_invoice"
         ),
         "fx_disclaimer": FX_DISCLAIMER,
+        "geo_disclaimer": GEO_DISCLAIMER,
     }

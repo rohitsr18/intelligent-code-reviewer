@@ -12,6 +12,11 @@ from fastapi.responses import FileResponse, JSONResponse
 from starlette.staticfiles import StaticFiles
 
 from app.admin.downloads import build_platform_package
+from app.admin.geo import (
+    INTERNAL_GEO_COUNTRY_HEADER,
+    INTERNAL_GEO_SOURCE_HEADER,
+    detect_geo_country,
+)
 from app.admin.user_auth import (
     USER_SESSION_COOKIE,
     CustomerAuthError,
@@ -23,6 +28,7 @@ from app.admin.user_auth import (
     get_customer_auth_store,
 )
 from app.api.v1.public_site import (
+    _VARY_GEO_HEADER,
     PublicQuoteRequest,
     PublicSubscribeRequest,
     _extract_bearer,
@@ -114,28 +120,61 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
             content={"detail": "Website bundle not found"},
         )
 
+    def _geo_headers(request: Request) -> tuple:
+        settings = get_settings()
+        geo = detect_geo_country(
+            request.headers,
+            trust_geo_headers=settings.trust_geo_headers,
+            default_country=settings.default_geo_country,
+        )
+        return geo, {
+            INTERNAL_GEO_COUNTRY_HEADER: geo.country_code,
+            INTERNAL_GEO_SOURCE_HEADER: geo.source,
+        }
+
+    @site_app.get("/api/v1/public/geo", dependencies=[Depends(check_api_rate_limit)])
+    async def public_geo(request: Request, response: Response) -> Dict[str, Any]:
+        response.headers["Cache-Control"] = "no-store"
+        geo, _ = _geo_headers(request)
+        return geo.to_dict(price_protection_mode=get_settings().geo_price_protection_mode)
+
     @site_app.get("/api/v1/public/catalog", dependencies=[Depends(check_api_rate_limit)])
     async def public_catalog(
+        request: Request,
         response: Response,
-        country: str = Query(default="US", min_length=2, max_length=2),
+        country: Optional[str] = Query(default=None, min_length=2, max_length=2),
     ) -> Dict[str, Any]:
         client = _require_client(reg, "billing-tax")
+        geo, g_headers = _geo_headers(request)
+        display_country = country if country else geo.country_code
         try:
-            upstream = await client.get_json("/internal/v1/catalog", params={"country": country})
+            upstream = await client.get_json(
+                "/internal/v1/catalog",
+                params={"country": display_country},
+                headers=g_headers,
+            )
         except (CircuitOpenError, ServiceTimeoutError, ServiceCallError) as exc:
             raise HTTPException(
                 status_code=getattr(exc, "status_code", 503), detail=str(exc)
             ) from exc
         if upstream.status_code != 200:
             raise HTTPException(status_code=upstream.status_code, detail=upstream.text)
-        response.headers["Cache-Control"] = "public, max-age=60"
+        response.headers["Cache-Control"] = "private, max-age=60"
+        response.headers["Vary"] = _VARY_GEO_HEADER
         return upstream.json()
 
     @site_app.post("/api/v1/public/quote", dependencies=[Depends(check_api_rate_limit)])
-    async def public_quote(req: PublicQuoteRequest, response: Response) -> Dict[str, Any]:
+    async def public_quote(
+        req: PublicQuoteRequest, request: Request, response: Response
+    ) -> Dict[str, Any]:
         client = _require_client(reg, "billing-tax")
+        _, g_headers = _geo_headers(request)
         try:
-            upstream = await client.post_json("/internal/v1/quote", req.model_dump(mode="json"))
+            upstream = await client.post_json(
+                "/internal/v1/quote",
+                req.model_dump(mode="json"),
+                headers=g_headers,
+            )
         except (CircuitOpenError, ServiceTimeoutError, ServiceCallError) as exc:
             raise HTTPException(
                 status_code=getattr(exc, "status_code", 503), detail=str(exc)
@@ -227,12 +266,14 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
     )
     async def public_subscribe(
         req: PublicSubscribeRequest,
+        request: Request,
         response: Response,
         idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
         user: CustomerPublic = Depends(require_customer_user),
     ) -> Dict[str, Any]:
         billing = _require_client(reg, "billing-tax")
-        fwd_headers: Dict[str, str] = {"X-Customer-User-Id": user.user_id}
+        _, g_headers = _geo_headers(request)
+        fwd_headers: Dict[str, str] = {"X-Customer-User-Id": user.user_id, **g_headers}
         if idempotency_key:
             fwd_headers["Idempotency-Key"] = idempotency_key
         try:

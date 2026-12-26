@@ -16,6 +16,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.staticfiles import StaticFiles
 
+from app.admin.geo import (
+    INTERNAL_GEO_COUNTRY_HEADER,
+    INTERNAL_GEO_SOURCE_HEADER,
+    TRUSTED_EDGE_GEO_HEADERS,
+)
 from app.auth.iap import get_current_user
 from app.auth.models import AuthenticatedUser
 from app.core.config import get_settings
@@ -96,6 +101,7 @@ _PASSTHROUGH_RESP_HEADERS = (
     "set-cookie",
     "content-disposition",
     "x-content-sha256",
+    "vary",
 )
 _FORBIDDEN_INCOMING_HEADERS = frozenset(
     {
@@ -104,6 +110,8 @@ _FORBIDDEN_INCOMING_HEADERS = frozenset(
         ACTOR_ROLE_HEADER.lower(),
         ACTOR_HD_HEADER.lower(),
         INTERNAL_TOKEN_HEADER.lower(),
+        INTERNAL_GEO_COUNTRY_HEADER.lower(),
+        INTERNAL_GEO_SOURCE_HEADER.lower(),
     }
 )
 
@@ -149,6 +157,11 @@ def _extract_safe_forward_headers(request: Request) -> Dict[str, str]:
         val = request.headers.get(key)
         if val is not None:
             out[key] = val
+    if get_settings().trust_geo_headers:
+        for geo_hdr in TRUSTED_EDGE_GEO_HEADERS:
+            val = request.headers.get(geo_hdr)
+            if val is not None:
+                out[geo_hdr] = val
     return out
 
 
