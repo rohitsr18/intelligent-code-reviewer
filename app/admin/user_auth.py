@@ -31,6 +31,7 @@ from app.admin.auth import (
     verify_password,
 )
 from app.admin.models import _reject_raw_pan
+from app.admin.oauth import PROVIDER_LABELS, OAuthIdentity
 from app.core.config import get_settings
 
 USER_SESSION_COOKIE = "cs_user_session"
@@ -38,9 +39,10 @@ USER_CSRF_HEADER = "X-User-CSRF"
 
 
 class CustomerAuthError(Exception):
-    def __init__(self, status_code: int, message: str) -> None:
+    def __init__(self, status_code: int, message: str, *, code: str = "") -> None:
         self.status_code = status_code
         self.message = message
+        self.code = code
         super().__init__(message)
 
 
@@ -48,7 +50,9 @@ class CustomerPublic(BaseModel):
     user_id: str
     display_name: str
     email: Optional[str] = None
+    email_verified: bool = False
     phone_masked: Optional[str] = None
+    auth_providers: List[str] = Field(default_factory=list)
     created_at: datetime
     last_login_at: Optional[datetime] = None
 
@@ -105,24 +109,34 @@ class _CustomerRecord:
         display_name: str,
         email: Optional[str],
         phone: Optional[str],
-        password_hash: str,
+        password_hash: Optional[str],
+        email_verified: bool = False,
+        linked_providers: Optional[Dict[str, str]] = None,
     ) -> None:
         self.user_id = user_id
         self.display_name = display_name
         self.email = email
         self.phone = phone
         self.password_hash = password_hash
+        self.email_verified = email_verified
+        self.linked_providers: Dict[str, str] = dict(linked_providers or {})
         self.created_at = datetime.now(timezone.utc)
         self.last_login_at: Optional[datetime] = None
         self.failed_attempts = 0
         self.locked_until_mono = 0.0
 
     def to_public(self) -> CustomerPublic:
+        methods: List[str] = []
+        if self.password_hash:
+            methods.append("password")
+        methods.extend(sorted(self.linked_providers.keys()))
         return CustomerPublic(
             user_id=self.user_id,
             display_name=self.display_name,
             email=self.email,
+            email_verified=self.email_verified,
             phone_masked=mask_identifier("phone", self.phone) if self.phone else None,
+            auth_providers=methods,
             created_at=self.created_at,
             last_login_at=self.last_login_at,
         )
@@ -220,7 +234,7 @@ class CustomerAuthStore:
         is_locked = False
         with self._lock:
             rec = self._find_unlocked(kind, norm_val)
-            if rec is None:
+            if rec is None or rec.password_hash is None:
                 pw_hash = _DUMMY_HASH
             else:
                 _, ip_lock_until = self._ip_user_failures.get((safe_ip, rec.user_id), (0, 0.0))
@@ -230,7 +244,7 @@ class CustomerAuthStore:
                 else:
                     pw_hash = rec.password_hash
 
-        # Always run PBKDF2 even when locked/unknown to eliminate timing oracle
+        # Always run PBKDF2 even when locked/unknown/OAuth-only to eliminate timing oracle
         ok = verify_password(password, pw_hash)
         if is_locked:
             raise CustomerAuthError(
@@ -240,7 +254,7 @@ class CustomerAuthStore:
         with self._lock:
             self._prune_unlocked(time.monotonic())
             rec = self._find_unlocked(kind, norm_val)
-            if rec is None or not ok:
+            if rec is None or rec.password_hash is None or not ok:
                 if rec is not None:
                     now2 = time.monotonic()
                     fkey = (safe_ip, rec.user_id)
@@ -269,6 +283,100 @@ class CustomerAuthStore:
                 expires_at_mono=time.monotonic() + ttl,
             )
             return raw_token, csrf_token, rec.to_public()
+
+    def oauth_authenticate(
+        self, identity: OAuthIdentity, *, mode: str
+    ) -> Tuple[str, str, CustomerPublic]:
+        """Sign up or sign in via verified OAuth identity.
+
+        Strict policy:
+        - `mode="login"` succeeds ONLY if a matching account already exists (linked provider
+          subject or verified email match). Never auto-creates accounts during sign-in.
+        - `mode="signup"` refuses to overwrite/hijack an existing account with the same provider
+          or email (`409`).
+        """
+        if mode not in ("login", "signup"):
+            raise CustomerAuthError(400, "Invalid authentication mode.", code="oauth_failed")
+        norm_email = normalize_email(identity.email)
+        if not norm_email or not identity.email_verified:
+            raise CustomerAuthError(
+                403,
+                "A verified email address from the provider is required.",
+                code="email_unverified",
+            )
+        label = PROVIDER_LABELS.get(identity.provider, identity.provider)
+
+        with self._lock:
+            self._prune_unlocked(time.monotonic())
+            by_provider = next(
+                (
+                    r
+                    for r in self._users.values()
+                    if r.linked_providers.get(identity.provider) == identity.subject
+                ),
+                None,
+            )
+            by_email = self._find_unlocked("email", norm_email)
+
+            if mode == "login":
+                target = by_provider
+                if target is None and by_email is not None:
+                    existing_sub = by_email.linked_providers.get(identity.provider)
+                    if existing_sub and existing_sub != identity.subject:
+                        raise CustomerAuthError(
+                            409,
+                            f"This email is already linked to another {label} account.",
+                            code="provider_linked_other",
+                        )
+                    by_email.linked_providers[identity.provider] = identity.subject
+                    by_email.email_verified = True
+                    target = by_email
+                if target is None:
+                    raise CustomerAuthError(
+                        404,
+                        f"No account found for this {label} account. Please sign up first.",
+                        code="account_not_found",
+                    )
+                target.last_login_at = datetime.now(timezone.utc)
+            else:
+                if by_provider is not None:
+                    raise CustomerAuthError(
+                        409,
+                        f"An account linked to this {label} login already exists. Please sign in.",
+                        code="account_exists",
+                    )
+                if by_email is not None:
+                    raise CustomerAuthError(
+                        409,
+                        "An account with this email already exists. Please sign in instead.",
+                        code="email_exists",
+                    )
+                if len(self._users) >= _MAX_USERS:
+                    raise CustomerAuthError(
+                        503, "Registration capacity limit reached.", code="oauth_failed"
+                    )
+                uid = f"usr-{uuid.uuid4().hex[:10]}"
+                target = _CustomerRecord(
+                    user_id=uid,
+                    display_name=identity.display_name,
+                    email=norm_email,
+                    phone=None,
+                    password_hash=None,
+                    email_verified=True,
+                    linked_providers={identity.provider: identity.subject},
+                )
+                target.last_login_at = datetime.now(timezone.utc)
+                self._users[uid] = target
+
+            raw_token = secrets.token_urlsafe(32)
+            csrf_token = secrets.token_urlsafe(24)
+            ttl = get_settings().user_session_ttl_seconds
+            self._sessions[_hash_token(raw_token)] = _CustomerSession(
+                user_id=target.user_id,
+                csrf_token=csrf_token,
+                expires_at_mono=time.monotonic() + ttl,
+            )
+            return raw_token, csrf_token, target.to_public()
 
     def get_session(self, raw_token: str) -> Optional[Tuple[CustomerPublic, str]]:
         if not raw_token:

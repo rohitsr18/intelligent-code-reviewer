@@ -27,6 +27,7 @@ export default function SiteApp() {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalMode, setAuthModalMode] = useState("login");
   const [authReason, setAuthReason] = useState("");
+  const [authError, setAuthError] = useState("");
   const [pendingPlanId, setPendingPlanId] = useState(null);
 
   const [checkoutPlanId, setCheckoutPlanId] = useState(null);
@@ -62,6 +63,34 @@ export default function SiteApp() {
   }, []);
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const errCode = params.get("auth_error");
+    const okProv = params.get("auth_ok");
+    if (errCode || okProv) {
+      const provMap = { github: "GitHub", google: "Google / Gmail", apple: "Apple" };
+      const provName = provMap[params.get("provider") || ""] || "social provider";
+      const retMode = params.get("auth_mode") === "signup" ? "register" : "login";
+      if (errCode) {
+        const msgMap = {
+          account_not_found: `No Code Sarathi account exists for that ${provName} account. Switch to Create Account to sign up first.`,
+          account_exists: `An account linked to this ${provName} login already exists. Please sign in instead.`,
+          email_exists: `An account with this email already exists. Please sign in instead.`,
+          provider_linked_other: `This email is already linked to a different ${provName} account.`,
+          email_unverified: `A verified email address is required from ${provName}.`,
+          invalid_state: "Your sign-in session expired or did not match this tab. Please retry.",
+          oauth_denied: `${provName} sign-in was canceled.`,
+          provider_not_configured: `${provName} sign-in is not configured on this server yet.`,
+          oauth_failed: `Unable to complete ${provName} authentication. Please try again.`,
+        };
+        setAuthModalMode(retMode);
+        setAuthError(msgMap[errCode] || `Unable to complete ${provName} authentication.`);
+        setAuthModalOpen(true);
+      }
+      ["auth_error", "auth_ok", "provider", "auth_mode"].forEach((k) => params.delete(k));
+      const cleanQs = params.toString();
+      const nextUrl = `${window.location.pathname}${cleanQs ? `?${cleanQs}` : ""}${window.location.hash}`;
+      window.history.replaceState({}, "", nextUrl);
+    }
     // Omit country query param on initial load so server detects geographical country.
     loadCatalog();
     refreshAccount();
@@ -425,8 +454,10 @@ export default function SiteApp() {
         open={authModalOpen}
         initialMode={authModalMode}
         reasonText={authReason}
+        initialError={authError}
         onClose={() => {
           setAuthModalOpen(false);
+          setAuthError("");
           setPendingPlanId(null);
         }}
         onAuthenticated={handleAuthenticated}

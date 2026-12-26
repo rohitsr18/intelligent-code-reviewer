@@ -284,6 +284,25 @@ class Settings(BaseSettings):
         default=False, alias="SUBSCRIPTION_ENFORCEMENT_ENABLED"
     )
 
+    # Customer OAuth 2.0 / OIDC Social Auth (GitHub, Google/Gmail, Apple; fail-closed unconfigured)
+    oauth_public_base_url: str = Field(
+        default="http://127.0.0.1:8080", alias="OAUTH_PUBLIC_BASE_URL"
+    )
+    github_oauth_client_id: Optional[str] = Field(default=None, alias="GITHUB_OAUTH_CLIENT_ID")
+    github_oauth_client_secret: Optional[SecretStr] = Field(
+        default=None, alias="GITHUB_OAUTH_CLIENT_SECRET"
+    )
+    google_oauth_client_id: Optional[str] = Field(default=None, alias="GOOGLE_OAUTH_CLIENT_ID")
+    google_oauth_client_secret: Optional[SecretStr] = Field(
+        default=None, alias="GOOGLE_OAUTH_CLIENT_SECRET"
+    )
+    apple_oauth_client_id: Optional[str] = Field(default=None, alias="APPLE_OAUTH_CLIENT_ID")
+    apple_oauth_team_id: Optional[str] = Field(default=None, alias="APPLE_OAUTH_TEAM_ID")
+    apple_oauth_key_id: Optional[str] = Field(default=None, alias="APPLE_OAUTH_KEY_ID")
+    apple_oauth_private_key: Optional[SecretStr] = Field(
+        default=None, alias="APPLE_OAUTH_PRIVATE_KEY"
+    )
+
     @property
     def is_local_env(self) -> bool:
         return self.environment.strip().lower() in ("development", "test", "testing")
@@ -355,6 +374,20 @@ class Settings(BaseSettings):
         ):
             errors.append(
                 "ANALYTICS_PSEUDONYM_KEY must be configured in production/staging for keyed HMAC pseudonymization."
+            )
+        any_oauth = any(
+            (
+                self.github_oauth_client_id,
+                self.google_oauth_client_id,
+                self.apple_oauth_client_id,
+            )
+        )
+        if any_oauth and not re.fullmatch(
+            r"https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?",
+            (self.oauth_public_base_url or "").rstrip("/"),
+        ):
+            errors.append(
+                "OAUTH_PUBLIC_BASE_URL must be an exact https:// origin when OAuth providers are enabled in production/staging."
             )
 
         if errors:
