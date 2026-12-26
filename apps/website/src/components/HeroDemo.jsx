@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
 const SCENARIOS = [
   {
@@ -84,38 +84,39 @@ const SCENARIOS = [
 export default function HeroDemo() {
   const [activeKey, setActiveKey] = useState("inversion");
   const [paused, setPaused] = useState(false);
-  const [swapping, setSwapping] = useState(false);
-  const timerRef = useRef(null);
+  const [hovered, setHovered] = useState(false);
+  const [cycleTick, setCycleTick] = useState(0);
+  const isStopped = paused || hovered;
 
   const selectScenario = (nextKey) => {
     if (nextKey === activeKey) return;
-    setSwapping(true);
-    if (timerRef.current) clearTimeout(timerRef.current);
-    timerRef.current = setTimeout(() => {
-      setActiveKey(nextKey);
-      setSwapping(false);
-    }, 120);
+    setActiveKey(nextKey);
+    setCycleTick((t) => t + 1);
   };
 
   useEffect(() => {
     const reduced =
       window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (paused || reduced) return undefined;
+    if (isStopped || reduced) return undefined;
     const id = setInterval(() => {
       setActiveKey((curr) => {
         const idx = SCENARIOS.findIndex((s) => s.key === curr);
         return SCENARIOS[(idx + 1) % SCENARIOS.length].key;
       });
+      setCycleTick((t) => t + 1);
     }, 5200);
     return () => clearInterval(id);
-  }, [paused]);
-
-  useEffect(() => () => timerRef.current && clearTimeout(timerRef.current), []);
+  }, [isStopped]);
 
   const current = SCENARIOS.find((s) => s.key === activeKey) || SCENARIOS[0];
 
   return (
-    <div className="pr-frame reveal is-visible" aria-label="Interactive pull request review preview">
+    <div
+      className="pr-frame hero-demo-enter"
+      aria-label="Interactive pull request review preview"
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+    >
       <div className="pr-tabs" role="tablist" aria-label="Review scenarios">
         {SCENARIOS.map((s) => (
           <button
@@ -132,6 +133,13 @@ export default function HeroDemo() {
         ))}
       </div>
 
+      <div className="pr-timer-track" aria-hidden="true">
+        <div
+          key={`timer-${activeKey}-${cycleTick}`}
+          className={`pr-timer-bar${isStopped ? " is-paused" : ""}`}
+        />
+      </div>
+
       <div className="pr-filebar">
         <div className="pr-filepath">
           <span className="mono">{current.file}</span>
@@ -143,14 +151,14 @@ export default function HeroDemo() {
           aria-pressed={paused}
           onClick={() => setPaused((p) => !p)}
         >
-          {paused ? "Play" : "Pause"}
+          {paused ? "Play" : hovered ? "Paused" : "Pause"}
         </button>
       </div>
 
-      <div className={`pr-body${swapping ? " is-swapping" : ""}`} role="tabpanel" aria-live="polite">
+      <div key={current.key} className="pr-body panel-swap" role="tabpanel" aria-live="polite">
         <div className="diff-view" role="region" aria-label="Diff preview">
           {current.lines.map((line, i) => (
-            <div key={`${current.key}-${i}`} className={`diff-row diff-${line.type}`}>
+            <div key={`${current.key}-${i}`} className={`diff-row diff-${line.type} diff-stagger-${Math.min(i, 7)}`}>
               <span className="diff-ln">{line.ln}</span>
               <span className="diff-sig">
                 {line.type === "add" ? "+" : line.type === "del" ? "-" : " "}
@@ -160,7 +168,7 @@ export default function HeroDemo() {
           ))}
         </div>
 
-        <div className="review-thread">
+        <div className="review-thread thread-reveal">
           <div className="thread-head">
             <span className={`sev-tag sev-${current.sevTone}`}>{current.severity}</span>
             <span className="thread-cite mono">{current.cite}</span>
