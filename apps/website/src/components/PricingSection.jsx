@@ -33,7 +33,7 @@ export default function PricingSection({
       <div className="container">
         <div className="section-head left reveal">
           <span className="eyebrow-mono">Pricing · {trialDays}-Day Free Trial</span>
-          <h2>{trialDays}-day free trial on every plan. Zero per-review meters.</h2>
+          <h2>{trialDays}-day free trial on every plan. Flat plan billing.</h2>
           <p>
             No free tier required—start any paid plan with a {trialDays}-day free trial ({countryMeta?.currency || "USD"}{" "}
             0 due today). Cancel anytime before day {trialDays}. If not canceled, billing starts
@@ -171,7 +171,9 @@ export default function PricingSection({
         {countryMeta ? (
           <p className="fine-print left">
             {catalog.fx_disclaimer} {countryMeta.tax_note}{" "}
-            {catalog.geo_disclaimer ? catalog.geo_disclaimer : ""}
+            {catalog.geo_disclaimer ? `${catalog.geo_disclaimer} ` : ""}
+            codeClap does not bill per file or per re-review; optional BYOK model API usage is
+            billed directly by your LLM provider, and standard fair-use rate limits apply.
           </p>
         ) : null}
       </div>
