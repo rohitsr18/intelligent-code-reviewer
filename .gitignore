@@ -85,6 +85,7 @@ frontend/node_modules/
 
 # Runtime persisted FX snapshot
 data/fx_last_known.json
+data/quality_scores.json
 data/*.tmp
 
 

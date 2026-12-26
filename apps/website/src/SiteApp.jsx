@@ -11,6 +11,7 @@ import HeroDemo from "./components/HeroDemo.jsx";
 import MetricsStrip from "./components/MetricsStrip.jsx";
 import PlatformSwitcher from "./components/PlatformSwitcher.jsx";
 import PricingSection from "./components/PricingSection.jsx";
+import QualityScoresSection from "./components/QualityScoresSection.jsx";
 import UserAccountMenu from "./components/UserAccountMenu.jsx";
 import UserAuthModal from "./components/UserAuthModal.jsx";
 
@@ -21,6 +22,8 @@ export default function SiteApp() {
   const progressRef = useRef(null);
   const [catalog, setCatalog] = useState(null);
   const [catalogErr, setCatalogErr] = useState("");
+  const [qualityScores, setQualityScores] = useState(null);
+  const [qualityScoresErr, setQualityScoresErr] = useState("");
   const [activeCountry, setActiveCountry] = useState("US");
   const [deviceCountryMeta, setDeviceCountryMeta] = useState(null);
   const manualCountryRef = useRef(false);
@@ -95,6 +98,17 @@ export default function SiteApp() {
     }
   }, []);
 
+  const loadQualityScores = useCallback(async () => {
+    try {
+      const res = await apiRequest("/api/v1/public/quality-scores");
+      if (!res.ok || !res.data) throw new Error(`HTTP ${res.status}`);
+      setQualityScores(res.data);
+      setQualityScoresErr("");
+    } catch {
+      setQualityScoresErr("Unable to load live nightly quality scores right now.");
+    }
+  }, []);
+
   const refreshAccount = useCallback(async () => {
     try {
       const res = await apiRequest("/api/v1/public/auth/me");
@@ -150,8 +164,9 @@ export default function SiteApp() {
     }
     // Omit country query param on initial load so server detects geographical country.
     loadCatalog();
+    loadQualityScores();
     refreshAccount();
-  }, [loadCatalog, refreshAccount]);
+  }, [loadCatalog, loadQualityScores, refreshAccount]);
 
   useEffect(() => {
     let rafId = null;
@@ -471,6 +486,8 @@ export default function SiteApp() {
           onSelectPlan={requestSubscribe}
           error={catalogErr}
         />
+
+        <QualityScoresSection scores={qualityScores} error={qualityScoresErr} />
 
         <section id="security" className="section">
           <div className="container">

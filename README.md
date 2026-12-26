@@ -168,6 +168,8 @@ Python, JavaScript, TypeScript, Go, Rust, Java, C++, C, C#, Kotlin, Swift, PHP, 
 | `POST` | `/api/v1/admin/alerts/{alert_id}/acknowledge` | Acknowledge an active alert (admin only, audited). |
 | `POST` | `/api/v1/admin/alerts/{alert_id}/resolve` | Resolve an alert (admin only, audited). |
 | `GET` | `/api/v1/admin/audit-logs` | View bounded admin operations audit trail (admin only). |
+| `GET` | `/api/v1/public/quality-scores` | Return the latest nightly live F1 and Recall scores for Security, Logging, and Testing with exact calculation timestamps (no static/mock data). |
+| `POST` | `/api/v1/admin/quality-scores/recalculate` | Trigger an immediate live F1 and Recall evaluation (performance/admin permission, audited). |
 | `GET` | `/api/v1/public/geo` | Return server-detected geographical country from trusted edge headers (fail-closed default when disabled). |
 | `GET` | `/api/v1/public/catalog` | Return localized plans, macOS/Windows platform metadata, features, and country taxes for `/site` (with anti-bypass price floor). |
 | `POST` | `/api/v1/public/quote` | Calculate authoritative server-side plan, geo price floor, annual discount, currency, and checkout-country tax quote for `/site`. |

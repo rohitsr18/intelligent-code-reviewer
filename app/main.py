@@ -32,6 +32,7 @@ from app.api.v1.sessions import router as sessions_router
 from app.auth.subscription_gate import require_active_subscription
 from app.core.config import get_settings
 from app.core.logging import setup_logging
+from app.evals.nightly_scores import nightly_quality_eval_loop
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -59,18 +60,25 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     current_settings.validate_production_security()
     stop_event = asyncio.Event()
     monitor_task = None
+    eval_task = None
     if current_settings.admin_monitor_enabled:
         monitor_task = asyncio.create_task(monitor_loop(stop_event))
+    if (
+        current_settings.quality_eval_enabled
+        and current_settings.environment.strip().lower() != "test"
+    ):
+        eval_task = asyncio.create_task(nightly_quality_eval_loop(stop_event))
     try:
         yield
     finally:
         stop_event.set()
-        if monitor_task is not None:
-            monitor_task.cancel()
-            try:
-                await monitor_task
-            except asyncio.CancelledError:
-                pass
+        for bg_task in (monitor_task, eval_task):
+            if bg_task is not None:
+                bg_task.cancel()
+                try:
+                    await bg_task
+                except asyncio.CancelledError:
+                    pass
 
 
 app = FastAPI(

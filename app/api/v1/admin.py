@@ -33,6 +33,7 @@ from app.admin.user_auth import CustomerAuthStore, get_customer_auth_store
 from app.api.v1.admin_auth import AdminActor, require_admin_permission
 from app.core.config import get_settings
 from app.core.rate_limiter import check_public_rate_limit
+from app.evals.nightly_scores import evaluate_quality_scores
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/admin", tags=["Admin Operations & Billing"])
@@ -43,6 +44,7 @@ _MAX_STRIPE_WEBHOOK_BYTES = 1_048_576
 _require_overview_dep = require_admin_permission("overview")
 _require_billing_view_dep = require_admin_permission("billing_view")
 _require_billing_dep = require_admin_permission("billing_manage")
+_require_perf_dep = require_admin_permission("performance_manage")
 _require_alerts_dep = require_admin_permission("alerts_manage")
 _require_audit_dep = require_admin_permission("audit_view")
 
@@ -155,6 +157,24 @@ async def quote_tax(
         is_b2b=req.is_b2b,
         tax_rate_override_bps=req.tax_rate_override_bps,
     )
+
+
+@router.post("/quality-scores/recalculate", dependencies=[Depends(check_public_rate_limit)])
+async def recalculate_quality_scores(
+    response: Response,
+    user: AdminActor = Depends(_require_perf_dep),
+    store: AdminOperationsStore = Depends(get_admin_store),
+) -> Dict[str, Any]:
+    """Triggers an immediate live F1 & Recall evaluation across Security, Logging, and Testing."""
+    _set_no_store(response)
+    snap = evaluate_quality_scores()
+    store.record_audit(
+        actor_user_id=user.user_id,
+        actor_email=user.email,
+        action="quality_scores_recalculated",
+        target=f"corpus={snap.get('corpus_version')}:ts={snap.get('calculated_at')}",
+    )
+    return snap
 
 
 @router.get("/performance", dependencies=[Depends(check_public_rate_limit)])

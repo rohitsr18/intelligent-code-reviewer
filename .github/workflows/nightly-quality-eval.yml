@@ -1,0 +1,24 @@
+name: Nightly Quality Evaluation
+
+on:
+  schedule:
+    # Runs daily at 00:05 UTC (after 12:00 AM). Adjust cron expression for local midnight if needed.
+    - cron: "5 0 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  evaluate:
+    name: Compute Live F1 & Recall (Security, Logging, Testing)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r requirements.txt
+      - name: Run live nightly evaluation
+        run: python scripts/run_nightly_quality_eval.py
