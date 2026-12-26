@@ -82,7 +82,14 @@ export default function PlatformSwitcher({
 
             <div className="terminal-card">
               <div className="terminal-head">
-                <span className="mono">{current.shell} — pre-push dry run</span>
+                <span className="term-title">
+                  <span className="term-dots" aria-hidden="true">
+                    <i />
+                    <i />
+                    <i />
+                  </span>
+                  <span className="mono">{current.shell} — pre-push dry run</span>
+                </span>
                 <button
                   type="button"
                   className="btn-quiet"

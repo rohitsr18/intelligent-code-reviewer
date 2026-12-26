@@ -100,7 +100,12 @@ export default function CompareSection() {
                 <tr key={row.feature}>
                   <th scope="row">{row.feature}</th>
                   <td className="col-codeclap">
-                    <span className="cmp-yes">{row.codeclap}</span>
+                    <span className="cmp-yes">
+                      <span className="cmp-check" aria-hidden="true">
+                        ✓
+                      </span>
+                      {row.codeclap}
+                    </span>
                   </td>
                   <td className="cmp-muted">{row.bots}</td>
                   <td className="cmp-muted">{row.linters}</td>

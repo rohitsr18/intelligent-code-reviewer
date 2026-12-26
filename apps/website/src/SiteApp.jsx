@@ -311,7 +311,10 @@ export default function SiteApp() {
                 <span className="accent-dot" aria-hidden="true" />
                 Cross-model review · Pre-push redaction
               </div>
-              <h1 className="hero-title hero-seq-2">Code review built for agent-written code.</h1>
+              <h1 className="hero-title hero-seq-2">
+                Code review built for{" "}
+                <span className="hero-title-accent">agent-written code.</span>
+              </h1>
               <p className="hero-lead hero-seq-3">
                 Route reviews to a different model family than the one that wrote your diff, redact
                 secrets locally before any prompt leaves your machine, and keep PR feedback anchored
@@ -374,6 +377,12 @@ export default function SiteApp() {
             </div>
             <div className="trust-grid reveal reveal-delay-1">
               <div className="trust-cell">
+                <span className="trust-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" className="trust-icon-svg">
+                    <path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6l7-3z" />
+                    <path d="M9.5 12l1.8 1.8L15 10" />
+                  </svg>
+                </span>
                 <h3>Local Secret Redaction</h3>
                 <p>
                   21 named credential classes and custom <code>PROPRIETARY_BEGIN..END</code> sections are
@@ -381,6 +390,13 @@ export default function SiteApp() {
                 </p>
               </div>
               <div className="trust-cell">
+                <span className="trust-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" className="trust-icon-svg">
+                    <rect x="3" y="4" width="18" height="12" rx="2" />
+                    <path d="M8 20h8" />
+                    <path d="M12 16v4" />
+                  </svg>
+                </span>
                 <h3>Verified Cross-Platform Access</h3>
                 <p>
                   Every customer signs in before subscribing. One active plan unlocks SHA-256
@@ -388,6 +404,13 @@ export default function SiteApp() {
                 </p>
               </div>
               <div className="trust-cell">
+                <span className="trust-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" className="trust-icon-svg">
+                    <rect x="3" y="10" width="18" height="11" rx="2" />
+                    <path d="M7 10V7a5 5 0 0 1 10 0v3" />
+                    <circle cx="12" cy="15.5" r="1.2" />
+                  </svg>
+                </span>
                 <h3>PCI-Safe &amp; Privacy Ready</h3>
                 <p>
                   Leading global credit cards supported via tokenized checkout (Visa, Mastercard,
@@ -400,76 +423,86 @@ export default function SiteApp() {
         </section>
 
         <section className="cta-band">
-          <div className="container cta-inner reveal">
-            <div>
-              <h2>7-day free trial. Cancel anytime before day 7.</h2>
-              <p className="muted">
-                Every plan includes macOS, Windows, and CI coverage. Auto-billing starts on day 8
-                only if you do not cancel before day 7.
-              </p>
-            </div>
-            <div className="hero-actions">
-              <button
-                type="button"
-                className="btn btn-primary btn-lg"
-                onClick={() => requestSubscribe("business")}
-              >
-                Start 7-Day Free Trial
-              </button>
-              <a href="#pricing" className="btn btn-outline btn-lg">
-                Compare Plans
-              </a>
+          <div className="container">
+            <div className="cta-inner reveal">
+              <div>
+                <h2>7-day free trial. Cancel anytime before day 7.</h2>
+                <p className="muted">
+                  Every plan includes macOS, Windows, and CI coverage. Auto-billing starts on day 8
+                  only if you do not cancel before day 7.
+                </p>
+              </div>
+              <div className="hero-actions">
+                <button
+                  type="button"
+                  className="btn btn-primary btn-lg"
+                  onClick={() => requestSubscribe("business")}
+                >
+                  Start 7-Day Free Trial
+                </button>
+                <a href="#pricing" className="btn btn-outline btn-lg">
+                  Compare Plans
+                </a>
+              </div>
             </div>
           </div>
         </section>
       </main>
 
       <footer className="site-footer">
-        <div className="container footer-grid">
-          <div className="footer-brand">
-            <div className="brand">
-              <CodeClapMark className="brand-svg" />
-              <CodeClapWordmark className="brand-name" />
+        <div className="container">
+          <div className="footer-grid">
+            <div className="footer-brand">
+              <div className="brand">
+                <CodeClapMark className="brand-svg" />
+                <CodeClapWordmark className="brand-name" />
+              </div>
+              <p className="muted">
+                Autonomous code review with cross-model checks, local pre-push redaction, and
+                evidence-gated pull request feedback.
+              </p>
             </div>
-            <p className="muted">
-              Autonomous code review with cross-model checks, local pre-push redaction, and
-              evidence-gated pull request feedback.
-            </p>
+            <div className="footer-col">
+              <span className="footer-heading mono">Product</span>
+              <a href="#capabilities">Capabilities</a>
+              <a href="#compare">How It Differs</a>
+              <a href="#workflow">Workflow</a>
+              <a href="#pricing">Pricing</a>
+            </div>
+            <div className="footer-col">
+              <span className="footer-heading mono">Trust</span>
+              <a href="#security">Security</a>
+              <a href="#security">Local Redaction</a>
+              <a href="#workflow">macOS &amp; Windows</a>
+            </div>
+            <div className="footer-country">
+              <label htmlFor="footer-country" className="footer-heading mono">
+                Region &amp; Currency
+              </label>
+              <select
+                id="footer-country"
+                value={activeCountry}
+                onChange={(e) => loadCatalog(e.target.value, { userInitiated: true })}
+              >
+                {(catalog?.countries || []).map((c) => (
+                  <option key={c.country_code} value={c.country_code}>
+                    {c.country_name} — {c.currency}
+                  </option>
+                ))}
+              </select>
+              <span className="geo-status">
+                {catalog?.detected_country?.detected
+                  ? `Detected: ${catalog.detected_country.country_name} (${catalog.detected_country.country_code})`
+                  : deviceCountryMeta
+                    ? `Detected from device: ${deviceCountryMeta.country_name} (${deviceCountryMeta.country_code})`
+                    : "Default region shown — verified at checkout"}
+              </span>
+            </div>
           </div>
-          <div className="footer-col">
-            <span className="footer-heading mono">Product</span>
-            <a href="#capabilities">Capabilities</a>
-            <a href="#compare">How It Differs</a>
-            <a href="#workflow">Workflow</a>
-            <a href="#pricing">Pricing</a>
-          </div>
-          <div className="footer-col">
-            <span className="footer-heading mono">Trust</span>
-            <a href="#security">Security</a>
-            <a href="#security">Local Redaction</a>
-            <a href="#workflow">macOS &amp; Windows</a>
-          </div>
-          <div className="footer-country">
-            <label htmlFor="footer-country" className="footer-heading mono">
-              Region &amp; Currency
-            </label>
-            <select
-              id="footer-country"
-              value={activeCountry}
-              onChange={(e) => loadCatalog(e.target.value, { userInitiated: true })}
-            >
-              {(catalog?.countries || []).map((c) => (
-                <option key={c.country_code} value={c.country_code}>
-                  {c.country_name} — {c.currency}
-                </option>
-              ))}
-            </select>
-            <span className="geo-status">
-              {catalog?.detected_country?.detected
-                ? `Detected: ${catalog.detected_country.country_name} (${catalog.detected_country.country_code})`
-                : deviceCountryMeta
-                  ? `Detected from device: ${deviceCountryMeta.country_name} (${deviceCountryMeta.country_code})`
-                  : "Default region shown — verified at checkout"}
+          <div className="footer-bottom">
+            <span>© 2026 codeClap</span>
+            <span className="footer-bottom-meta mono">
+              Zero raw card data stored · Privacy-first architecture · Local DLP redaction
             </span>
           </div>
         </div>
