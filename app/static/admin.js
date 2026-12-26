@@ -285,7 +285,7 @@ function renderSubscriptions(subs) {
   if (!subs.length) {
     const tr = el("tr");
     const td = el("td", "hint-text", "No subscriptions yet.");
-    td.colSpan = 10;
+    td.colSpan = 11;
     tr.appendChild(td);
     tbody.appendChild(tr);
     return;
@@ -298,6 +298,7 @@ function renderSubscriptions(subs) {
     const tr = el("tr");
     tr.appendChild(el("td", "", s.subscription_id));
     tr.appendChild(el("td", "", `${s.org_name} (${s.org_id})`));
+    tr.appendChild(el("td", "", s.platform || "web"));
     tr.appendChild(el("td", "", `${s.country_code} / ${s.currency}`));
     tr.appendChild(el("td", "", s.plan_tier));
     tr.appendChild(el("td", "", s.status));

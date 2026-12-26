@@ -65,6 +65,8 @@ class AdminOperationsStore:
             tax_note=tax["tax_note"],
             seats=req.seats,
             provider=req.provider,
+            platform=req.platform,
+            billing_cycle=req.billing_cycle,
             external_subscription_id=req.external_subscription_id,
             masked_payment_method=req.masked_payment_method,
             current_period_start=now,

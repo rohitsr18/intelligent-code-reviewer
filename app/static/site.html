@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%234f46e5'/%3E%3Ctext x='16' y='21' font-size='13' font-family='monospace' font-weight='bold' text-anchor='middle' fill='white'%3E%26lt;/%26gt;%3C/text%3E%3C/svg%3E">
+  <title>Code Sarathi — Autonomous Code Review for macOS &amp; Windows</title>
+  <link rel="stylesheet" href="/static/site.css">
+</head>
+<body>
+  <a href="#main-content" class="skip-link">Skip to main content</a>
+
+  <div class="aurora-bg" aria-hidden="true">
+    <div class="orb orb-1"></div>
+    <div class="orb orb-2"></div>
+    <div class="orb orb-3"></div>
+  </div>
+
+  <header class="site-header" id="site-header">
+    <div class="container header-bar">
+      <a href="/site" class="brand" aria-label="Code Sarathi Home">
+        <span class="brand-mark" aria-hidden="true">&lt;/&gt;</span>
+        <span class="brand-text">
+          <strong>Code Sarathi</strong>
+          <small>AI Staff Engineer</small>
+        </span>
+      </a>
+      <nav class="site-nav" aria-label="Primary navigation">
+        <a href="#features">Features</a>
+        <a href="#platforms">macOS &amp; Windows</a>
+        <a href="#pricing">Pricing</a>
+        <a href="#security">Security</a>
+      </nav>
+      <div class="header-cta">
+        <a href="/" class="btn btn-ghost btn-sm">Launch Studio</a>
+        <a href="/admin" class="btn btn-ghost btn-sm">Admin</a>
+        <a href="#pricing" class="btn btn-primary btn-sm">Get Started</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content" tabindex="-1">
+    <!-- Hero -->
+    <section class="hero">
+      <div class="container hero-grid">
+        <div class="hero-copy reveal is-visible">
+          <div class="eyebrow">
+            <span class="pulse-dot" aria-hidden="true"></span>
+            Zero Per-Review Fees • macOS &amp; Windows Ready • Live Admin Sync
+          </div>
+          <h1 class="hero-title">
+            Ship cleaner code with an <span class="gradient-text">AI Staff Engineer</span> that never sleeps.
+          </h1>
+          <p class="hero-lead">
+            Catch bugs, AI slop, secret leaks, and MCP vulnerabilities <strong>before you even push</strong>.
+            Cross-model inversion stops echo-chamber reviews, while country-accurate billing syncs live with your Admin Console.
+          </p>
+          <div class="hero-actions">
+            <a href="#pricing" class="btn btn-primary btn-lg">Choose Your Plan</a>
+            <a href="#platforms" class="btn btn-outline btn-lg">Explore macOS &amp; Windows</a>
+          </div>
+          <div class="trust-row" aria-label="Key platform assurances">
+            <span class="trust-chip">Pre-LLM DLP (15+ Secrets)</span>
+            <span class="trust-chip">AST-Verified Fixes</span>
+            <span class="trust-chip">Zero Card Numbers Stored</span>
+          </div>
+        </div>
+
+        <!-- Animated Live Review Preview -->
+        <div class="hero-demo reveal is-visible" aria-label="Interactive code review preview">
+          <div class="window-chrome">
+            <div class="window-dots" aria-hidden="true">
+              <span></span><span></span><span></span>
+            </div>
+            <span class="window-title" id="demo-window-title">code-sarathi • model-inversion</span>
+            <button type="button" id="demo-toggle-btn" class="btn-chip" aria-pressed="false">Pause</button>
+          </div>
+          <div class="demo-tabs" role="tablist" aria-label="Demo scenarios">
+            <button type="button" class="demo-tab is-active" role="tab" data-demo="inversion" aria-selected="true">Inversion</button>
+            <button type="button" class="demo-tab" role="tab" data-demo="redaction" aria-selected="false">Redaction</button>
+            <button type="button" class="demo-tab" role="tab" data-demo="mcp" aria-selected="false">MCP Gate</button>
+            <button type="button" class="demo-tab" role="tab" data-demo="slop" aria-selected="false">AI Slop</button>
+          </div>
+          <div id="demo-stage" class="demo-stage" role="tabpanel" aria-live="polite">
+            <div class="demo-badge-row" id="demo-badges"></div>
+            <pre class="demo-code" id="demo-code"></pre>
+            <div class="demo-finding" id="demo-finding"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Animated Metrics Strip -->
+      <div class="container metrics-strip reveal">
+        <div class="metric-card">
+          <div class="metric-value" data-count="34" data-suffix="">34</div>
+          <div class="metric-label">Countries with local currency &amp; tax</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-value" data-count="15" data-suffix="+">15+</div>
+          <div class="metric-label">Secret patterns masked pre-LLM</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-value" data-count="9" data-suffix="">9</div>
+          <div class="metric-label">Fault-isolated microservices</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-value" data-count="0" data-prefix="" data-suffix="">0</div>
+          <div class="metric-label">Per-file or re-review penalty fees</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Feature Pillars -->
+    <section id="features" class="section">
+      <div class="container">
+        <div class="section-head reveal">
+          <span class="section-kicker">Platform Capabilities</span>
+          <h2>Built to win developers and protect enterprises.</h2>
+          <p>Switch perspectives to explore viral developer speed, high-trust enterprise governance, and production microservices architecture.</p>
+        </div>
+
+        <div class="filter-bar reveal" role="tablist" aria-label="Feature categories">
+          <button type="button" class="filter-pill is-active" role="tab" data-filter="all" aria-selected="true">All Features</button>
+          <button type="button" class="filter-pill" role="tab" data-filter="developers" aria-selected="false">For Developers</button>
+          <button type="button" class="filter-pill" role="tab" data-filter="enterprise" aria-selected="false">For Enterprise</button>
+          <button type="button" class="filter-pill" role="tab" data-filter="architecture" aria-selected="false">Architecture &amp; Ops</button>
+        </div>
+
+        <div id="features-grid" class="features-grid reveal"></div>
+      </div>
+    </section>
+
+    <!-- macOS & Windows Showcase -->
+    <section id="platforms" class="section section-alt">
+      <div class="container">
+        <div class="section-head reveal">
+          <span class="section-kicker">Cross-Platform Workflows</span>
+          <h2>First-class experience on <span class="gradient-text">macOS</span> and <span class="gradient-text">Windows</span>.</h2>
+          <p>One flat subscription unlocks the Web Studio, pre-push Gatekeeper CLI with local secret redaction, and self-hosted VPC Docker bundles across every workstation.</p>
+        </div>
+
+        <div class="os-switcher reveal" role="tablist" aria-label="Operating system selector">
+          <button type="button" class="os-btn is-active" role="tab" data-os="macos" aria-selected="true">
+            <span class="os-glyph" aria-hidden="true">&#63743;</span> macOS (Apple Silicon &amp; Intel)
+          </button>
+          <button type="button" class="os-btn" role="tab" data-os="windows" aria-selected="false">
+            <span class="os-glyph" aria-hidden="true">&#9638;</span> Windows 10 / 11 (x64 &amp; ARM64)
+          </button>
+          <button type="button" class="os-btn" role="tab" data-os="both" aria-selected="false">
+            macOS + Windows Teams
+          </button>
+        </div>
+
+        <div id="os-panel" class="os-panel reveal" role="tabpanel" aria-live="polite">
+          <div class="os-info">
+            <span id="os-badge" class="badge-glow">Terminal (zsh)</span>
+            <h3 id="os-title">macOS</h3>
+            <p id="os-subtitle" class="muted"></p>
+            <p id="os-reqs" class="req-line"></p>
+            <ul id="os-highlights" class="check-list"></ul>
+            <button type="button" id="os-subscribe-cta" class="btn btn-primary">Subscribe for macOS</button>
+          </div>
+          <div class="os-terminal">
+            <div class="terminal-head">
+              <span id="os-shell-label">Terminal (zsh) — Local Gatekeeper Quickstart</span>
+              <button type="button" id="copy-install-btn" class="btn-chip">Copy</button>
+            </div>
+            <pre class="terminal-body" id="os-install-cmd"></pre>
+            <div class="terminal-head terminal-subhead">
+              <span>Launch Local Web Studio</span>
+              <button type="button" id="copy-launch-btn" class="btn-chip">Copy</button>
+            </div>
+            <pre class="terminal-body" id="os-launch-cmd"></pre>
+            <p class="terminal-note">Honest packaging note: Runs via Python 3.11+, Git, and optional Docker Desktop/OrbStack — no unsigned binary downloads required.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Dynamic Multi-Currency Pricing -->
+    <section id="pricing" class="section">
+      <div class="container">
+        <div class="section-head reveal">
+          <span class="section-kicker">Predictable Flat Pricing</span>
+          <h2>Local currency. Country taxes. Live admin sync.</h2>
+          <p>No per-file surprise bills. Pick your country and billing cycle — prices and indirect taxes calculate on the server and sync directly with <code>/admin</code>.</p>
+        </div>
+
+        <div class="pricing-controls reveal">
+          <div class="control-group">
+            <label for="pricing-country">Country / Currency &amp; Tax</label>
+            <select id="pricing-country" aria-label="Select country for currency and taxes"></select>
+          </div>
+          <div class="control-group">
+            <span class="control-label">Billing Cycle</span>
+            <div class="billing-toggle" role="group" aria-label="Billing cycle toggle">
+              <button type="button" id="cycle-monthly" class="toggle-btn is-active" aria-pressed="true">Monthly</button>
+              <button type="button" id="cycle-annual" class="toggle-btn" aria-pressed="false">Annual <span class="save-pill">Save 15%</span></button>
+            </div>
+          </div>
+          <div class="control-group">
+            <label for="pricing-platform">Default OS</label>
+            <select id="pricing-platform" aria-label="Default workstation operating system">
+              <option value="macos">macOS (Apple Silicon &amp; Intel)</option>
+              <option value="windows">Windows 10 / 11</option>
+              <option value="both">macOS + Windows Team</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="pricing-tax-strip" class="tax-strip reveal" aria-live="polite"></div>
+
+        <div id="plans-grid" class="plans-grid reveal"></div>
+
+        <p id="pricing-disclaimer" class="fine-print reveal"></p>
+      </div>
+    </section>
+
+    <!-- Security & Trust Band -->
+    <section id="security" class="section section-alt">
+      <div class="container">
+        <div class="trust-grid reveal">
+          <div class="trust-card">
+            <h3>PCI-Safe Billing Sync</h3>
+            <p>Zero card numbers, CVVs, or PANs ever touch our servers. Checkout submits authoritative server-priced records straight into the Role.ADMIN console; paid plans stay pending until verified by invoice or Stripe HMAC webhook.</p>
+          </div>
+          <div class="trust-card">
+            <h3>Pre-LLM Secret Redaction</h3>
+            <p>15+ secret classes (API keys, private keys, JWTs, connection strings) plus custom <code>PROPRIETARY_BEGIN..END</code> blocks are masked locally before leaving macOS or Windows.</p>
+          </div>
+          <div class="trust-card">
+            <h3>Strict Zero-Trust &amp; GDPR</h3>
+            <p>Strict CSP (zero external CDNs, zero inline scripts), IAP JWT verification, HMAC-pseudonymized telemetry, and GDPR Art. 15/17/20 export &amp; erasure built into every deployment.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <p><strong>Code Sarathi</strong> — Autonomous Code Review &amp; Developer Growth Platform</p>
+      <div class="footer-links">
+        <a href="/">Review Studio</a>
+        <a href="/admin">Admin Console</a>
+        <a href="#pricing">Pricing &amp; Taxes</a>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Slide-over Checkout Modal -->
+  <div id="checkout-backdrop" class="modal-backdrop hidden" role="presentation">
+    <div id="checkout-dialog" class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="checkout-title">
+      <div class="modal-header">
+        <div>
+          <h2 id="checkout-title">Start Subscription</h2>
+          <p id="checkout-subtitle" class="muted"></p>
+        </div>
+        <button type="button" id="checkout-close-btn" class="btn-chip" aria-label="Close checkout dialog">Close</button>
+      </div>
+
+      <div id="checkout-error" class="inline-alert inline-danger hidden" role="alert"></div>
+
+      <form id="checkout-form" class="checkout-form">
+        <div class="form-row-2">
+          <div class="field">
+            <label for="co-org-id">Organization ID</label>
+            <input type="text" id="co-org-id" required maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9._-]*" placeholder="acme-dev">
+          </div>
+          <div class="field">
+            <label for="co-org-name">Organization Name</label>
+            <input type="text" id="co-org-name" required maxlength="120" placeholder="Acme Engineering">
+          </div>
+        </div>
+
+        <div class="form-row-2">
+          <div class="field">
+            <label for="co-email">Billing / Admin Email</label>
+            <input type="email" id="co-email" required maxlength="160" placeholder="admin@company.com">
+          </div>
+          <div class="field">
+            <label for="co-platform">Platform</label>
+            <select id="co-platform">
+              <option value="macos">macOS (Apple Silicon &amp; Intel)</option>
+              <option value="windows">Windows 10 / 11</option>
+              <option value="both">macOS + Windows Team</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-row-2">
+          <div class="field">
+            <label for="co-country">Country (sets currency &amp; tax)</label>
+            <select id="co-country"></select>
+          </div>
+          <div class="field">
+            <label for="co-seats">Seats</label>
+            <input type="number" id="co-seats" min="1" max="100000" value="5" required>
+          </div>
+        </div>
+
+        <div class="form-row-2">
+          <div class="field">
+            <label for="co-cycle">Billing Cycle</label>
+            <select id="co-cycle">
+              <option value="monthly">Monthly Flat</option>
+              <option value="annual">Annual (Save 15%)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="co-tax-id" id="co-tax-id-label">Tax ID (optional)</label>
+            <input type="text" id="co-tax-id" maxlength="32" placeholder="GSTIN / VAT ID / ABN">
+          </div>
+        </div>
+
+        <label class="checkbox-row" for="co-b2b">
+          <input type="checkbox" id="co-b2b">
+          <span>B2B registered buyer (apply cross-border reverse charge if eligible)</span>
+        </label>
+
+        <div id="co-quote-box" class="quote-box" aria-live="polite">
+          <div class="quote-row"><span>Subtotal</span><strong id="q-subtotal">—</strong></div>
+          <div class="quote-row hidden" id="q-discount-row"><span>Annual Discount (15%)</span><strong id="q-discount">—</strong></div>
+          <div class="quote-row"><span id="q-tax-label">Estimated Tax</span><strong id="q-tax">—</strong></div>
+          <div class="quote-row quote-total"><span>Total Due</span><strong id="q-total">—</strong></div>
+          <p id="q-note" class="fine-print"></p>
+        </div>
+
+        <label class="checkbox-row" for="co-terms">
+          <input type="checkbox" id="co-terms" required>
+          <span>I agree to the terms &amp; privacy notice. I understand no card numbers are collected in this form.</span>
+        </label>
+
+        <div class="modal-actions">
+          <span id="co-mode-badge" class="badge-glow">PCI-Safe Invoice Sync</span>
+          <button type="submit" id="co-submit-btn" class="btn btn-primary">Confirm Subscription</button>
+        </div>
+      </form>
+
+      <!-- Post-submit Receipt -->
+      <div id="checkout-receipt" class="receipt-box hidden" aria-live="polite">
+        <div class="inline-alert inline-ok" id="rcpt-banner"></div>
+        <div class="receipt-grid" id="rcpt-details"></div>
+        <div class="os-terminal">
+          <div class="terminal-head">
+            <span id="rcpt-cmd-label">Your Workstation Setup Command</span>
+            <button type="button" id="rcpt-copy-btn" class="btn-chip">Copy</button>
+          </div>
+          <pre class="terminal-body" id="rcpt-install-cmd"></pre>
+        </div>
+        <div class="modal-actions">
+          <a href="/admin" class="btn btn-ghost btn-sm">Verify in Admin Console</a>
+          <button type="button" id="rcpt-done-btn" class="btn btn-primary btn-sm">Done</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/site.js" defer></script>
+</body>
+</html>

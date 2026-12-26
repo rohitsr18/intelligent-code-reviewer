@@ -147,6 +147,9 @@ Python, JavaScript, TypeScript, Go, Rust, Java, C++, C, C#, Kotlin, Swift, PHP, 
 | `POST` | `/api/v1/admin/alerts/{alert_id}/acknowledge` | Acknowledge an active alert (admin only, audited). |
 | `POST` | `/api/v1/admin/alerts/{alert_id}/resolve` | Resolve an alert (admin only, audited). |
 | `GET` | `/api/v1/admin/audit-logs` | View bounded admin operations audit trail (admin only). |
+| `GET` | `/api/v1/public/catalog` | Return localized plans, macOS/Windows platform metadata, features, and country taxes for `/site`. |
+| `POST` | `/api/v1/public/quote` | Calculate authoritative server-side plan, annual discount, currency, and tax quote for `/site`. |
+| `POST` | `/api/v1/public/subscribe` | Submit a PCI-safe, idempotent subscription request synced live with `/admin` (no raw card numbers). |
 | `GET` | `/health` | Service health alias (minimal disclosure). |
 | `GET` | `/health/live` | Liveness probe. |
 | `GET` | `/health/ready` | Readiness probe (version and status). |
