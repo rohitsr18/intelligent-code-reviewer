@@ -230,7 +230,11 @@ async def test_public_website_customer_auth_subscription_gate_and_downloads(monk
             assert hashlib.sha256(r_dl_win.content).hexdigest() == sha_hdr
             with zipfile.ZipFile(io.BytesIO(r_dl_win.content)) as zf:
                 assert "run-code-sarathi.ps1" in zf.namelist()
-            assert (await user_a.get("/api/v1/public/downloads/macos")).status_code == 403
+            # Single active subscription entitles customer to BOTH Windows and macOS downloads!
+            r_dl_mac_same = await user_a.get("/api/v1/public/downloads/macos")
+            assert r_dl_mac_same.status_code == 200
+            with zipfile.ZipFile(io.BytesIO(r_dl_mac_same.content)) as zf:
+                assert "run-code-sarathi.sh" in zf.namelist()
 
             # Free BYOK macOS plan activates immediately -> macOS ZIP unlocked!
             r_free = await user_a.post(

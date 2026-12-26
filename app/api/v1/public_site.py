@@ -172,7 +172,7 @@ class PublicQuoteRequest(BaseModel):
     country_code: str = Field(default="US", min_length=2, max_length=2)
     seats: int = Field(default=1, ge=1, le=100_000)
     billing_cycle: str = Field(default="monthly", pattern=r"^(monthly|annual)$")
-    platform: str = Field(default="macos", pattern=r"^(macos|windows|both)$")
+    platform: str = Field(default="both", pattern=r"^(macos|windows|both)$")
     customer_tax_id: Optional[str] = Field(default=None, max_length=32)
     is_b2b: bool = False
 
@@ -195,7 +195,7 @@ class PublicSubscribeRequest(BaseModel):
     country_code: str = Field(default="US", min_length=2, max_length=2)
     seats: int = Field(default=1, ge=1, le=100_000)
     billing_cycle: str = Field(default="monthly", pattern=r"^(monthly|annual)$")
-    platform: str = Field(default="macos", pattern=r"^(macos|windows|both)$")
+    platform: str = Field(default="both", pattern=r"^(macos|windows|both)$")
     customer_tax_id: Optional[str] = Field(default=None, max_length=32)
     is_b2b: bool = False
     masked_payment_method: Optional[str] = Field(default=None, max_length=64)
@@ -521,13 +521,7 @@ async def download_platform_software(
             detail="An active subscription is required to download Code Sarathi.",
         )
 
-    matching = next((s for s in active if plat in allowed_download_platforms(s.platform)), None)
-    if matching is None:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"Your active subscription does not include {plat} downloads.",
-        )
-
+    matching = active[0]
     zip_bytes, filename, sha256_hex = build_platform_package(
         platform=plat,
         app_version=get_settings().app_version,

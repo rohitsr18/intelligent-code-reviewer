@@ -275,15 +275,7 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
                 status_code=status.HTTP_402_PAYMENT_REQUIRED,
                 detail="An active subscription is required to download Code Sarathi.",
             )
-        matching = next(
-            (s for s in active if plat in allowed_download_platforms(str(s.get("platform") or ""))),
-            None,
-        )
-        if matching is None:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Your active subscription does not include {plat} downloads.",
-            )
+        matching = active[0]
         zip_bytes, filename, sha256_hex = build_platform_package(
             platform=plat,
             app_version=get_settings().app_version,

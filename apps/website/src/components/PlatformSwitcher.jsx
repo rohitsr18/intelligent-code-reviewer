@@ -84,7 +84,7 @@ export default function PlatformSwitcher({
                 className="btn btn-primary"
                 onClick={(e) => onSubscribe("team_flat", e.currentTarget)}
               >
-                Subscribe for {current.name}
+                Subscribe — Includes macOS &amp; Windows
               </button>
             </div>
             <div className="os-terminal">
