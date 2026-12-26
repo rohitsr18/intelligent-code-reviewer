@@ -200,11 +200,18 @@ function CategoryIcon({ category }) {
   );
 }
 
+const AUTO_CYCLE_MS = 4800;
+
 export default function FeaturesSection() {
   const [activeCategory, setActiveCategory] = useState("all");
   const [activeNum, setActiveNum] = useState("01");
   const [direction, setDirection] = useState("next");
-  const progressRef = useRef(null);
+  const [paused, setPaused] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const [cycleTick, setCycleTick] = useState(0);
+  const railRef = useRef(null);
+  const isStopped = paused || hovered || focused;
 
   const visibleFeatures = useMemo(
     () =>
@@ -220,11 +227,34 @@ export default function FeaturesSection() {
   );
   const current = visibleFeatures[activeIndex] || visibleFeatures[0];
 
+  // Smoothly auto-advance through all visible features; pauses on hover, focus, Pause, or reduced motion.
   useEffect(() => {
-    if (!progressRef.current) return;
-    const ratio = (activeIndex + 1) / Math.max(1, visibleFeatures.length);
-    progressRef.current.style.transform = `scaleX(${ratio.toFixed(4)})`;
-  }, [activeIndex, visibleFeatures.length]);
+    const reduced =
+      window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (isStopped || reduced || visibleFeatures.length <= 1) return undefined;
+    const id = window.setTimeout(() => {
+      const nextIdx = (activeIndex + 1) % visibleFeatures.length;
+      setDirection("next");
+      setActiveNum(visibleFeatures[nextIdx].num);
+      setCycleTick((t) => t + 1);
+    }, AUTO_CYCLE_MS);
+    return () => window.clearTimeout(id);
+  }, [isStopped, activeIndex, visibleFeatures, cycleTick]);
+
+  // Keep active rail row visible inside the rail container without scrolling the page.
+  useEffect(() => {
+    const rail = railRef.current;
+    if (!rail) return;
+    const activeEl = rail.querySelector(".cap-rail-item.is-active");
+    if (!activeEl) return;
+    const elTop = activeEl.offsetTop;
+    const elBottom = elTop + activeEl.offsetHeight;
+    if (elTop < rail.scrollTop) {
+      rail.scrollTo({ top: elTop, behavior: "smooth" });
+    } else if (elBottom > rail.scrollTop + rail.clientHeight) {
+      rail.scrollTo({ top: elBottom - rail.clientHeight, behavior: "smooth" });
+    }
+  }, [current.num, activeCategory]);
 
   const handleCategoryChange = (catId) => {
     if (catId === activeCategory) return;
@@ -235,12 +265,14 @@ export default function FeaturesSection() {
     if (!nextList.some((item) => item.num === activeNum)) {
       setActiveNum(nextList[0].num);
     }
+    setCycleTick((t) => t + 1);
   };
 
   const selectFeature = (num) => {
     const targetIdx = visibleFeatures.findIndex((item) => item.num === num);
     setDirection(targetIdx >= activeIndex ? "next" : "prev");
     setActiveNum(num);
+    setCycleTick((t) => t + 1);
   };
 
   const stepFeature = (delta) => {
@@ -248,6 +280,7 @@ export default function FeaturesSection() {
     const nextIdx = (activeIndex + delta + len) % len;
     setDirection(delta >= 0 ? "next" : "prev");
     setActiveNum(visibleFeatures[nextIdx].num);
+    setCycleTick((t) => t + 1);
   };
 
   const handleKeyDown = (e) => {
@@ -296,8 +329,23 @@ export default function FeaturesSection() {
           </div>
         </div>
 
-        <div className="cap-stage reveal reveal-delay-1">
+        <div
+          className="cap-stage reveal reveal-delay-1"
+          onMouseEnter={() => setHovered(true)}
+          onMouseLeave={() => {
+            setHovered(false);
+            setCycleTick((t) => t + 1);
+          }}
+          onFocus={() => setFocused(true)}
+          onBlur={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget)) {
+              setFocused(false);
+              setCycleTick((t) => t + 1);
+            }
+          }}
+        >
           <div
+            ref={railRef}
             className="cap-rail"
             role="tablist"
             aria-label="Capabilities list"
@@ -328,14 +376,17 @@ export default function FeaturesSection() {
 
           <div className="cap-spotlight-shell">
             <div className="cap-progress-track" aria-hidden="true">
-              <div ref={progressRef} className="cap-progress-bar" />
+              <div
+                key={`cap-timer-${activeCategory}-${current.num}-${cycleTick}`}
+                className={`cap-progress-bar${isStopped ? " is-paused" : ""}`}
+              />
             </div>
 
             <article
               key={`${activeCategory}-${current.num}`}
               className={`cap-spotlight ${motionClass}`}
               role="tabpanel"
-              aria-live="polite"
+              aria-live={isStopped ? "polite" : "off"}
             >
               <span className="cap-watermark mono" aria-hidden="true">
                 {current.num}
@@ -354,6 +405,17 @@ export default function FeaturesSection() {
                     {String(activeIndex + 1).padStart(2, "0")} /{" "}
                     {String(visibleFeatures.length).padStart(2, "0")}
                   </span>
+                  <button
+                    type="button"
+                    className="btn-quiet cap-play-btn"
+                    aria-pressed={paused}
+                    onClick={() => {
+                      setPaused((p) => !p);
+                      setCycleTick((t) => t + 1);
+                    }}
+                  >
+                    {paused ? "Play" : hovered || focused ? "Paused" : "Pause"}
+                  </button>
                   <button
                     type="button"
                     className="btn-quiet cap-step-btn"
