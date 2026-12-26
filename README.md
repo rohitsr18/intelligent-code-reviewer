@@ -183,6 +183,28 @@ Python, JavaScript, TypeScript, Go, Rust, Java, C++, C, C#, Kotlin, Swift, PHP, 
 | `POST` | `/api/v1/public/subscribe` | Start a PCI-safe, idempotent 7-day free trial (tokenized global credit card brand, no free tier, checkout-country tax, anti-bypass geo price floor; requires signed-in customer + CSRF). |
 | `POST` | `/api/v1/public/subscriptions/{subscription_id}/cancel` | Owner-scoped self-serve cancellation (cancels trial immediately before day-8 auto-charge or stops period renewal). |
 | `GET` | `/api/v1/public/downloads/{platform}` | Download SHA-256-checksummed `macos` or `windows` bootstrap launcher ZIP (any active or unexpired 7-day trial subscription unlocks both platforms). |
+| `POST` | `/api/v1/review/scan-iac` | Scan Terraform, Kubernetes YAML, JSON IAM, and Dockerfiles for AWS/GCP/Azure/container misconfigurations. |
+| `POST` | `/api/v1/review/coverage-check` | Parse Cobertura XML (XXE-safe), LCOV, or pytest-cov JSON and enforce total + changed-line diff coverage gates. |
+| `POST` | `/api/v1/review/quality-gate` | Evaluate unified PR merge gates across score, severity counts, secrets, IaC, license policy, and coverage (`pass`/`warn`/`block`). |
+| `POST` | `/api/v1/review/complexity-smells` | Compute Python AST cyclomatic/nesting/param/length complexity and run extensible builtin + custom smell rule packs. |
+| `POST` | `/api/v1/review/generate-docstrings` | Synthesize AST-verified Google-style Python docstrings or JSDoc stubs for undocumented symbols. |
+| `POST` | `/api/v1/review/sbom` | Export CycloneDX 1.5 or SPDX 2.3 JSON SBOM with `purl` identifiers and SHA-256 digest from dependency manifests. |
+| `POST` | `/api/v1/review/pr-chat` | Evidence-grounded, DLP-sanitized, PromptGuard-protected Q&A on PR diffs and recorded findings. |
+| `POST` | `/api/v1/review/jira-scope` | Verify changed files and diff hunks against Jira ticket acceptance criteria and allowed paths (flags scope creep). |
+| `POST` | `/api/v1/review/scan-repo` | Multi-file full-repository analyzer (path-traversal safe) running DLP, SAST, IaC, complexity, smells, and slop scoring. |
+| `POST` | `/api/v1/autofix/batch-plan` | Generate AST-verified batch auto-fix diffs across up to 500 deterministic findings (human review required). |
+| `POST` | `/api/v1/integrations/suggestion` | Format provider-native one-click committable suggestion blocks for GitHub, GitLab, Bitbucket, and Azure DevOps. |
+| `POST` | `/api/v1/integrations/webhooks/bitbucket` | Fail-closed Bitbucket Cloud PR webhook verified by HMAC-SHA256 `X-Hub-Signature`. |
+| `POST` | `/api/v1/integrations/webhooks/azure-devops` | Fail-closed Azure DevOps Service Hook verified by constant-time shared token. |
+| `GET` | `/api/v1/rules/prompts` | List customizable team/repo review prompt profiles filtered by org. |
+| `POST` | `/api/v1/rules/prompts` | Create a PromptGuard-validated team/repo review prompt profile. |
+| `POST` | `/api/v1/dashboards/events` | Record review quality, coverage, and PR cycle-time SLA telemetry events. |
+| `GET` | `/api/v1/dashboards/quality` | Org/repo/team Code Quality Dashboard (average score, coverage, smells, complex functions). |
+| `GET` | `/api/v1/dashboards/security` | Security Dashboard with severity breakdown, categories, open/resolved counts, and MTTR. |
+| `POST` | `/api/v1/dashboards/remediation` | Create a tracked remediation finding (`open` → `triaged` → `in_progress` → `resolved` / `accepted_risk`). |
+| `PUT` | `/api/v1/dashboards/remediation/{finding_id}` | Update remediation finding status (owner-scoped or `Role.ADMIN`). |
+| `GET` | `/api/v1/dashboards/productivity` | Developer productivity report with PR cycle time avg/p50/p95 and SLA attainment %. |
+| `GET` | `/api/v1/reports/audit/export` | Export one-click formula-safe CSV or pure-Python PDF 1.4 security/quality/compliance audit reports (`X-Content-SHA256`). |
 | `GET` | `/health` | Service health alias (minimal disclosure). |
 | `GET` | `/health/live` | Liveness probe. |
 | `GET` | `/health/ready` | Readiness probe (version and status). |
@@ -254,6 +276,8 @@ In addition to the default single-service entrypoint (`app.main:app`), codeClap 
 - [Looker Studio Setup Guide](docs/LOOKER_STUDIO_SETUP.md)
 - [Enterprise Features Guide](docs/ENTERPRISE_FEATURES.md)
 - [VS Code & Cloud Shell Extension](extensions/vscode-codeclap/README.md)
+- [JetBrains Plugin Scaffold](extensions/jetbrains-codeclap/README.md)
+- [Visual Studio Extension Scaffold](extensions/visualstudio-codeclap/README.md)
 - [Contributing Guide](CONTRIBUTING.md)
 - [Code of Conduct](CODE_OF_CONDUCT.md)
 - [Changelog](CHANGELOG.md)

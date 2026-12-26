@@ -19,6 +19,7 @@ from app.api.v1.adapters import router as adapters_router
 from app.api.v1.admin import router as admin_router
 from app.api.v1.admin_auth import auth_router as admin_auth_router
 from app.api.v1.autofix import router as autofix_router
+from app.api.v1.enterprise_suite import router as enterprise_router
 from app.api.v1.growth import router as growth_router
 from app.api.v1.health import router as health_router
 from app.api.v1.integrations import router as integrations_router
@@ -217,6 +218,7 @@ app.include_router(adapters_router, prefix="/api/v1")
 app.include_router(admin_auth_router, prefix="/api/v1")
 app.include_router(admin_router, prefix="/api/v1")
 app.include_router(public_site_router, prefix="/api/v1")
+app.include_router(enterprise_router, prefix="/api/v1")
 
 # Static assets and Web UI
 # Static assets and Web UI (separate compiled React apps for public website and admin console)
