@@ -218,14 +218,18 @@ async def test_individual_locks_one_user_and_business_caps_ten_added_users(monke
             )
         ).status_code == 404
 
-        # Admin removes dev1 -> immediate revocation (402 on download) and 1 slot frees up
+        # Admin removes dev1 -> immediate entitlement revocation and 1 slot frees up
         r_del = await admin_client.delete(
             f"/api/v1/public/subscriptions/{biz_sub_id}/members/{member_ids[0]}",
             headers={USER_CSRF_HEADER: csrf_admin},
         )
         assert r_del.status_code == 200
         assert r_del.json()["members_count"] == 8
-        assert (await member_client.get("/api/v1/public/downloads/macos")).status_code == 402
+        ent_after = (await member_client.get("/api/v1/public/account/entitlement")).json()
+        assert ent_after["has_active_subscription"] is False
+        assert ent_after["allowed_platforms"] == []
+        # Installer package remains publicly downloadable without a subscription
+        assert (await member_client.get("/api/v1/public/downloads/macos")).status_code == 200
 
         # Slot is reusable now for dev10@acme.test
         r_10_ok = await admin_client.post(
@@ -318,7 +322,9 @@ async def test_business_members_across_split_microservices(monkeypatch):
             headers={USER_CSRF_HEADER: csrf_a},
         )
         assert r_rem.status_code == 200 and r_rem.json()["members_count"] == 0
-        assert (await mem_c.get("/api/v1/public/downloads/macos")).status_code == 402
+        mem_ent_after = (await mem_c.get("/api/v1/public/account/entitlement")).json()
+        assert mem_ent_after["has_active_subscription"] is False
+        assert (await mem_c.get("/api/v1/public/downloads/macos")).status_code == 200
     await site_reg.aclose_all()
     get_microservices_settings.cache_clear()
 

@@ -257,8 +257,8 @@ async def _fetch_entitlement(
             access_until = None
             notif_msg = (
                 "Waiting for payment gateway confirmation. Complete CodeClap code reviewer "
-                "access and software downloads will unlock immediately once your payment is "
-                "confirmed, and we will send you a confirmation email."
+                "services will unlock immediately once your payment is confirmed, and we will "
+                "send you a confirmation email."
             )
             notif_sev = "warning"
         else:
@@ -856,28 +856,15 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
     @site_app.get(
         "/api/v1/public/downloads/{platform}", dependencies=[Depends(check_public_rate_limit)]
     )
-    async def downloads(
-        platform: str,
-        user: CustomerPublic = Depends(require_customer_user),
-    ) -> Response:
+    async def downloads(platform: str) -> Response:
         plat = platform.strip().lower()
         if plat not in ("macos", "windows"):
             raise HTTPException(status_code=400, detail="Platform must be 'macos' or 'windows'.")
-        ent = await _fetch_entitlement(
-            reg, user.user_id, user_email=user.email, email_verified=user.email_verified
-        )
-        active = ent.get("_active_raw") or []
-        if not active:
-            raise HTTPException(
-                status_code=status.HTTP_402_PAYMENT_REQUIRED,
-                detail="An active subscription is required to download CodeClap.",
-            )
-        matching = active[0]
         zip_bytes, filename, sha256_hex = build_platform_package(
             platform=plat,
             app_version=get_settings().app_version,
-            subscription_id=str(matching.get("subscription_id") or "sub"),
-            plan_tier=str(matching.get("plan_tier") or "individual"),
+            subscription_id="public",
+            plan_tier="subscription_required",
         )
         return Response(
             content=zip_bytes,

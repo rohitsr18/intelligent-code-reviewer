@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { downloadCodeClapPackage } from "../shared/download.js";
 import { copyToClipboard } from "../shared/format.js";
 
 const OS_LABELS = {
@@ -14,7 +15,24 @@ export default function PlatformSwitcher({
   onSubscribe,
 }) {
   const [copiedKey, setCopiedKey] = useState("");
+  const [downloading, setDownloading] = useState("");
+  const [dlMsg, setDlMsg] = useState("");
+  const [dlErr, setDlErr] = useState("");
   const current = platforms.find((p) => p.id === activePlatform) || platforms[0] || null;
+
+  const handleDownload = async (osId) => {
+    setDlErr("");
+    setDlMsg("");
+    setDownloading(osId);
+    try {
+      const summary = await downloadCodeClapPackage(osId);
+      setDlMsg(`Download started: ${summary}`);
+    } catch (err) {
+      setDlErr(`Download failed: ${err.message || err}`);
+    } finally {
+      setDownloading("");
+    }
+  };
 
   const handleCopy = async (key, text) => {
     try {
@@ -71,13 +89,45 @@ export default function PlatformSwitcher({
                   <li key={item}>{item}</li>
                 ))}
               </ul>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={(e) => onSubscribe("individual", e.currentTarget)}
-              >
-                Subscribe — Includes macOS &amp; Windows
-              </button>
+              <div className="workflow-actions">
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={Boolean(downloading)}
+                  onClick={() => handleDownload("macos")}
+                >
+                  {downloading === "macos" ? "Preparing…" : "Download for macOS"}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-outline"
+                  disabled={Boolean(downloading)}
+                  onClick={() => handleDownload("windows")}
+                >
+                  {downloading === "windows" ? "Preparing…" : "Download for Windows"}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={(e) => onSubscribe("individual", e.currentTarget)}
+                >
+                  Subscribe to Unlock Service
+                </button>
+              </div>
+              <p className="fine-print left">
+                Free to download without a subscription. Sign in or sign up with a valid,
+                payment-confirmed subscription to use full CodeClap services.
+              </p>
+              {dlErr ? (
+                <div className="inline-alert inline-danger" role="alert">
+                  {dlErr}
+                </div>
+              ) : null}
+              {dlMsg ? (
+                <div className="inline-alert inline-ok" role="status">
+                  {dlMsg}
+                </div>
+              ) : null}
             </div>
 
             <div className="terminal-card">

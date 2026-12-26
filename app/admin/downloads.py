@@ -53,11 +53,15 @@ def main() -> int:
     base = _base_url()
     token = os.environ.get("CODECLAP_ACCESS_TOKEN", "").strip()
     if not token:
-        sys.stdout.write("Sign in with your subscribed CodeClap account to launch services.\\n")
+        sys.stdout.write(
+            "Sign in or sign up with a valid CodeClap subscription to use CodeClap services.\\n"
+        )
         identifier = input("Email or phone: ").strip()
         password = getpass.getpass("Password: ")
         if not identifier or not password:
-            sys.stderr.write(f"Sign-in required. Visit {base}/site to sign in or subscribe.\\n")
+            sys.stderr.write(
+                f"Sign-in required. Visit {base}/site?auth=signin to sign in or sign up with a valid subscription.\\n"
+            )
             return 2
         try:
             res = _request_json(
@@ -131,8 +135,9 @@ def build_platform_package(
         "packaging": "bootstrap_launcher_zip",
         "requires_active_subscription": True,
         "note": (
-            "Bootstrap launcher package containing OS-native scripts. "
-            "Requires Python 3.11+, Git, and an active signed-in CodeClap subscription."
+            "Free to download for macOS and Windows. Requires Python 3.11+, Git, and "
+            "signing in or signing up with a valid, payment-confirmed CodeClap subscription "
+            "to use full CodeClap services."
         ),
     }
 
@@ -143,7 +148,9 @@ def build_platform_package(
         "IMPORTANT PACKAGING & SECURITY NOTICE\n"
         "-------------------------------------\n"
         "This ZIP contains clean, auditable launcher scripts (no unsigned binaries).\n"
-        "Prerequisites: Python 3.11+, Git, and an active signed-in CodeClap subscription.\n"
+        "Downloads are free without a subscription. To run full CodeClap services, you must\n"
+        "sign in or sign up with a valid, payment-confirmed CodeClap subscription.\n"
+        "Prerequisites: Python 3.11+ and Git.\n"
         "If your subscription ends, launching is blocked until you resubscribe.\n"
         "Payments for charged billing periods are non-refundable (except where required by law).\n\n"
     )

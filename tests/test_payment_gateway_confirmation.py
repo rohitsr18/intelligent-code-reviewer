@@ -134,12 +134,15 @@ async def test_gateway_confirmation_unlocks_immediately_and_sends_email(monkeypa
             assert sub_data["download_ready"] is False
             assert sub_data["allowed_downloads"] == []
 
-            # Service, downloads, and entitlement MUST stay locked before gateway confirmation
+            # Downloads are open even before confirmation (with zero tenant leak);
+            # full CodeClap service & entitlement MUST stay locked until gateway confirmation.
             r_models_locked = await c.get("/api/v1/review/models")
             assert r_models_locked.status_code == 402
             assert r_models_locked.json()["detail"]["code"] == "PAYMENT_PENDING"
-            assert (await c.get("/api/v1/public/downloads/macos")).status_code == 402
-            assert (await c.get("/api/v1/public/downloads/windows")).status_code == 402
+            r_dl_mac_pub = await c.get("/api/v1/public/downloads/macos")
+            assert r_dl_mac_pub.status_code == 200
+            assert sub_id.encode("utf-8") not in r_dl_mac_pub.content
+            assert (await c.get("/api/v1/public/downloads/windows")).status_code == 200
             ent_locked = (await c.get("/api/v1/public/account/entitlement")).json()
             assert ent_locked["has_active_subscription"] is False
             assert ent_locked["access_code"] == "PAYMENT_PENDING"

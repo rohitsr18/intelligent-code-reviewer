@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { apiRequest } from "../shared/api.js";
+import { downloadCodeClapPackage } from "../shared/download.js";
 import { fmtMoney } from "../shared/format.js";
 import { CardBrandLogo } from "./CardBrandLogo.jsx";
 import AccountContactCard from "./account/AccountContactCard.jsx";
@@ -56,7 +57,6 @@ export default function AccountDownloadsPanel({
   if (!user || !open) return null;
 
   const subs = entitlement?.subscriptions || [];
-  const allowed = new Set(entitlement?.allowed_platforms || []);
   const hasActive = Boolean(entitlement?.has_active_subscription);
   const primaryOs = device?.os === "windows" ? "windows" : "macos";
   const otherOs = primaryOs === "windows" ? "macos" : "windows";
@@ -104,34 +104,8 @@ export default function AccountDownloadsPanel({
     setDlSha("");
     setDownloading(osId);
     try {
-      const resp = await fetch(`/api/v1/public/downloads/${encodeURIComponent(osId)}`, {
-        credentials: "same-origin",
-      });
-      if (!resp.ok) {
-        let msg = `HTTP ${resp.status}`;
-        try {
-          const j = await resp.json();
-          msg = j.detail || msg;
-        } catch {
-          // keep HTTP status
-        }
-        setDlError(msg);
-        return;
-      }
-      const sha = resp.headers.get("X-Content-SHA256") || "";
-      const disp = resp.headers.get("Content-Disposition") || "";
-      const match = /filename="([^"]+)"/.exec(disp);
-      const fname = match ? match[1] : `codeclap-${osId}-bootstrap.zip`;
-      const blob = await resp.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = fname;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-      setDlSha(`${fname} • SHA-256: ${sha.slice(0, 16)}…`);
+      const summary = await downloadCodeClapPackage(osId);
+      setDlSha(summary);
     } catch (err) {
       setDlError(`Download failed: ${err.message || err}`);
     } finally {
@@ -256,54 +230,48 @@ export default function AccountDownloadsPanel({
                 </div>
               ) : null}
 
-              {hasActive ? (
-                <div className="download-hero">
-                  <div>
-                    <span className="badge-glow">Payment Confirmed · Ready to Download</span>
-                    <h4>
-                      Recommended:{" "}
-                      {primaryOs === "windows"
-                        ? "Windows (x64 / ARM64)"
-                        : "macOS (Apple Silicon & Intel)"}
-                    </h4>
-                    <p className="muted">
-                      SHA-256 verified launcher package (.zip) with live sign-in and subscription
-                      verification built in.
-                    </p>
-                  </div>
-                  <div className="download-btns">
-                    {allowed.has(primaryOs) ? (
-                      <button
-                        type="button"
-                        className="btn btn-primary btn-sm"
-                        disabled={Boolean(downloading)}
-                        onClick={() => triggerDownload(primaryOs)}
-                      >
-                        {downloading === primaryOs
-                          ? "Preparing…"
-                          : `Download for ${primaryOs === "windows" ? "Windows" : "macOS"}`}
-                      </button>
-                    ) : null}
-                    {allowed.has(otherOs) ? (
-                      <button
-                        type="button"
-                        className="btn btn-outline btn-sm"
-                        disabled={Boolean(downloading)}
-                        onClick={() => triggerDownload(otherOs)}
-                      >
-                        {downloading === otherOs
-                          ? "Preparing…"
-                          : `Also for ${otherOs === "windows" ? "Windows" : "macOS"}`}
-                      </button>
-                    ) : null}
-                  </div>
+              <div className="download-hero">
+                <div>
+                  <span className="badge-glow">
+                    {hasActive
+                      ? "Subscription Active · Service Unlocked"
+                      : "Free Download · Subscription Required to Run"}
+                  </span>
+                  <h4>
+                    Recommended:{" "}
+                    {primaryOs === "windows"
+                      ? "Windows (x64 / ARM64)"
+                      : "macOS (Apple Silicon & Intel)"}
+                  </h4>
+                  <p className="muted">
+                    {hasActive
+                      ? "SHA-256 verified launcher package (.zip) with live sign-in and subscription verification built in."
+                      : "Download for macOS or Windows anytime. Sign in with a valid, payment-confirmed subscription to use CodeClap services."}
+                  </p>
                 </div>
-              ) : !entitlement?.notification_message ? (
-                <div className="inline-alert inline-warn">
-                  No active subscription yet. Choose Individual or Business to unlock CodeClap
-                  access and macOS/Windows downloads once payment is confirmed.
+                <div className="download-btns">
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={Boolean(downloading)}
+                    onClick={() => triggerDownload(primaryOs)}
+                  >
+                    {downloading === primaryOs
+                      ? "Preparing…"
+                      : `Download for ${primaryOs === "windows" ? "Windows" : "macOS"}`}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    disabled={Boolean(downloading)}
+                    onClick={() => triggerDownload(otherOs)}
+                  >
+                    {downloading === otherOs
+                      ? "Preparing…"
+                      : `Also for ${otherOs === "windows" ? "Windows" : "macOS"}`}
+                  </button>
                 </div>
-              ) : null}
+              </div>
 
               {subs.length ? (
                 <div className="sub-list">

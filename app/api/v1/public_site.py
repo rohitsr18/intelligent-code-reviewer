@@ -1274,10 +1274,13 @@ async def remove_business_subscription_member(
 @router.get("/downloads/{platform}", dependencies=[Depends(check_public_rate_limit)])
 async def download_platform_software(
     platform: str,
-    user: CustomerPublic = Depends(require_customer_user),
     store: AdminOperationsStore = Depends(get_admin_store),
 ) -> Response:
-    """Serves OS-specific bootstrap ZIP to subscribed owners or active Business team members."""
+    """Serves OS-specific bootstrap ZIP publicly (no subscription required to download).
+
+    Running full CodeClap services still strictly requires signing in or signing up with a
+    valid, payment-confirmed subscription (enforced both server-side and by verify_subscription.py).
+    """
     plat = platform.strip().lower()
     if plat not in ("macos", "windows"):
         raise HTTPException(
@@ -1285,30 +1288,17 @@ async def download_platform_software(
             detail="Platform must be 'macos' or 'windows'.",
         )
 
-    mine = [s for s in store.list_subscriptions() if s.owner_user_id == user.user_id]
-    entitled = [s for s in mine if _is_entitled_sub(s)]
-    if not entitled:
-        member_email = _eligible_member_email(user)
-        if member_email:
-            entitled = store.list_member_subscriptions(member_email)
-    if not entitled:
-        raise HTTPException(
-            status_code=status.HTTP_402_PAYMENT_REQUIRED,
-            detail="An active subscription or 7-day free trial is required to download CodeClap.",
-        )
-
-    matching = entitled[0]
     zip_bytes, filename, sha256_hex = build_platform_package(
         platform=plat,
         app_version=get_settings().app_version,
-        subscription_id=matching.subscription_id,
-        plan_tier=matching.plan_tier,
+        subscription_id="public",
+        plan_tier="subscription_required",
     )
     store.record_audit(
-        actor_user_id=user.user_id,
-        actor_email=user.email or user.phone_masked or user.user_id,
+        actor_user_id="public",
+        actor_email="public@download",
         action="software_downloaded",
-        target=f"{matching.subscription_id}:{plat}:{sha256_hex[:12]}",
+        target=f"public:{plat}:{sha256_hex[:12]}",
     )
     return Response(
         content=zip_bytes,
