@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import os
 import re
@@ -12,7 +13,10 @@ from fastapi.responses import FileResponse, JSONResponse
 from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from app.admin.background import monitor_loop
+from app.admin.monitor import PerformanceTelemetryMiddleware
 from app.api.v1.adapters import router as adapters_router
+from app.api.v1.admin import router as admin_router
 from app.api.v1.autofix import router as autofix_router
 from app.api.v1.growth import router as growth_router
 from app.api.v1.health import router as health_router
@@ -49,7 +53,20 @@ _CSP_POLICY = (
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     current_settings = get_settings()
     current_settings.validate_production_security()
-    yield
+    stop_event = asyncio.Event()
+    monitor_task = None
+    if current_settings.admin_monitor_enabled:
+        monitor_task = asyncio.create_task(monitor_loop(stop_event))
+    try:
+        yield
+    finally:
+        stop_event.set()
+        if monitor_task is not None:
+            monitor_task.cancel()
+            try:
+                await monitor_task
+            except asyncio.CancelledError:
+                pass
 
 
 app = FastAPI(
@@ -165,6 +182,7 @@ class _PayloadTooLargeError(Exception):
 
 
 app.add_middleware(MaxRequestBodyMiddleware)
+app.add_middleware(PerformanceTelemetryMiddleware)
 
 
 @app.middleware("http")
@@ -194,10 +212,12 @@ app.include_router(privacy_router, prefix="/api/v1")
 app.include_router(integrations_router, prefix="/api/v1")
 app.include_router(autofix_router, prefix="/api/v1")
 app.include_router(adapters_router, prefix="/api/v1")
+app.include_router(admin_router, prefix="/api/v1")
 
 # Static assets and Web UI
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
 INDEX_HTML = os.path.join(STATIC_DIR, "index.html")
+ADMIN_HTML = os.path.join(STATIC_DIR, "admin.html")
 
 if os.path.exists(STATIC_DIR):
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
@@ -212,6 +232,21 @@ async def serve_ui():
     return JSONResponse(
         status_code=status.HTTP_404_NOT_FOUND,
         content={"detail": "Web UI not found"},
+    )
+
+
+@app.get("/admin", include_in_schema=False)
+async def serve_admin_ui():
+    """Serves the Admin Operations Console HTML shell (data endpoints strictly require Role.ADMIN)."""
+    if os.path.exists(ADMIN_HTML):
+        return FileResponse(
+            ADMIN_HTML,
+            media_type="text/html",
+            headers={"Cache-Control": "no-store", "Pragma": "no-cache"},
+        )
+    return JSONResponse(
+        status_code=status.HTTP_404_NOT_FOUND,
+        content={"detail": "Admin console not found"},
     )
 
 

@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <title>Code Sarathi — Admin Operations Console</title>
+  <link rel="stylesheet" href="/static/styles.css">
+  <link rel="stylesheet" href="/static/admin.css">
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">CS</div>
+        <div>
+          <div class="brand-title-row">
+            <h1 class="brand-title">Admin Operations Console</h1>
+            <span class="badge badge-version">RBAC: Admin Only</span>
+          </div>
+          <p class="brand-subtitle">24×7 Performance Monitoring, Subscriptions, Payments &amp; Alerting</p>
+        </div>
+      </div>
+      <div class="header-status-group">
+        <span id="admin-identity-badge" class="badge hidden"></span>
+        <label class="badge" for="auto-refresh-toggle">
+          <input type="checkbox" id="auto-refresh-toggle" checked> Auto-Refresh (15s)
+        </label>
+        <button type="button" id="admin-refresh-btn" class="btn btn-sm">Refresh</button>
+        <a href="/" class="btn btn-sm">Back to Studio</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="main-container">
+    <div id="admin-forbidden" class="panel hidden" role="alert">
+      <h2>403 — Administrator Access Required</h2>
+      <p class="hint-text">This console is restricted exclusively to users holding the <strong>admin</strong> role. Access attempts are audited.</p>
+    </div>
+
+    <div id="admin-error-banner" class="alert alert-danger hidden" role="alert"></div>
+    <div id="admin-status-banner" class="alert alert-ok hidden" role="status"></div>
+
+    <div id="admin-dashboard" class="admin-stack hidden">
+      <!-- 24x7 Active Alerts -->
+      <section class="panel" aria-label="Active alerts">
+        <div class="panel-header">
+          <h2 class="panel-title">24×7 Active Alerts</h2>
+          <span id="active-alerts-count" class="badge">0</span>
+        </div>
+        <div id="alerts-feed" class="admin-stack-sm"></div>
+      </section>
+
+      <!-- Live Performance KPIs -->
+      <section class="panel" aria-label="Performance telemetry">
+        <div class="panel-header">
+          <h2 class="panel-title">Live Performance &amp; SLA</h2>
+          <select id="perf-window-select" aria-label="Telemetry window">
+            <option value="60">Last 1 min</option>
+            <option value="300" selected>Last 5 min</option>
+            <option value="3600">Last 1 hour</option>
+            <option value="86400">Last 24 hours</option>
+          </select>
+        </div>
+        <div id="perf-kpis" class="kpi-grid"></div>
+        <div class="data-table-wrap">
+          <table>
+            <caption class="sr-only">Slowest endpoints by P95 latency</caption>
+            <thead>
+              <tr>
+                <th scope="col">Endpoint</th>
+                <th scope="col">Requests</th>
+                <th scope="col">5xx Errors</th>
+                <th scope="col">Avg Latency</th>
+                <th scope="col">P95 Latency</th>
+              </tr>
+            </thead>
+            <tbody id="slow-endpoints-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Revenue & Billing KPIs -->
+      <section class="panel" aria-label="Billing summary">
+        <div class="panel-header">
+          <h2 class="panel-title">Revenue &amp; Subscriptions</h2>
+          <span id="payments-mode-badge" class="badge">PCI-Safe Metadata Only</span>
+        </div>
+        <div id="billing-kpis" class="kpi-grid"></div>
+      </section>
+
+      <!-- Subscriptions Management -->
+      <section class="panel" aria-label="Subscriptions">
+        <div class="panel-header">
+          <h2 class="panel-title">Subscriptions</h2>
+        </div>
+        <form id="create-sub-form" class="form-grid form-grid-2">
+          <div class="field">
+            <label for="sub-org-id">Organization ID</label>
+            <input type="text" id="sub-org-id" required maxlength="64" placeholder="acme-corp">
+          </div>
+          <div class="field">
+            <label for="sub-org-name">Organization Name</label>
+            <input type="text" id="sub-org-name" required maxlength="120" placeholder="Acme Corp">
+          </div>
+          <div class="field">
+            <label for="sub-plan-tier">Plan Tier</label>
+            <select id="sub-plan-tier">
+              <option value="community_byok">Community / BYOK</option>
+              <option value="team_flat" selected>Team Flat</option>
+              <option value="enterprise_vpc">Enterprise VPC</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="sub-amount-usd">Monthly Amount (USD)</label>
+            <input type="text" id="sub-amount-usd" inputmode="decimal" placeholder="299.00" value="299.00">
+          </div>
+          <div class="field">
+            <label for="sub-seats">Seats</label>
+            <input type="text" id="sub-seats" inputmode="numeric" value="10">
+          </div>
+          <div class="field">
+            <label for="sub-masked-pm">Masked Payment Method (never PAN)</label>
+            <input type="text" id="sub-masked-pm" maxlength="64" placeholder="Invoice / Visa last4 4242">
+          </div>
+          <div class="action-row">
+            <button type="submit" id="create-sub-btn" class="btn btn-sm btn-primary">Add Subscription</button>
+          </div>
+        </form>
+        <div class="data-table-wrap">
+          <table>
+            <caption class="sr-only">Customer subscriptions</caption>
+            <thead>
+              <tr>
+                <th scope="col">ID</th>
+                <th scope="col">Organization</th>
+                <th scope="col">Tier</th>
+                <th scope="col">Status</th>
+                <th scope="col">Monthly</th>
+                <th scope="col">Seats</th>
+                <th scope="col">Action</th>
+              </tr>
+            </thead>
+            <tbody id="subs-table-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Payments Ledger -->
+      <section class="panel" aria-label="Payments ledger">
+        <div class="panel-header">
+          <h2 class="panel-title">Payments Ledger</h2>
+        </div>
+        <form id="record-pay-form" class="form-grid form-grid-2">
+          <div class="field">
+            <label for="pay-org-id">Organization ID</label>
+            <input type="text" id="pay-org-id" required maxlength="64" placeholder="acme-corp">
+          </div>
+          <div class="field">
+            <label for="pay-amount-usd">Amount (USD)</label>
+            <input type="text" id="pay-amount-usd" inputmode="decimal" placeholder="299.00" value="299.00">
+          </div>
+          <div class="field">
+            <label for="pay-status">Status</label>
+            <select id="pay-status">
+              <option value="succeeded" selected>Succeeded</option>
+              <option value="pending">Pending</option>
+              <option value="failed">Failed</option>
+              <option value="refunded">Refunded</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="pay-invoice-id">External Invoice ID (optional)</label>
+            <input type="text" id="pay-invoice-id" maxlength="128" placeholder="inv_2026_001">
+          </div>
+          <div class="action-row">
+            <button type="submit" id="record-pay-btn" class="btn btn-sm btn-primary">Record Payment</button>
+          </div>
+        </form>
+        <div class="data-table-wrap">
+          <table>
+            <caption class="sr-only">Recorded customer payments</caption>
+            <thead>
+              <tr>
+                <th scope="col">Payment ID</th>
+                <th scope="col">Org</th>
+                <th scope="col">Amount</th>
+                <th scope="col">Status</th>
+                <th scope="col">Provider</th>
+                <th scope="col">Recorded</th>
+              </tr>
+            </thead>
+            <tbody id="payments-table-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Admin Audit Trail -->
+      <section class="panel" aria-label="Admin audit trail">
+        <div class="panel-header">
+          <h2 class="panel-title">Admin Audit Log</h2>
+        </div>
+        <div class="data-table-wrap">
+          <table>
+            <caption class="sr-only">Recent administrative actions</caption>
+            <thead>
+              <tr>
+                <th scope="col">Time</th>
+                <th scope="col">Actor</th>
+                <th scope="col">Action</th>
+                <th scope="col">Target</th>
+              </tr>
+            </thead>
+            <tbody id="audit-table-body"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <script src="/static/admin.js" defer></script>
+</body>
+</html>

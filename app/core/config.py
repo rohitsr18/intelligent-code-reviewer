@@ -194,6 +194,30 @@ class Settings(BaseSettings):
         default=5000.0, gt=0.0, alias="VERTEX_ADAPTER_MAX_LATENCY_MS"
     )
 
+    # Admin Portal, Billing & 24x7 Alerting (PCI-safe metadata only; fail-closed webhooks)
+    payments_enabled: bool = Field(default=False, alias="PAYMENTS_ENABLED")
+    stripe_webhook_secret: Optional[SecretStr] = Field(default=None, alias="STRIPE_WEBHOOK_SECRET")
+    admin_alert_webhook_url: Optional[SecretStr] = Field(
+        default=None, alias="ADMIN_ALERT_WEBHOOK_URL"
+    )
+    admin_alert_allowed_hosts: List[str] = Field(
+        default_factory=lambda: ["hooks.slack.com", "chat.googleapis.com"],
+        alias="ADMIN_ALERT_ALLOWED_HOSTS",
+    )
+    admin_alert_error_rate_pct: float = Field(
+        default=5.0, gt=0.0, le=100.0, alias="ADMIN_ALERT_ERROR_RATE_PCT"
+    )
+    admin_alert_p95_latency_ms: float = Field(
+        default=2000.0, gt=0.0, alias="ADMIN_ALERT_P95_LATENCY_MS"
+    )
+    admin_alert_cooldown_seconds: int = Field(
+        default=300, ge=10, le=86_400, alias="ADMIN_ALERT_COOLDOWN_SECONDS"
+    )
+    admin_monitor_interval_seconds: int = Field(
+        default=30, ge=5, le=3600, alias="ADMIN_MONITOR_INTERVAL_SECONDS"
+    )
+    admin_monitor_enabled: bool = Field(default=False, alias="ADMIN_MONITOR_ENABLED")
+
     @property
     def is_local_env(self) -> bool:
         return self.environment.strip().lower() in ("development", "test", "testing")

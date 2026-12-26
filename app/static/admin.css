@@ -1,0 +1,32 @@
+/* Admin Operations Console supplemental layout styles (CSP strict, WCAG AA) */
+.admin-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.admin-stack-sm {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.alert-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.kpi-ok {
+  border-color: #34d399;
+}
+
+.kpi-warn {
+  border-color: #fbbf24;
+}
+
+.kpi-danger {
+  border-color: #fb7185;
+}

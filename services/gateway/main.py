@@ -16,6 +16,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.staticfiles import StaticFiles
 
+from app.admin.monitor import PerformanceTelemetryMiddleware
+from app.api.v1.admin import router as admin_router
 from app.auth.iap import get_current_user
 from app.auth.models import AuthenticatedUser
 from app.core.config import get_settings
@@ -37,6 +39,7 @@ logger = logging.getLogger(__name__)
 
 _STATIC_DIR = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "..", "app", "static"))
 _INDEX_HTML = os.path.join(_STATIC_DIR, "index.html")
+_ADMIN_HTML = os.path.join(_STATIC_DIR, "admin.html")
 
 _STATIC_ANALYSIS_PATHS = frozenset(
     {
@@ -161,6 +164,8 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
         title="Code Sarathi — API Gateway & Web BFF",
         registry=reg,
     )
+    gateway_app.add_middleware(PerformanceTelemetryMiddleware)
+    gateway_app.include_router(admin_router, prefix="/api/v1")
 
     # Apply strict CORS policy at the single public boundary
     settings = get_settings()
@@ -189,6 +194,19 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
         return JSONResponse(
             status_code=status.HTTP_404_NOT_FOUND,
             content={"detail": "Web UI not found"},
+        )
+
+    @gateway_app.get("/admin", include_in_schema=False)
+    async def serve_admin_ui():
+        if os.path.exists(_ADMIN_HTML):
+            return FileResponse(
+                _ADMIN_HTML,
+                media_type="text/html",
+                headers={"Cache-Control": "no-store", "Pragma": "no-cache"},
+            )
+        return JSONResponse(
+            status_code=status.HTTP_404_NOT_FOUND,
+            content={"detail": "Admin console not found"},
         )
 
     @gateway_app.get(
