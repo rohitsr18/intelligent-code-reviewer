@@ -168,8 +168,7 @@ async def submit_code_for_review(
         from app.admin.store import get_admin_store
 
         has_active_sub = any(
-            s.status == SubscriptionStatus.ACTIVE
-            and (s.owner_user_id == user.user_id or s.org_id == user.user_id)
+            s.status == SubscriptionStatus.ACTIVE and s.owner_user_id == user.user_id
             for s in get_admin_store().list_subscriptions()
         )
         if not has_active_sub:

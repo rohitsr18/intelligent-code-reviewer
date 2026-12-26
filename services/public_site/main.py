@@ -11,6 +11,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Res
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.staticfiles import StaticFiles
 
+from app.admin.captcha import verify_captcha_if_required
 from app.admin.downloads import build_platform_package
 from app.admin.geo import (
     INTERNAL_GEO_COUNTRY_HEADER,
@@ -36,7 +37,7 @@ from app.api.v1.public_site import (
     require_customer_user,
 )
 from app.core.config import get_settings
-from app.core.rate_limiter import check_api_rate_limit
+from app.core.rate_limiter import check_auth_rate_limit, check_public_rate_limit, get_client_ip
 from app.microservices import (
     CircuitOpenError,
     ServiceCallError,
@@ -61,7 +62,7 @@ def _require_client(reg: ServiceRegistry, name: str):
 
 async def _fetch_entitlement(reg: ServiceRegistry, user_id: str) -> Dict[str, Any]:
     billing = _require_client(reg, "billing-tax")
-    resp = await billing.get_json("/internal/v1/subscriptions")
+    resp = await billing.get_json("/internal/v1/subscriptions", params={"owner_user_id": user_id})
     if resp.status_code != 200:
         raise HTTPException(status_code=resp.status_code, detail=resp.text)
     mine: List[Dict[str, Any]] = [s for s in resp.json() if s.get("owner_user_id") == user_id]
@@ -132,13 +133,13 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
             INTERNAL_GEO_SOURCE_HEADER: geo.source,
         }
 
-    @site_app.get("/api/v1/public/geo", dependencies=[Depends(check_api_rate_limit)])
+    @site_app.get("/api/v1/public/geo", dependencies=[Depends(check_public_rate_limit)])
     async def public_geo(request: Request, response: Response) -> Dict[str, Any]:
         response.headers["Cache-Control"] = "no-store"
         geo, _ = _geo_headers(request)
         return geo.to_dict(price_protection_mode=get_settings().geo_price_protection_mode)
 
-    @site_app.get("/api/v1/public/catalog", dependencies=[Depends(check_api_rate_limit)])
+    @site_app.get("/api/v1/public/catalog", dependencies=[Depends(check_public_rate_limit)])
     async def public_catalog(
         request: Request,
         response: Response,
@@ -163,7 +164,7 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
         response.headers["Vary"] = _VARY_GEO_HEADER
         return upstream.json()
 
-    @site_app.post("/api/v1/public/quote", dependencies=[Depends(check_api_rate_limit)])
+    @site_app.post("/api/v1/public/quote", dependencies=[Depends(check_public_rate_limit)])
     async def public_quote(
         req: PublicQuoteRequest, request: Request, response: Response
     ) -> Dict[str, Any]:
@@ -187,14 +188,16 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
     @site_app.post(
         "/api/v1/public/auth/register",
         status_code=status.HTTP_201_CREATED,
-        dependencies=[Depends(check_api_rate_limit)],
+        dependencies=[Depends(check_auth_rate_limit)],
     )
     async def register(
         req: CustomerRegisterRequest,
+        request: Request,
         response: Response,
         auth_store: CustomerAuthStore = Depends(get_customer_auth_store),
     ) -> Dict[str, Any]:
         response.headers["Cache-Control"] = "no-store"
+        await verify_captcha_if_required(req.captcha_token, client_ip=get_client_ip(request))
         try:
             tok, csrf, user = auth_store.register(req)
         except CustomerAuthError as exc:
@@ -202,21 +205,26 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
         _set_user_cookie(response, tok)
         return {"user": user.model_dump(mode="json"), "csrf_token": csrf}
 
-    @site_app.post("/api/v1/public/auth/login", dependencies=[Depends(check_api_rate_limit)])
+    @site_app.post("/api/v1/public/auth/login", dependencies=[Depends(check_auth_rate_limit)])
     async def login(
         req: CustomerLoginRequest,
+        request: Request,
         response: Response,
         auth_store: CustomerAuthStore = Depends(get_customer_auth_store),
     ) -> Dict[str, Any]:
         response.headers["Cache-Control"] = "no-store"
+        client_ip = get_client_ip(request)
+        await verify_captcha_if_required(req.captcha_token, client_ip=client_ip)
         try:
-            tok, csrf, user = auth_store.authenticate(req.identifier, req.password)
+            tok, csrf, user = auth_store.authenticate(
+                req.identifier, req.password, client_ip=client_ip
+            )
         except CustomerAuthError as exc:
             raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
         _set_user_cookie(response, tok)
         return {"user": user.model_dump(mode="json"), "csrf_token": csrf}
 
-    @site_app.post("/api/v1/public/auth/logout", dependencies=[Depends(check_api_rate_limit)])
+    @site_app.post("/api/v1/public/auth/logout", dependencies=[Depends(check_public_rate_limit)])
     async def logout(
         request: Request,
         response: Response,
@@ -229,7 +237,7 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
         response.delete_cookie(key=USER_SESSION_COOKIE, path="/")
         return {"status": "signed_out"}
 
-    @site_app.get("/api/v1/public/auth/me", dependencies=[Depends(check_api_rate_limit)])
+    @site_app.get("/api/v1/public/auth/me", dependencies=[Depends(check_public_rate_limit)])
     async def me(
         request: Request,
         response: Response,
@@ -248,7 +256,7 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
         }
 
     @site_app.get(
-        "/api/v1/public/account/entitlement", dependencies=[Depends(check_api_rate_limit)]
+        "/api/v1/public/account/entitlement", dependencies=[Depends(check_public_rate_limit)]
     )
     async def entitlement(
         response: Response,
@@ -262,7 +270,7 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
     @site_app.post(
         "/api/v1/public/subscribe",
         status_code=status.HTTP_201_CREATED,
-        dependencies=[Depends(check_api_rate_limit)],
+        dependencies=[Depends(check_public_rate_limit)],
     )
     async def public_subscribe(
         req: PublicSubscribeRequest,
@@ -300,7 +308,7 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
         return upstream.json()
 
     @site_app.get(
-        "/api/v1/public/downloads/{platform}", dependencies=[Depends(check_api_rate_limit)]
+        "/api/v1/public/downloads/{platform}", dependencies=[Depends(check_public_rate_limit)]
     )
     async def downloads(
         platform: str,

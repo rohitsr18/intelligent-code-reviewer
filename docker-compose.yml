@@ -52,7 +52,8 @@ services:
       <<: *common-env
       SERVICE_NAME: analytics-rules
       APP_MODULE: services.analytics_rules.main:app
-      ANALYTICS_PSEUDONYM_KEY: ${ANALYTICS_PSEUDONYM_KEY:-local-dev-pseudonym-pepper-key}
+      # Local development compose only; production fails closed if ANALYTICS_PSEUDONYM_KEY is unset.
+      ANALYTICS_PSEUDONYM_KEY: ${ANALYTICS_PSEUDONYM_KEY:?Set ANALYTICS_PSEUDONYM_KEY (>=16 chars)}
     deploy:
       resources:
         limits:

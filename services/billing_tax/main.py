@@ -149,11 +149,18 @@ def create_app(*, store: Optional[AdminOperationsStore] = None) -> FastAPI:
         idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
         owner_user_id: Optional[str] = Header(default=None, alias="X-Customer-User-Id"),
     ) -> Dict[str, Any]:
+        safe_owner = (owner_user_id or "").strip()
+        if not safe_owner:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Missing required X-Customer-User-Id header.",
+            )
         safe_idem: Optional[str] = None
         if idempotency_key:
             cand = idempotency_key.strip()
             if _IDEM_KEY_SAFE_RE.fullmatch(cand):
-                safe_idem = f"{req.org_id}:{cand}"
+                # Scope idempotency strictly to (owner_user_id, org_id, key) to prevent cross-user leaks
+                safe_idem = f"{safe_owner}:{req.org_id}:{cand}"
                 with _idem_lock:
                     cached = _idem_results.get(safe_idem)
                     if cached is not None:
@@ -359,8 +366,12 @@ def create_app(*, store: Optional[AdminOperationsStore] = None) -> FastAPI:
     )
     async def internal_list_subscriptions(
         status_filter: Optional[SubscriptionStatus] = Query(default=None, alias="status"),
+        owner_user_id: Optional[str] = Query(default=None, max_length=64),
     ) -> List[SubscriptionRecord]:
-        return ops_store.list_subscriptions(status=status_filter)
+        items = ops_store.list_subscriptions(status=status_filter)
+        if owner_user_id is not None:
+            return [s for s in items if s.owner_user_id == owner_user_id]
+        return items
 
     @billing_app.post(
         "/internal/v1/subscriptions",

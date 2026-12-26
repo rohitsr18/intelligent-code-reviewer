@@ -22,7 +22,7 @@ from app.admin.models import (
 )
 from app.api.v1.admin_auth import AdminActor, auth_router, require_admin_permission
 from app.core.config import get_settings
-from app.core.rate_limiter import check_api_rate_limit
+from app.core.rate_limiter import check_public_rate_limit
 from app.microservices import (
     CircuitOpenError,
     ServiceCallError,
@@ -42,6 +42,10 @@ def _no_store(response: Response) -> None:
 
 async def _require_admin(request: Request) -> AdminActor:
     return await require_admin_permission("overview", allow_microservice_headers=True)(request)
+
+
+async def _require_billing_view(request: Request) -> AdminActor:
+    return await require_admin_permission("billing_view", allow_microservice_headers=True)(request)
 
 
 async def _require_billing_admin(request: Request) -> AdminActor:
@@ -119,7 +123,7 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
             content={"detail": "Admin console bundle not found"},
         )
 
-    @admin_app.get("/api/v1/admin/overview", dependencies=[Depends(check_api_rate_limit)])
+    @admin_app.get("/api/v1/admin/overview", dependencies=[Depends(check_public_rate_limit)])
     async def overview(
         response: Response,
         window_seconds: int = Query(default=300, ge=10, le=86_400),
@@ -198,7 +202,7 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
             },
         }
 
-    @admin_app.get("/api/v1/admin/performance", dependencies=[Depends(check_api_rate_limit)])
+    @admin_app.get("/api/v1/admin/performance", dependencies=[Depends(check_public_rate_limit)])
     async def performance(
         response: Response,
         window_seconds: int = Query(default=300, ge=10, le=86_400),
@@ -214,7 +218,7 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
             raise HTTPException(status_code=resp.status_code, detail=resp.text)
         return resp.json()
 
-    @admin_app.get("/api/v1/admin/tax-profiles", dependencies=[Depends(check_api_rate_limit)])
+    @admin_app.get("/api/v1/admin/tax-profiles", dependencies=[Depends(check_public_rate_limit)])
     async def tax_profiles(
         response: Response,
         user: AdminActor = Depends(_require_admin),
@@ -227,7 +231,7 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
             raise HTTPException(status_code=resp.status_code, detail=resp.text)
         return resp.json()
 
-    @admin_app.post("/api/v1/admin/tax-quote", dependencies=[Depends(check_api_rate_limit)])
+    @admin_app.post("/api/v1/admin/tax-quote", dependencies=[Depends(check_public_rate_limit)])
     async def tax_quote(
         req: TaxQuoteRequest,
         response: Response,
@@ -241,11 +245,11 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
             raise HTTPException(status_code=resp.status_code, detail=resp.text)
         return resp.json()
 
-    @admin_app.get("/api/v1/admin/subscriptions", dependencies=[Depends(check_api_rate_limit)])
+    @admin_app.get("/api/v1/admin/subscriptions", dependencies=[Depends(check_public_rate_limit)])
     async def list_subscriptions(
         response: Response,
         status_filter: Optional[SubscriptionStatus] = Query(default=None, alias="status"),
-        user: AdminActor = Depends(_require_admin),
+        user: AdminActor = Depends(_require_billing_view),
     ) -> Any:
         del user
         _no_store(response)
@@ -259,7 +263,7 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
     @admin_app.post(
         "/api/v1/admin/subscriptions",
         status_code=status.HTTP_201_CREATED,
-        dependencies=[Depends(check_api_rate_limit)],
+        dependencies=[Depends(check_public_rate_limit)],
     )
     async def create_subscription(
         req: SubscriptionCreateRequest,
@@ -282,7 +286,7 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
 
     @admin_app.put(
         "/api/v1/admin/subscriptions/{subscription_id}/status",
-        dependencies=[Depends(check_api_rate_limit)],
+        dependencies=[Depends(check_public_rate_limit)],
     )
     async def update_subscription_status(
         subscription_id: str,
@@ -304,12 +308,12 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
         )
         return resp.json()
 
-    @admin_app.get("/api/v1/admin/payments", dependencies=[Depends(check_api_rate_limit)])
+    @admin_app.get("/api/v1/admin/payments", dependencies=[Depends(check_public_rate_limit)])
     async def list_payments(
         response: Response,
         status_filter: Optional[PaymentStatus] = Query(default=None, alias="status"),
         limit: int = Query(default=100, ge=1, le=500),
-        user: AdminActor = Depends(_require_admin),
+        user: AdminActor = Depends(_require_billing_view),
     ) -> Any:
         del user
         _no_store(response)
@@ -325,7 +329,7 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
     @admin_app.post(
         "/api/v1/admin/payments",
         status_code=status.HTTP_201_CREATED,
-        dependencies=[Depends(check_api_rate_limit)],
+        dependencies=[Depends(check_public_rate_limit)],
     )
     async def record_payment(
         req: PaymentCreateRequest,
@@ -347,7 +351,7 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
         )
         return rec
 
-    @admin_app.get("/api/v1/admin/alerts", dependencies=[Depends(check_api_rate_limit)])
+    @admin_app.get("/api/v1/admin/alerts", dependencies=[Depends(check_public_rate_limit)])
     async def list_alerts(
         response: Response,
         status_filter: Optional[AlertStatus] = Query(default=None, alias="status"),
@@ -364,7 +368,7 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
 
     @admin_app.post(
         "/api/v1/admin/alerts/{alert_id}/acknowledge",
-        dependencies=[Depends(check_api_rate_limit)],
+        dependencies=[Depends(check_public_rate_limit)],
     )
     async def ack_alert(
         alert_id: str,
@@ -384,7 +388,7 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
 
     @admin_app.post(
         "/api/v1/admin/alerts/{alert_id}/resolve",
-        dependencies=[Depends(check_api_rate_limit)],
+        dependencies=[Depends(check_public_rate_limit)],
     )
     async def resolve_alert(
         alert_id: str,
@@ -399,7 +403,7 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
         await _record_audit_best_effort(reg, user, "alert_resolved", alert_id)
         return resp.json()
 
-    @admin_app.get("/api/v1/admin/audit-logs", dependencies=[Depends(check_api_rate_limit)])
+    @admin_app.get("/api/v1/admin/audit-logs", dependencies=[Depends(check_public_rate_limit)])
     async def list_audit_logs(
         response: Response,
         limit: int = Query(default=100, ge=1, le=500),

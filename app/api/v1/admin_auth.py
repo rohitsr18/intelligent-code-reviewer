@@ -24,11 +24,12 @@ from app.admin.auth import (
     mask_identifier,
     role_metadata,
 )
+from app.admin.captcha import verify_captcha_if_required
 from app.admin.store import AdminOperationsStore, get_admin_store
 from app.auth.iap import get_current_user
 from app.auth.models import Role
 from app.core.config import get_settings
-from app.core.rate_limiter import check_api_rate_limit
+from app.core.rate_limiter import check_auth_rate_limit, check_public_rate_limit, get_client_ip
 
 logger = logging.getLogger(__name__)
 auth_router = APIRouter(prefix="/admin", tags=["Admin Auth & Access Control"])
@@ -71,17 +72,21 @@ async def resolve_admin_actor(
 
     if bearer_token:
         sess = auth_store.get_session(bearer_token)
-        if sess is not None:
-            user, csrf = sess
-            return AdminActor(
-                user_id=user.user_id,
-                email=user.email or user.phone_masked or user.user_id,
-                display_name=user.display_name,
-                access_role=user.access_role,
-                permissions=tuple(user.permissions),
-                auth_source="session_bearer",
-                csrf_token=csrf,
+        if sess is None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Admin bearer session expired or revoked. Please sign in again.",
             )
+        user, csrf = sess
+        return AdminActor(
+            user_id=user.user_id,
+            email=user.email or user.phone_masked or user.user_id,
+            display_name=user.display_name,
+            access_role=user.access_role,
+            permissions=tuple(user.permissions),
+            auth_source="session_bearer",
+            csrf_token=csrf,
+        )
 
     if cookie_token:
         sess = auth_store.get_session(cookie_token)
@@ -164,7 +169,7 @@ def _set_session_cookie(response: Response, raw_token: str) -> None:
     )
 
 
-@auth_router.get("/auth/bootstrap-status", dependencies=[Depends(check_api_rate_limit)])
+@auth_router.get("/auth/bootstrap-status", dependencies=[Depends(check_public_rate_limit)])
 async def bootstrap_status(
     response: Response,
     auth_store: AdminAuthStore = Depends(get_admin_auth_store),
@@ -177,19 +182,25 @@ async def bootstrap_status(
         "otp_provider_configured": bool(
             cfg.admin_otp_webhook_url and cfg.admin_otp_webhook_url.get_secret_value().strip()
         ),
+        "captcha_required": cfg.captcha_required,
     }
 
 
-@auth_router.post("/auth/login", dependencies=[Depends(check_api_rate_limit)])
+@auth_router.post("/auth/login", dependencies=[Depends(check_auth_rate_limit)])
 async def admin_login(
     req: AdminLoginRequest,
+    request: Request,
     response: Response,
     auth_store: AdminAuthStore = Depends(get_admin_auth_store),
     ops_store: AdminOperationsStore = Depends(get_admin_store),
 ) -> Dict[str, Any]:
     _no_store(response)
+    client_ip = get_client_ip(request)
+    await verify_captcha_if_required(req.captcha_token, client_ip=client_ip)
     try:
-        raw_token, csrf_token, user = auth_store.authenticate(req.identifier, req.password)
+        raw_token, csrf_token, user = auth_store.authenticate(
+            req.identifier, req.password, client_ip=client_ip
+        )
     except AdminAuthError as exc:
         logger.warning("AUDIT admin_login_failed status=%d", exc.status_code)
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
@@ -208,7 +219,7 @@ async def admin_login(
     }
 
 
-@auth_router.post("/auth/logout", dependencies=[Depends(check_api_rate_limit)])
+@auth_router.post("/auth/logout", dependencies=[Depends(check_public_rate_limit)])
 async def admin_logout(
     request: Request,
     response: Response,
@@ -222,7 +233,7 @@ async def admin_logout(
     return {"status": "signed_out"}
 
 
-@auth_router.get("/auth/me", dependencies=[Depends(check_api_rate_limit)])
+@auth_router.get("/auth/me", dependencies=[Depends(check_public_rate_limit)])
 async def admin_me(
     response: Response,
     actor: AdminActor = Depends(_require_overview_dep),
@@ -242,27 +253,33 @@ async def admin_me(
     }
 
 
-@auth_router.post("/auth/forgot-password/request", dependencies=[Depends(check_api_rate_limit)])
+@auth_router.post("/auth/forgot-password/request", dependencies=[Depends(check_auth_rate_limit)])
 async def forgot_password_request(
     req: ForgotPasswordRequest,
+    request: Request,
     response: Response,
     auth_store: AdminAuthStore = Depends(get_admin_auth_store),
 ) -> Dict[str, Any]:
     _no_store(response)
+    client_ip = get_client_ip(request)
+    await verify_captcha_if_required(req.captcha_token, client_ip=client_ip)
     try:
-        return await auth_store.request_password_reset_otp(req.identifier)
+        return await auth_store.request_password_reset_otp(req.identifier, client_ip=client_ip)
     except AdminAuthError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
 
 
-@auth_router.post("/auth/forgot-password/reset", dependencies=[Depends(check_api_rate_limit)])
+@auth_router.post("/auth/forgot-password/reset", dependencies=[Depends(check_auth_rate_limit)])
 async def forgot_password_reset(
     req: ResetPasswordRequest,
+    request: Request,
     response: Response,
     auth_store: AdminAuthStore = Depends(get_admin_auth_store),
     ops_store: AdminOperationsStore = Depends(get_admin_store),
 ) -> Dict[str, str]:
     _no_store(response)
+    client_ip = get_client_ip(request)
+    await verify_captcha_if_required(req.captcha_token, client_ip=client_ip)
     try:
         uid = auth_store.reset_password_with_otp(req.identifier, req.otp, req.new_password)
     except AdminAuthError as exc:
@@ -282,7 +299,7 @@ async def forgot_password_reset(
 @auth_router.get(
     "/users",
     response_model=List[AdminUserPublic],
-    dependencies=[Depends(check_api_rate_limit)],
+    dependencies=[Depends(check_public_rate_limit)],
 )
 async def list_admin_users(
     response: Response,
@@ -298,7 +315,7 @@ async def list_admin_users(
     "/users",
     response_model=AdminUserPublic,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(check_api_rate_limit)],
+    dependencies=[Depends(check_public_rate_limit)],
 )
 async def create_admin_user(
     req: AdminUserCreateRequest,
@@ -324,7 +341,7 @@ async def create_admin_user(
 @auth_router.put(
     "/users/{user_id}",
     response_model=AdminUserPublic,
-    dependencies=[Depends(check_api_rate_limit)],
+    dependencies=[Depends(check_public_rate_limit)],
 )
 async def update_admin_user(
     user_id: str,
@@ -348,7 +365,7 @@ async def update_admin_user(
     return updated
 
 
-@auth_router.delete("/users/{user_id}", dependencies=[Depends(check_api_rate_limit)])
+@auth_router.delete("/users/{user_id}", dependencies=[Depends(check_public_rate_limit)])
 async def delete_admin_user(
     user_id: str,
     response: Response,
