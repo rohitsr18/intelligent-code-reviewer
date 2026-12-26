@@ -83,10 +83,10 @@ PLATFORM_CATALOG: Dict[str, Dict[str, Any]] = {
         ),
         "launch_command": "uvicorn app.main:app --host 127.0.0.1 --port 8080",
         "highlights": [
-            "Pre-push Git Gatekeeper hook with local .env & secret redaction before leaving your Mac",
-            "Zero-cost Tier-1 deterministic SAST, AI Slop, MCP & Blast-Radius checks in Terminal",
-            "Full browser Review Studio + Admin Console at http://127.0.0.1:8080",
-            "Self-hosted Docker Desktop / OrbStack VPC bundle ready",
+            "Pre-push Git hook redacts .env tokens and proprietary blocks locally before leaving your Mac",
+            "Tier-1 deterministic SAST, AI slop, MCP, and blast-radius checks run at zero token cost",
+            "Unified Review Packet sends AST signatures and callers instead of raw boilerplate",
+            "Self-hosted Docker Desktop / OrbStack deployment ready inside your VPC",
         ],
     },
     "windows": {
@@ -102,10 +102,10 @@ PLATFORM_CATALOG: Dict[str, Dict[str, Any]] = {
         ),
         "launch_command": "uvicorn app.main:app --host 127.0.0.1 --port 8080",
         "highlights": [
-            "Native PowerShell & Git Bash pre-push Gatekeeper with client-side secret redaction",
-            "Works seamlessly in Windows Terminal, VS Code, and WSL2 enterprise devboxes",
-            "Full browser Review Studio + Admin Console at http://127.0.0.1:8080",
-            "Self-hosted Docker Desktop / WSL2 container bundle with strict hardening",
+            "PowerShell and Git Bash pre-push hook with local secret redaction before upload",
+            "Runs in Windows Terminal, VS Code, and WSL2 enterprise workstations",
+            "Tier-1 static checks execute locally without burning LLM token budgets",
+            "Self-hosted Docker Desktop / WSL2 configuration included for regulated teams",
         ],
     },
     "both": {
@@ -119,121 +119,67 @@ PLATFORM_CATALOG: Dict[str, Dict[str, Any]] = {
         ),
         "launch_command": "uvicorn app.main:app --host 127.0.0.1 --port 8080",
         "highlights": [
-            "Unified policy & persistent Team Memory across Mac, Windows, and CI pipelines",
-            "Single flat per-seat subscription — zero OS surcharge, zero per-review meters",
-            "Native GitHub & GitLab PR review bot + Auto-Resolve Quiet Mode",
-            "Role.ADMIN Operations Console tracking performance, taxes, and billing 24×7",
+            "Shared repository rules and postmortem memory across Mac, Windows, and CI",
+            "Single flat per-seat subscription covers both OS builds with zero re-review fees",
+            "GitHub and GitLab PR review bot with evidence-gated quiet mode",
+            "Country-aware tax quoting and server-verified pricing floors at checkout",
         ],
     },
 }
 
 FEATURE_PILLARS: List[Dict[str, Any]] = [
     {
-        "group": "developers",
+        "group": "review",
         "tag": "Anti-Echo-Chamber",
-        "title": "Model-Inversion Review",
+        "title": "Cross-Model Review",
         "summary": (
-            "Stop letting a coding agent rubber-stamp its own blind spots. Route Claude-written "
-            "code to Gemini/GPT, or Gemini output to Claude/GPT, with one toggle."
+            "Avoid single-model blind spots by routing code written by one model family "
+            "(Claude, Gemini, or GPT) to a different family for review."
         ),
     },
     {
-        "group": "developers",
-        "tag": "Zero Leak Before Push",
-        "title": "Pre-Push Local Gatekeeper",
+        "group": "security",
+        "tag": "Client-Side DLP",
+        "title": "Local Pre-Push Redaction",
         "summary": (
-            "Catch bugs locally before pushing. Automatically redact .env keys, tokens, and "
-            "PROPRIETARY_BEGIN..END snippets on macOS or Windows before any LLM sees them."
+            "Run deterministic checks before pushing and mask 15+ secret patterns plus "
+            "PROPRIETARY_BEGIN..END blocks locally before any payload reaches an LLM."
         ),
     },
     {
-        "group": "developers",
-        "tag": "Near-Zero Token Cost",
-        "title": "Tier-1 Engine + Compressed Context",
+        "group": "efficiency",
+        "tag": "Zero-Token Tier 1",
+        "title": "Tier-1 AST Pass & Compressed Packets",
         "summary": (
-            "Run deterministic AST, regex, SAST, and lint checks at zero token cost first, then "
-            "send a compact AST-signature Review Packet instead of raw boilerplate."
+            "Catch static, lint, and syntax issues locally at zero token cost first, then send "
+            "AST signatures, imports, and callers instead of raw implementation boilerplate."
         ),
     },
     {
-        "group": "developers",
-        "tag": "Zero Noise",
-        "title": "Evidence Gate + Quiet Mode",
+        "group": "signal",
+        "tag": "Low Noise",
+        "title": "Evidence Gate & Quiet Mode",
         "summary": (
-            "Every comment must cite an exact line, hunk, or caller. Minor nitpicks bundle into "
-            "a single collapsed digest and auto-resolve when follow-up commits fix them."
+            "Drop speculative comments that fail to cite a concrete line, hunk, or caller. "
+            "Minor nitpicks fold into one digest and auto-resolve after follow-up fixes."
         ),
     },
     {
-        "group": "enterprise",
-        "tag": "Codebase Health",
-        "title": "AI Slop & Hallucination Detector",
+        "group": "security",
+        "tag": "AI-Native Risk",
+        "title": "AI Slop & MCP Security Checks",
         "summary": (
-            "Flag dead code, redundant abstractions, duplicated logic, deprecated or hallucinated "
-            "APIs, and untested branches before agent-generated code hits production."
+            "Flag dead code, redundant abstractions, unknown APIs, untested branches, "
+            "prompt-injection vectors, and overly permissive MCP tool scopes."
         ),
     },
     {
-        "group": "enterprise",
-        "tag": "Merge Governance",
-        "title": "Blast-Radius Risk Scoring",
+        "group": "governance",
+        "tag": "Merge Control",
+        "title": "Blast-Radius & Postmortem Rules",
         "summary": (
-            "Combine git churn hotspots with caller/import graphs to score PRs Low/Medium/High "
-            "and route sensitive auth, billing, and API-gateway changes to senior reviewers."
-        ),
-    },
-    {
-        "group": "enterprise",
-        "tag": "AI-Native Security",
-        "title": "MCP & Agentic Security Scanner",
-        "summary": (
-            "Inspect Model Context Protocol servers and agentic workflows for prompt-injection "
-            "vectors, overly permissive tool scopes, and auth/IAP bypass gaps."
-        ),
-    },
-    {
-        "group": "enterprise",
-        "tag": "Compounding Memory",
-        "title": "Team Memory & Postmortem Rules",
-        "summary": (
-            "Turn past incident postmortems and dismissed PR replies into persistent repo rules "
-            "so Code Sarathi avoids repeating known outages and team-specific mistakes."
-        ),
-    },
-    {
-        "group": "architecture",
-        "tag": "Fault-Isolated",
-        "title": "9-Microservice Mesh + Circuit Breakers",
-        "summary": (
-            "Deploy as a monolith or 9 isolated Cloud Run services behind an IAP-protected "
-            "gateway with Closed/Open/Half-Open breakers, strict deadlines, and OIDC auth."
-        ),
-    },
-    {
-        "group": "architecture",
-        "tag": "Zero-Trust Ready",
-        "title": "Self-Hosted VPC + GDPR Art. 15/17/20",
-        "summary": (
-            "Keep source code inside your VPC behind IAP or corporate API Gateway with non-root "
-            "read-only containers, HMAC-pseudonymized analytics, and one-click erasure/export."
-        ),
-    },
-    {
-        "group": "architecture",
-        "tag": "24×7 Operations",
-        "title": "RBAC Admin Console & Multi-Country Tax",
-        "summary": (
-            "Track P50/P95/P99 latency, 5xx alerts, circuit breakers, subscriptions, and "
-            "country-specific GST/VAT/Sales Tax billing in real time — Role.ADMIN protected."
-        ),
-    },
-    {
-        "group": "architecture",
-        "tag": "One-Click Safety",
-        "title": "Verified Auto-PR & Enterprise Adapters",
-        "summary": (
-            "Generate AST/JSON-verified fix patches and branch PRs, or train domain-specific "
-            "Vertex AI adapters gated by evaluation thresholds with instant rollback."
+            "Combine import/caller graphs with git churn to rank PR risk (Low / Medium / High), "
+            "and convert incident notes or dismissed replies into persistent repo rules."
         ),
     },
 ]
