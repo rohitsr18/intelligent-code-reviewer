@@ -39,7 +39,7 @@ const SCENARIOS = [
     sevTone: "ok",
     cite: "pre-push hook (workstation)",
     comment:
-      "15+ secret patterns and delimited proprietary blocks are replaced on your workstation before generating the compressed Review Packet.",
+      "21 named secret patterns and delimited proprietary blocks are replaced on your workstation before generating the compressed Review Packet.",
   },
   {
     key: "mcp",

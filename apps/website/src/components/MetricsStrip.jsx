@@ -1,5 +1,5 @@
 const FACTS = [
-  { value: "15+", label: "Secret classes masked locally before any LLM request" },
+  { value: "21", label: "Named secret classes masked locally before any LLM request" },
   { value: "AST", label: "Syntax-checked fix patches and compressed signatures" },
   { value: "$0", label: "Per-file or re-review penalty fees on every plan" },
   { value: "13", label: "Fault-isolated services behind circuit breakers" },

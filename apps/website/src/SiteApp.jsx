@@ -376,7 +376,7 @@ export default function SiteApp() {
               <div className="trust-cell">
                 <h3>Local Secret Redaction</h3>
                 <p>
-                  15+ credential classes and custom <code>PROPRIETARY_BEGIN..END</code> sections are
+                  21 named credential classes and custom <code>PROPRIETARY_BEGIN..END</code> sections are
                   redacted before generating outbound LLM context.
                 </p>
               </div>
