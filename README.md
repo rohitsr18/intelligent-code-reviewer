@@ -141,11 +141,12 @@ Python, JavaScript, TypeScript, Go, Rust, Java, C++, C, C#, Kotlin, Swift, PHP, 
 | `POST` | `/api/v1/adapters/{adapter_id}/rollback` | Roll back an active adapter to previous approved version or base model (admin only). |
 | `GET` | `/api/v1/admin/overview` | 24×7 admin operations overview combining performance SLA, multi-currency billing summary, active alerts, and audit log (admin only). |
 | `GET` | `/api/v1/admin/auth/bootstrap-status` | Report whether at least one admin account has been configured (no PII). |
-| `POST` | `/api/v1/admin/auth/login` | Admin sign-in via email or phone number + scrypt password (sets HttpOnly SameSite=Strict session cookie + CSRF token). |
+| `POST` | `/api/v1/admin/auth/login` | Admin sign-in via email or phone number + PBKDF2-SHA256 password (sets HttpOnly SameSite=Strict session cookie + CSRF token). |
 | `POST` | `/api/v1/admin/auth/logout` | Revoke active admin session token and clear cookie. |
-| `GET` | `/api/v1/admin/auth/me` | Return current signed-in admin profile, role, granular permissions, and CSRF token. |
+| `GET` | `/api/v1/admin/auth/me` | Return current signed-in admin profile, role, permissions, CSRF token, and 45-day password expiry status. |
+| `POST` | `/api/v1/admin/auth/change-password` | Change temporary, expired (45-day policy), or current admin password (enforces strict 4-class complexity, blocks reuse of last 5, rotates session + CSRF). |
 | `POST` | `/api/v1/admin/auth/forgot-password/request` | Request a 6-digit single-use OTP via email or phone (rate-limited, anti-enumeration safe). |
-| `POST` | `/api/v1/admin/auth/forgot-password/reset` | Verify OTP, update scrypt password, and revoke all active sessions for that account. |
+| `POST` | `/api/v1/admin/auth/forgot-password/reset` | Verify OTP, update PBKDF2-SHA256 password (blocks reuse, resets 45-day timer), and revoke all active sessions for that account. |
 | `GET` | `/api/v1/admin/users` | List admin/staff accounts with access roles and permissions (`super_admin` only). |
 | `POST` | `/api/v1/admin/users` | Create an admin/staff account with granular role (`super_admin`, `website_manager`, `perf_engineer`, `support_viewer`). |
 | `PUT` | `/api/v1/admin/users/{user_id}` | Update user access role or active status with last-Super-Admin lockout protection (`super_admin` only). |

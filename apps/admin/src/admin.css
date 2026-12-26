@@ -275,3 +275,16 @@ tbody tr:hover { background: rgba(129, 140, 248, 0.05); }
 @media (prefers-reduced-motion: reduce) {
   .btn, .kpi-card, .nav-item { transition: none !important; }
 }
+
+.pw-gate-card { width: min(520px, 100%); box-shadow: 0 28px 60px rgba(0, 0, 0, 0.52); }
+.pw-checklist {
+  list-style: none; padding: 0.7rem 0.85rem; margin: 0;
+  border-radius: 10px; border: 1px solid var(--divider); background: var(--input-bg);
+  display: grid; gap: 0.3rem; font-size: 0.78rem;
+}
+.check-ok { color: var(--ok); font-weight: 600; }
+.check-wait { color: var(--muted); }
+.badge-warn {
+  background: var(--warn-soft); border-color: var(--warn); color: #fde68a;
+  margin-top: 0.3rem; width: fit-content;
+}
