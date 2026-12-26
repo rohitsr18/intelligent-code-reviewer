@@ -133,6 +133,18 @@ Python, JavaScript, TypeScript, Go, Rust, Java, C++, C, C#, Kotlin, Swift, PHP, 
 | `POST` | `/api/v1/adapters/{adapter_id}/evaluate` | Record adapter evaluation metrics against promotion gate thresholds (admin only). |
 | `POST` | `/api/v1/adapters/{adapter_id}/promote` | Promote an eval-passed enterprise adapter to active routing (admin only). |
 | `POST` | `/api/v1/adapters/{adapter_id}/rollback` | Roll back an active adapter to previous approved version or base model (admin only). |
+| `GET` | `/api/v1/admin/overview` | 24×7 admin operations overview combining performance SLA, billing summary, active alerts, and audit log (admin only). |
+| `GET` | `/api/v1/admin/performance` | Rolling latency percentiles (`p50`/`p95`/`p99`), error rate, availability, and slowest endpoints (admin only). |
+| `GET` | `/api/v1/admin/subscriptions` | List customer subscriptions with optional status filter (admin only). |
+| `POST` | `/api/v1/admin/subscriptions` | Create a PCI-safe subscription record (admin only, audited). |
+| `PUT` | `/api/v1/admin/subscriptions/{subscription_id}/status` | Update subscription status (admin only, audited). |
+| `GET` | `/api/v1/admin/payments` | List PCI-safe payment ledger records (admin only). |
+| `POST` | `/api/v1/admin/payments` | Record an idempotent payment entry and evaluate billing alerts (admin only, audited). |
+| `POST` | `/api/v1/admin/webhooks/stripe` | Fail-closed Stripe billing webhook verified by HMAC-SHA256 + timestamp replay guard. |
+| `GET` | `/api/v1/admin/alerts` | Evaluate and list 24×7 performance, billing, and circuit-breaker alerts (admin only). |
+| `POST` | `/api/v1/admin/alerts/{alert_id}/acknowledge` | Acknowledge an active alert (admin only, audited). |
+| `POST` | `/api/v1/admin/alerts/{alert_id}/resolve` | Resolve an alert (admin only, audited). |
+| `GET` | `/api/v1/admin/audit-logs` | View bounded admin operations audit trail (admin only). |
 | `GET` | `/health` | Service health alias (minimal disclosure). |
 | `GET` | `/health/live` | Liveness probe. |
 | `GET` | `/health/ready` | Readiness probe (version and status). |
