@@ -29,7 +29,7 @@ export default function PlatformSwitcher({
   return (
     <section id="workflow" className="section">
       <div className="container">
-        <div className="section-head left">
+        <div className="section-head left reveal">
           <span className="eyebrow-mono">Local &amp; CI Workflow</span>
           <h2>One subscription covers macOS and Windows.</h2>
           <p>
@@ -38,7 +38,7 @@ export default function PlatformSwitcher({
           </p>
         </div>
 
-        <div className="os-tabs" role="tablist" aria-label="Operating system selector">
+        <div className="os-tabs reveal reveal-delay-1" role="tablist" aria-label="Operating system selector">
           {(platforms.length ? platforms : [{ id: "macos" }, { id: "windows" }, { id: "both" }]).map(
             (plat) => {
               const label = OS_LABELS[plat.id] || plat.name || plat.id;
@@ -60,7 +60,7 @@ export default function PlatformSwitcher({
         </div>
 
         {current ? (
-          <div className="workflow-grid" role="tabpanel" aria-live="polite">
+          <div key={current.id} className="workflow-grid panel-swap reveal reveal-delay-2" role="tabpanel" aria-live="polite">
             <div className="workflow-info">
               <div className="panel-kicker mono">{current.shell}</div>
               <h3>{current.name}</h3>

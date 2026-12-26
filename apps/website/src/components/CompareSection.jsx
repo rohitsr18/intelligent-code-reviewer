@@ -47,7 +47,7 @@ export default function CompareSection() {
   return (
     <section id="compare" className="section section-band">
       <div className="container">
-        <div className="section-head left">
+        <div className="section-head left reveal">
           <span className="eyebrow-mono">How It Differs</span>
           <h2>Architectural differences, stated plainly.</h2>
           <p>
@@ -56,7 +56,7 @@ export default function CompareSection() {
           </p>
         </div>
 
-        <div className="compare-wrap">
+        <div className="compare-wrap reveal reveal-delay-1">
           <table className="compare-table">
             <thead>
               <tr>

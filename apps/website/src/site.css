@@ -594,6 +594,178 @@ select:focus, input:focus { border-color: var(--accent); outline: none; box-shad
 
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
-  .modal-backdrop, .modal-panel { animation: none !important; }
-  .pr-body, .btn { transition: none !important; }
+  .modal-backdrop, .modal-panel, .pr-timer-bar, .accent-dot,
+  .hero-seq-1, .hero-seq-2, .hero-seq-3, .hero-seq-4, .hero-seq-5,
+  .hero-demo-enter, .panel-swap, .thread-reveal, .price-swap,
+  [class*="diff-stagger-"] { animation: none !important; opacity: 1 !important; transform: none !important; }
+  .reveal { opacity: 1 !important; transform: none !important; transition: none !important; }
+  .pr-body, .btn, .billing-thumb, .site-nav a::after, .plan-card, .rail-item { transition: none !important; }
+}
+
+/* ============================================================================
+ * Precision Motion System (GPU transform/opacity only — 60/120Hz smooth)
+ * ============================================================================ */
+:root {
+  --ease-out-expo: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Top Reading Progress Bar */
+.scroll-progress {
+  position: absolute; top: 0; left: 0; right: 0; height: 2px;
+  pointer-events: none; overflow: hidden; background: transparent;
+}
+.scroll-progress-bar {
+  height: 100%; width: 100%;
+  background: var(--accent);
+  transform-origin: left center;
+  transform: scaleX(0);
+  will-change: transform;
+}
+
+/* Scroll-Spy Active Nav Underline */
+.site-nav a { position: relative; padding: 0.2rem 0; }
+.site-nav a::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: -2px; height: 2px;
+  background: var(--accent); transform: scaleX(0); transform-origin: center;
+  transition: transform 0.28s var(--ease-out-expo);
+}
+.site-nav a:hover::after,
+.site-nav a.is-active::after { transform: scaleX(1); }
+.site-nav a.is-active { color: var(--ink); font-weight: 600; }
+
+/* Tactile Button & Card Micro-Interactions */
+.btn {
+  transition: transform 0.18s var(--ease-out-expo), background 0.18s ease,
+    border-color 0.18s ease, color 0.18s ease, box-shadow 0.22s ease;
+}
+.btn:hover { transform: translateY(-1px); }
+.btn:active { transform: translateY(0) scale(0.985); }
+.btn-primary:hover { box-shadow: 0 8px 20px rgba(15, 118, 110, 0.22); }
+.plan-card {
+  transition: transform 0.28s var(--ease-out-expo), background 0.24s ease, box-shadow 0.28s var(--ease-out-expo);
+}
+.plan-card:hover { transform: translateY(-3px); box-shadow: 0 18px 38px rgba(15, 23, 42, 0.08); }
+.plan-card.is-recommended:hover { box-shadow: inset 0 3px 0 var(--accent), 0 18px 40px rgba(15, 118, 110, 0.12); }
+.compare-table tbody tr { transition: background 0.18s ease; }
+.compare-table tbody tr:hover { background: rgba(15, 118, 110, 0.03); }
+.trust-cell { transition: background 0.22s ease; }
+.trust-cell:hover { background: var(--bg); }
+.rail-item { transition: background 0.2s ease, border-color 0.22s var(--ease-out-expo), padding-left 0.22s var(--ease-out-expo); }
+.rail-item.is-active { padding-left: 1.45rem; }
+.inline-link { display: inline-flex; align-items: center; gap: 0.25rem; transition: transform 0.2s var(--ease-out-expo), color 0.15s ease; }
+.inline-link:hover { transform: translateX(2px); }
+
+/* Live Accent Dot Subtle Pulse */
+.accent-dot { animation: dotPulse 2.4s ease-in-out infinite; }
+@keyframes dotPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(15, 118, 110, 0.45); }
+  50% { box-shadow: 0 0 0 5px rgba(15, 118, 110, 0); }
+}
+
+/* Staggered Hero Mount Sequence */
+@keyframes riseIn {
+  from { opacity: 0; transform: translate3d(0, 18px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+.hero-seq-1 { animation: riseIn 0.55s var(--ease-out-expo) 0.02s both; }
+.hero-seq-2 { animation: riseIn 0.65s var(--ease-out-expo) 0.09s both; }
+.hero-seq-3 { animation: riseIn 0.65s var(--ease-out-expo) 0.16s both; }
+.hero-seq-4 { animation: riseIn 0.62s var(--ease-out-expo) 0.23s both; }
+.hero-seq-5 { animation: riseIn 0.62s var(--ease-out-expo) 0.30s both; }
+.hero-demo-enter { animation: demoEnter 0.78s var(--ease-spring) 0.14s both; }
+@keyframes demoEnter {
+  from { opacity: 0; transform: translate3d(0, 22px, 0) scale(0.985); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
+/* Scroll-Triggered Reveals */
+.reveal {
+  opacity: 0;
+  transform: translate3d(0, 18px, 0);
+  transition: opacity 0.68s var(--ease-out-expo), transform 0.68s var(--ease-out-expo);
+  will-change: opacity, transform;
+}
+.reveal.is-visible { opacity: 1; transform: translate3d(0, 0, 0); }
+.reveal-delay-1 { transition-delay: 0.08s; }
+.reveal-delay-2 { transition-delay: 0.16s; }
+.fact-grid .fact-cell {
+  opacity: 0; transform: translate3d(0, 12px, 0);
+  transition: opacity 0.55s var(--ease-out-expo), transform 0.55s var(--ease-out-expo);
+}
+.fact-grid.is-visible .fact-cell { opacity: 1; transform: translate3d(0, 0, 0); }
+.fact-grid.is-visible .stagger-1 { transition-delay: 0.07s; }
+.fact-grid.is-visible .stagger-2 { transition-delay: 0.14s; }
+.fact-grid.is-visible .stagger-3 { transition-delay: 0.21s; }
+
+/* Auto-Play Timer Hairline inside PR Diff Frame */
+.pr-timer-track { height: 2px; background: rgba(255, 255, 255, 0.06); overflow: hidden; }
+.pr-timer-bar {
+  height: 100%; width: 100%;
+  background: var(--accent-on-dark);
+  transform-origin: left center;
+  animation: timerFill 5.2s linear forwards;
+}
+.pr-timer-bar.is-paused { animation-play-state: paused; opacity: 0.45; }
+@keyframes timerFill {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+
+/* Cross-Fade Panel & Diff Line Stagger */
+.panel-swap { animation: panelIn 0.36s var(--ease-out-expo) both; }
+@keyframes panelIn {
+  from { opacity: 0; transform: translate3d(0, 10px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+@keyframes lineFade {
+  from { opacity: 0; transform: translate3d(-6px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+.diff-stagger-0 { animation: lineFade 0.28s var(--ease-out-expo) 0.02s both; }
+.diff-stagger-1 { animation: lineFade 0.28s var(--ease-out-expo) 0.05s both; }
+.diff-stagger-2 { animation: lineFade 0.28s var(--ease-out-expo) 0.08s both; }
+.diff-stagger-3 { animation: lineFade 0.28s var(--ease-out-expo) 0.11s both; }
+.diff-stagger-4 { animation: lineFade 0.28s var(--ease-out-expo) 0.14s both; }
+.diff-stagger-5 { animation: lineFade 0.28s var(--ease-out-expo) 0.17s both; }
+.diff-stagger-6 { animation: lineFade 0.28s var(--ease-out-expo) 0.20s both; }
+.diff-stagger-7 { animation: lineFade 0.28s var(--ease-out-expo) 0.23s both; }
+.thread-reveal { animation: riseIn 0.42s var(--ease-out-expo) 0.22s both; }
+
+/* Sliding Billing-Cycle Segmented Toggle */
+.billing-toggle {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  min-width: 248px;
+}
+.billing-thumb {
+  position: absolute; top: 3px; bottom: 3px; left: 3px;
+  width: calc(50% - 3px);
+  border-radius: 5px;
+  background: var(--ink);
+  transform: translateX(0);
+  transition: transform 0.28s var(--ease-spring);
+  z-index: 0;
+}
+.billing-toggle.is-annual .billing-thumb { transform: translateX(100%); }
+.billing-toggle .toggle-btn {
+  position: relative; z-index: 1; background: transparent;
+  transition: color 0.22s ease;
+}
+.billing-toggle .toggle-btn.is-active { background: transparent; color: #fff; }
+
+/* Price Numeral Smooth Update */
+.price-swap { animation: pricePop 0.34s var(--ease-out-expo) both; }
+@keyframes pricePop {
+  from { opacity: 0; transform: translate3d(0, 6px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+/* Smooth Modal & Quote Updates */
+.quote-box { transition: border-color 0.22s ease, background 0.22s ease; }
+.modal-compact { animation: modalScale 0.24s var(--ease-spring) both; }
+@keyframes modalScale {
+  from { opacity: 0; transform: translate3d(0, 12px, 0) scale(0.97); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
 }

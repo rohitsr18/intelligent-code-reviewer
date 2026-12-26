@@ -8,9 +8,9 @@ const FACTS = [
 export default function MetricsStrip() {
   return (
     <div className="fact-band" aria-label="Platform architecture facts">
-      <div className="container fact-grid">
-        {FACTS.map((fact) => (
-          <div key={fact.label} className="fact-cell">
+      <div className="container fact-grid reveal">
+        {FACTS.map((fact, idx) => (
+          <div key={fact.label} className={`fact-cell stagger-${idx}`}>
             <div className="fact-value mono">{fact.value}</div>
             <div className="fact-label">{fact.label}</div>
           </div>

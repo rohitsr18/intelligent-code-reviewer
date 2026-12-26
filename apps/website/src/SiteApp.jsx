@@ -14,6 +14,8 @@ import UserAuthModal from "./components/UserAuthModal.jsx";
 export default function SiteApp() {
   const device = useMemo(() => detectClientDevice(), []);
   const [scrolled, setScrolled] = useState(false);
+  const [activeSection, setActiveSection] = useState("capabilities");
+  const progressRef = useRef(null);
   const [catalog, setCatalog] = useState(null);
   const [catalogErr, setCatalogErr] = useState("");
   const [activeCountry, setActiveCountry] = useState("US");
@@ -66,10 +68,66 @@ export default function SiteApp() {
   }, [loadCatalog, refreshAccount]);
 
   useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 12);
-    window.addEventListener("scroll", onScroll);
-    return () => window.removeEventListener("scroll", onScroll);
+    let rafId = null;
+    const sectionIds = ["capabilities", "compare", "workflow", "pricing", "security"];
+
+    const updateScrollUI = () => {
+      rafId = null;
+      const y = window.scrollY || 0;
+      setScrolled(y > 12);
+      const maxScroll = Math.max(
+        1,
+        document.documentElement.scrollHeight - window.innerHeight
+      );
+      const ratio = Math.min(1, Math.max(0, y / maxScroll));
+      if (progressRef.current) {
+        progressRef.current.style.transform = `scaleX(${ratio.toFixed(4)})`;
+      }
+      let current = sectionIds[0];
+      for (const id of sectionIds) {
+        const el = document.getElementById(id);
+        if (el && el.getBoundingClientRect().top <= 180) {
+          current = id;
+        }
+      }
+      setActiveSection(current);
+    };
+
+    const onScroll = () => {
+      if (rafId === null) rafId = window.requestAnimationFrame(updateScrollUI);
+    };
+    updateScrollUI();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onScroll, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onScroll);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+    };
   }, []);
+
+  useEffect(() => {
+    const nodes = document.querySelectorAll(".reveal");
+    const reduced =
+      window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!("IntersectionObserver" in window) || reduced) {
+      nodes.forEach((n) => n.classList.add("is-visible"));
+      return undefined;
+    }
+    const obs = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            entry.target.classList.add("is-visible");
+            obs.unobserve(entry.target);
+          }
+        });
+      },
+      { threshold: 0.1, rootMargin: "0px 0px -32px 0px" }
+    );
+    nodes.forEach((n) => obs.observe(n));
+    return () => obs.disconnect();
+  }, [catalog, user]);
 
   // Require sign-in BEFORE initiating any subscription
   const requestSubscribe = (planId, triggerEl) => {
@@ -120,6 +178,9 @@ export default function SiteApp() {
       </a>
 
       <header className={`site-header${scrolled ? " is-scrolled" : ""}`}>
+        <div className="scroll-progress" aria-hidden="true">
+          <div ref={progressRef} className="scroll-progress-bar" />
+        </div>
         <div className="container header-bar">
           <a href="/site" className="brand" aria-label="Code Sarathi Home">
             <span className="brand-mark mono" aria-hidden="true">
@@ -128,11 +189,21 @@ export default function SiteApp() {
             <strong className="brand-name">Code Sarathi</strong>
           </a>
           <nav className="site-nav" aria-label="Primary navigation">
-            <a href="#capabilities">Capabilities</a>
-            <a href="#compare">Compare</a>
-            <a href="#workflow">Workflow</a>
-            <a href="#pricing">Pricing</a>
-            <a href="#security">Security</a>
+            {[
+              ["capabilities", "Capabilities"],
+              ["compare", "Compare"],
+              ["workflow", "Workflow"],
+              ["pricing", "Pricing"],
+              ["security", "Security"],
+            ].map(([id, label]) => (
+              <a
+                key={id}
+                href={`#${id}`}
+                className={activeSection === id ? "is-active" : undefined}
+              >
+                {label}
+              </a>
+            ))}
             {user ? <a href="#account">Downloads</a> : null}
           </nav>
           <div className="header-cta">
@@ -181,18 +252,18 @@ export default function SiteApp() {
         <section className="hero">
           <div className="hero-grid-bg" aria-hidden="true" />
           <div className="container hero-layout">
-            <div className="hero-copy">
-              <div className="eyebrow-line mono">
+            <div className="hero-copy hero-enter">
+              <div className="eyebrow-line mono hero-seq-1">
                 <span className="accent-dot" aria-hidden="true" />
                 Cross-model review · Pre-push redaction
               </div>
-              <h1 className="hero-title">Code review built for agent-written code.</h1>
-              <p className="hero-lead">
+              <h1 className="hero-title hero-seq-2">Code review built for agent-written code.</h1>
+              <p className="hero-lead hero-seq-3">
                 Route reviews to a different model family than the one that wrote your diff, redact
                 secrets locally before any prompt leaves your machine, and keep PR feedback anchored
                 to verifiable evidence.
               </p>
-              <div className="hero-actions">
+              <div className="hero-actions hero-seq-4">
                 <a href="#pricing" className="btn btn-primary btn-lg">
                   View Pricing
                 </a>
@@ -200,7 +271,7 @@ export default function SiteApp() {
                   How It Differs
                 </a>
               </div>
-              <div className="hero-notes mono">
+              <div className="hero-notes mono hero-seq-5">
                 <span>{device.hint}</span>
                 <span>macOS &amp; Windows included</span>
                 <span>Self-hosted VPC ready</span>
@@ -243,11 +314,11 @@ export default function SiteApp() {
 
         <section id="security" className="section">
           <div className="container">
-            <div className="section-head left">
+            <div className="section-head left reveal">
               <span className="eyebrow-mono">Security &amp; Compliance</span>
               <h2>Built for teams with strict data boundaries.</h2>
             </div>
-            <div className="trust-grid">
+            <div className="trust-grid reveal reveal-delay-1">
               <div className="trust-cell">
                 <h3>Local Secret Redaction</h3>
                 <p>
@@ -274,7 +345,7 @@ export default function SiteApp() {
         </section>
 
         <section className="cta-band">
-          <div className="container cta-inner">
+          <div className="container cta-inner reveal">
             <div>
               <h2>Flat team pricing. Evidence-only reviews.</h2>
               <p className="muted">

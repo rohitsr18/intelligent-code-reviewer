@@ -100,7 +100,7 @@ export default function FeaturesSection() {
   return (
     <section id="capabilities" className="section">
       <div className="container">
-        <div className="section-head left">
+        <div className="section-head left reveal">
           <span className="eyebrow-mono">Core Differentiators</span>
           <h2>Six capabilities built for modern engineering review.</h2>
           <p>
@@ -109,7 +109,7 @@ export default function FeaturesSection() {
           </p>
         </div>
 
-        <div className="showcase-grid">
+        <div className="showcase-grid reveal reveal-delay-1">
           <div className="showcase-rail" role="tablist" aria-label="Core capabilities">
             {DIFFERENTIATORS.map((item, idx) => (
               <button
@@ -129,7 +129,12 @@ export default function FeaturesSection() {
             ))}
           </div>
 
-          <article className="showcase-panel" role="tabpanel" aria-live="polite">
+          <article
+            key={current.num}
+            className="showcase-panel panel-swap"
+            role="tabpanel"
+            aria-live="polite"
+          >
             <div className="panel-kicker mono">
               {current.num} / {current.tag}
             </div>

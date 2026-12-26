@@ -21,7 +21,7 @@ export default function PricingSection({
   return (
     <section id="pricing" className="section section-band">
       <div className="container">
-        <div className="section-head left">
+        <div className="section-head left reveal">
           <span className="eyebrow-mono">Pricing</span>
           <h2>Flat per-seat plans. Zero per-review meters.</h2>
           <p>
@@ -30,8 +30,13 @@ export default function PricingSection({
           </p>
         </div>
 
-        <div className="pricing-bar">
-          <div className="billing-toggle" role="group" aria-label="Billing cycle toggle">
+        <div className="pricing-bar reveal reveal-delay-1">
+          <div
+            className={`billing-toggle${activeCycle === "annual" ? " is-annual" : ""}`}
+            role="group"
+            aria-label="Billing cycle toggle"
+          >
+            <span className="billing-thumb" aria-hidden="true" />
             <button
               type="button"
               className={`toggle-btn${activeCycle === "monthly" ? " is-active" : ""}`}
@@ -60,7 +65,7 @@ export default function PricingSection({
           </div>
         </div>
 
-        <div className="tax-strip" aria-live="polite">
+        <div className="tax-strip reveal reveal-delay-1" aria-live="polite">
           <span className="mono">{taxStripText}</span>
           {detectedMeta?.detected ? (
             <span className="geo-tag">
@@ -74,7 +79,7 @@ export default function PricingSection({
           ) : null}
         </div>
 
-        <div className="plans-grid">
+        <div className="plans-grid reveal reveal-delay-2">
           {plans.map((plan) => {
             const isFree = plan.unit_monthly_minor === 0;
             const displayMinor =
@@ -90,7 +95,10 @@ export default function PricingSection({
                   <h3>{plan.name}</h3>
                   {plan.recommended ? <span className="plan-rec mono">Recommended</span> : null}
                 </div>
-                <div className="plan-price mono">
+                <div
+                  key={`${plan.id}-${activeCycle}-${plan.currency}-${displayMinor}`}
+                  className="plan-price mono price-swap"
+                >
                   {fmtMoney(isFree ? 0 : displayMinor, plan.currency, plan.minor_unit_exponent)}
                 </div>
                 <div className="plan-meta">
