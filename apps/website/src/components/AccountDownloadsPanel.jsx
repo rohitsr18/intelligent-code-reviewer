@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { apiRequest } from "../shared/api.js";
 import { fmtMoney } from "../shared/format.js";
 
 export default function AccountDownloadsPanel({
@@ -9,8 +10,35 @@ export default function AccountDownloadsPanel({
   onChoosePlan,
 }) {
   const [downloading, setDownloading] = useState("");
+  const [cancelingId, setCancelingId] = useState("");
   const [dlError, setDlError] = useState("");
   const [dlSha, setDlSha] = useState("");
+
+  const handleCancel = async (subId) => {
+    setDlError("");
+    setDlSha("");
+    setCancelingId(subId);
+    try {
+      const res = await apiRequest(
+        `/api/v1/public/subscriptions/${encodeURIComponent(subId)}/cancel`,
+        { method: "POST" }
+      );
+      if (!res.ok) {
+        setDlError(res.data?.detail || `Cancel failed (HTTP ${res.status})`);
+        return;
+      }
+      setDlSha(
+        res.data?.status === "canceled"
+          ? "Trial canceled — no charge will occur after day 7."
+          : "Auto-renewal canceled at the end of the current period."
+      );
+      await onRefresh();
+    } catch (err) {
+      setDlError(`Cancel failed: ${err.message || err}`);
+    } finally {
+      setCancelingId("");
+    }
+  };
 
   if (!user) return null;
 
@@ -154,15 +182,39 @@ export default function AccountDownloadsPanel({
                       {s.org_name} ({s.plan_tier})
                     </strong>
                     <div className="muted">
-                      {s.subscription_id} • {s.platform} • {s.billing_cycle} • {s.country_code} /{" "}
-                      {s.currency}
+                      {s.subscription_id} • {s.billing_cycle} • {s.country_code} / {s.currency}
+                      {s.card_brand
+                        ? ` • ${String(s.card_brand).toUpperCase()}${
+                            s.card_last4 ? ` •••• ${s.card_last4}` : ""
+                          }`
+                        : ""}
+                      {s.status === "trialing" && s.trial_ends_at
+                        ? ` • Trial ends ${String(s.trial_ends_at).slice(0, 10)}`
+                        : ""}
                     </div>
                   </div>
                   <div className="sub-row-right">
-                    <span className={`status-badge status-${s.status}`}>{s.status}</span>
+                    <span className={`status-badge status-${s.status}`}>
+                      {s.status === "trialing" ? "7-day trial" : s.status}
+                    </span>
                     <strong>
                       {fmtMoney(s.total_with_tax_minor, s.currency, s.minor_unit_exponent)}
                     </strong>
+                    {(s.status === "trialing" || (s.status === "active" && s.auto_renew)) &&
+                    !s.cancel_at_period_end ? (
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-sm"
+                        disabled={cancelingId === s.subscription_id}
+                        onClick={() => handleCancel(s.subscription_id)}
+                      >
+                        {cancelingId === s.subscription_id
+                          ? "Canceling…"
+                          : s.status === "trialing"
+                            ? "Cancel Trial"
+                            : "Cancel Renewal"}
+                      </button>
+                    ) : null}
                   </div>
                 </div>
               ))}

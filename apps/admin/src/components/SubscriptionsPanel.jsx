@@ -216,9 +216,8 @@ export default function SubscriptionsPanel({
             value={planTier}
             onChange={(e) => setPlanTier(e.target.value)}
           >
-            <option value="community_byok">Community / BYOK</option>
-            <option value="team_flat">Team Flat</option>
-            <option value="enterprise_vpc">Enterprise VPC</option>
+            <option value="team_flat">Team Flat (7-day trial)</option>
+            <option value="enterprise_vpc">Enterprise VPC (7-day trial)</option>
           </select>
         </div>
         <div className="field">

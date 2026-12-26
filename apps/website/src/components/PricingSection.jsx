@@ -1,5 +1,15 @@
 import { fmtMoney } from "../shared/format.js";
 
+const DEFAULT_CARDS = [
+  { id: "visa", label: "Visa" },
+  { id: "mastercard", label: "Mastercard" },
+  { id: "amex", label: "American Express" },
+  { id: "discover", label: "Discover" },
+  { id: "jcb", label: "JCB" },
+  { id: "unionpay", label: "UnionPay" },
+  { id: "diners", label: "Diners Club" },
+];
+
 export default function PricingSection({
   catalog,
   activeCycle,
@@ -10,6 +20,10 @@ export default function PricingSection({
   const countryMeta = catalog?.active_country;
   const detectedMeta = catalog?.detected_country;
   const plans = catalog?.plans || [];
+  const trialDays = catalog?.trial_days || 7;
+  const cards = catalog?.supported_card_brands?.length
+    ? catalog.supported_card_brands
+    : DEFAULT_CARDS;
 
   const taxStripText = countryMeta
     ? `${countryMeta.country_name} (${countryMeta.currency}) · ${countryMeta.tax_name} ${countryMeta.tax_rate_pct}% ` +
@@ -22,11 +36,12 @@ export default function PricingSection({
     <section id="pricing" className="section section-band">
       <div className="container">
         <div className="section-head left reveal">
-          <span className="eyebrow-mono">Pricing</span>
-          <h2>Flat per-seat plans. Zero per-review meters.</h2>
+          <span className="eyebrow-mono">Pricing · {trialDays}-Day Free Trial</span>
+          <h2>{trialDays}-day free trial on every plan. Zero per-review meters.</h2>
           <p>
-            Every active plan includes both macOS and Windows downloads. Region is detected
-            server-side; indirect tax recalculates from your selected billing country at checkout.
+            No free tier required—start any paid plan with a {trialDays}-day free trial ({countryMeta?.currency || "USD"}{" "}
+            0 due today). After day {trialDays}, billing starts automatically on your selected
+            credit card unless canceled beforehand. Both macOS and Windows are included.
           </p>
         </div>
 
@@ -81,9 +96,8 @@ export default function PricingSection({
 
         <div className="plans-grid reveal reveal-delay-2">
           {plans.map((plan) => {
-            const isFree = plan.unit_monthly_minor === 0;
             const displayMinor =
-              activeCycle === "annual" && !isFree
+              activeCycle === "annual"
                 ? Math.round(plan.unit_monthly_minor * (1 - plan.annual_discount_pct / 100))
                 : plan.unit_monthly_minor;
             return (
@@ -99,16 +113,13 @@ export default function PricingSection({
                   key={`${plan.id}-${activeCycle}-${plan.currency}-${displayMinor}`}
                   className="plan-price mono price-swap"
                 >
-                  {fmtMoney(isFree ? 0 : displayMinor, plan.currency, plan.minor_unit_exponent)}
+                  {fmtMoney(displayMinor, plan.currency, plan.minor_unit_exponent)}
                 </div>
                 <div className="plan-meta">
-                  {isFree
-                    ? "Free with BYOK · macOS & Windows"
-                    : `per seat / month${
-                        activeCycle === "annual" ? " (billed annually)" : ""
-                      } · min ${plan.min_seats} seat${plan.min_seats > 1 ? "s" : ""} + ${
-                        countryMeta?.tax_name || "tax"
-                      }`}
+                  per seat / month{activeCycle === "annual" ? " (billed annually)" : ""} · min{" "}
+                  {plan.min_seats} seat{plan.min_seats > 1 ? "s" : ""} +{" "}
+                  {countryMeta?.tax_name || "tax"} ·{" "}
+                  <strong>{trialDays}-day free trial</strong>
                 </div>
                 <ul className="plan-features">
                   {plan.features.map((feat) => (
@@ -120,11 +131,22 @@ export default function PricingSection({
                   className={`btn ${plan.recommended ? "btn-primary" : "btn-outline"}`}
                   onClick={(e) => onSelectPlan(plan.id, e.currentTarget)}
                 >
-                  {isFree ? "Activate Free Tier" : `Select ${plan.name}`}
+                  Start {trialDays}-Day Free Trial
                 </button>
               </article>
             );
           })}
+        </div>
+
+        <div className="card-brands-strip reveal" aria-label="Accepted global credit cards">
+          <span className="card-brands-label mono">Accepted worldwide via tokenized checkout:</span>
+          <div className="card-brands-list">
+            {cards.map((b) => (
+              <span key={b.id} className="card-brand-chip mono">
+                {b.label}
+              </span>
+            ))}
+          </div>
         </div>
 
         {countryMeta ? (

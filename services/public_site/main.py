@@ -5,6 +5,7 @@ Requires signed-in customer session (`cs_user_session`) before subscribing or do
 """
 
 import os
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response, status
@@ -37,6 +38,7 @@ from app.api.v1.public_site import (
     require_customer_user,
 )
 from app.core.config import get_settings
+from app.core.pricing import TRIAL_DAYS
 from app.core.rate_limiter import check_auth_rate_limit, check_public_rate_limit, get_client_ip
 from app.microservices import (
     CircuitOpenError,
@@ -60,18 +62,41 @@ def _require_client(reg: ServiceRegistry, name: str):
     return client
 
 
+def _is_raw_sub_entitled(sub: Dict[str, Any]) -> bool:
+    st = str(sub.get("status") or "")
+    if st == "active":
+        return True
+    if st == "trialing" and int(sub.get("trial_days") or 0) > 0:
+        end_raw = sub.get("trial_ends_at")
+        if not end_raw:
+            return True
+        try:
+            end_dt = datetime.fromisoformat(str(end_raw).replace("Z", "+00:00"))
+            if end_dt.tzinfo is None:
+                end_dt = end_dt.replace(tzinfo=timezone.utc)
+            return end_dt > datetime.now(timezone.utc)
+        except ValueError:
+            return False
+    return False
+
+
 async def _fetch_entitlement(reg: ServiceRegistry, user_id: str) -> Dict[str, Any]:
     billing = _require_client(reg, "billing-tax")
     resp = await billing.get_json("/internal/v1/subscriptions", params={"owner_user_id": user_id})
     if resp.status_code != 200:
         raise HTTPException(status_code=resp.status_code, detail=resp.text)
     mine: List[Dict[str, Any]] = [s for s in resp.json() if s.get("owner_user_id") == user_id]
-    active = [s for s in mine if s.get("status") == "active"]
+    active = [s for s in mine if _is_raw_sub_entitled(s)]
+    used_trial = any(
+        int(s.get("trial_days") or 0) > 0 or bool(s.get("trial_start_at")) for s in mine
+    )
     allowed_set = set()
     for sub in active:
         allowed_set.update(allowed_download_platforms(str(sub.get("platform") or "web")))
     return {
         "has_active_subscription": bool(active),
+        "trial_eligible": not used_trial,
+        "trial_days": TRIAL_DAYS,
         "allowed_platforms": sorted(allowed_set),
         "subscriptions": [
             {
@@ -87,9 +112,16 @@ async def _fetch_entitlement(reg: ServiceRegistry, user_id: str) -> Dict[str, An
                 "minor_unit_exponent": s.get("minor_unit_exponent", 2),
                 "total_with_tax_minor": s.get("total_with_tax_minor", 0),
                 "seats": s.get("seats", 1),
+                "card_brand": s.get("card_brand"),
+                "card_last4": s.get("card_last4"),
+                "trial_days": s.get("trial_days", 0),
+                "trial_ends_at": s.get("trial_ends_at"),
+                "next_charge_at": s.get("next_charge_at"),
+                "auto_renew": s.get("auto_renew", True),
+                "cancel_at_period_end": s.get("cancel_at_period_end", False),
                 "allowed_downloads": (
                     allowed_download_platforms(str(s.get("platform") or "web"))
-                    if s.get("status") == "active"
+                    if _is_raw_sub_entitled(s)
                     else []
                 ),
             }
@@ -305,6 +337,31 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
                 await mon.post_json("/internal/v1/alerts/evaluate", {"window_seconds": 300})
             except Exception:
                 pass
+        return upstream.json()
+
+    @site_app.post(
+        "/api/v1/public/subscriptions/{subscription_id}/cancel",
+        dependencies=[Depends(check_public_rate_limit)],
+    )
+    async def cancel_subscription(
+        subscription_id: str,
+        response: Response,
+        user: CustomerPublic = Depends(require_customer_user),
+    ) -> Dict[str, Any]:
+        billing = _require_client(reg, "billing-tax")
+        try:
+            upstream = await billing.post_json(
+                f"/internal/v1/subscriptions/{subscription_id}/cancel",
+                {},
+                headers={"X-Customer-User-Id": user.user_id},
+            )
+        except (CircuitOpenError, ServiceTimeoutError, ServiceCallError) as exc:
+            raise HTTPException(
+                status_code=getattr(exc, "status_code", 503), detail=str(exc)
+            ) from exc
+        if upstream.status_code != 200:
+            raise HTTPException(status_code=upstream.status_code, detail=upstream.text)
+        response.headers["Cache-Control"] = "no-store"
         return upstream.json()
 
     @site_app.get(

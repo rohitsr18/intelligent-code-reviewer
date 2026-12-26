@@ -172,8 +172,9 @@ Python, JavaScript, TypeScript, Go, Rust, Java, C++, C, C#, Kotlin, Swift, PHP, 
 | `POST` | `/api/v1/public/auth/logout` | Revoke customer session token and clear cookie. |
 | `GET` | `/api/v1/public/auth/me` | Return current customer profile, CSRF token, and subscription entitlements. |
 | `GET` | `/api/v1/public/account/entitlement` | Return signed-in customer's own subscriptions and eligible OS download platforms. |
-| `POST` | `/api/v1/public/subscribe` | Submit a PCI-safe, idempotent subscription request (requires signed-in customer + CSRF; enforces geo price floor & checkout-country tax; synced live with `/admin`). |
-| `GET` | `/api/v1/public/downloads/{platform}` | Download SHA-256-checksummed `macos` or `windows` bootstrap launcher ZIP (any active subscription unlocks both platforms). |
+| `POST` | `/api/v1/public/subscribe` | Start a PCI-safe, idempotent 7-day free trial (tokenized global credit card brand, no free tier, checkout-country tax, anti-bypass geo price floor; requires signed-in customer + CSRF). |
+| `POST` | `/api/v1/public/subscriptions/{subscription_id}/cancel` | Owner-scoped self-serve cancellation (cancels trial immediately before day-8 auto-charge or stops period renewal). |
+| `GET` | `/api/v1/public/downloads/{platform}` | Download SHA-256-checksummed `macos` or `windows` bootstrap launcher ZIP (any active or unexpired 7-day trial subscription unlocks both platforms). |
 | `GET` | `/health` | Service health alias (minimal disclosure). |
 | `GET` | `/health/live` | Liveness probe. |
 | `GET` | `/health/ready` | Readiness probe (version and status). |

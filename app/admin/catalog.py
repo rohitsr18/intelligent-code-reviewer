@@ -6,12 +6,18 @@ client-side payloads can never tamper with plan pricing, discounts, or tax rates
 
 import json
 import logging
+from datetime import datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.admin.geo import GEO_DISCLAIMER
 from app.admin.tax import COUNTRY_TAX_PROFILES, calculate_tax, get_country_tax_profile
-from app.core.pricing import PLAN_CATALOG
+from app.core.pricing import (
+    CARD_BRAND_LABELS,
+    PLAN_CATALOG,
+    SUPPORTED_CARD_BRANDS,
+    TRIAL_DAYS,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -19,15 +25,13 @@ logger = logging.getLogger(__name__)
 # Leave empty for FX parity; configure via REGIONAL_PRICING_OVERRIDES_JSON in deployment.
 REGIONAL_PRICE_USD_CENTS: Dict[str, Dict[str, int]] = {}
 
-# Base monthly price per seat (in USD cents) — predictable flat billing with zero per-review fees
+# Base monthly price per seat (in USD cents) — paid plans only; 7-day free trial included.
 PLAN_BASE_PRICE_USD_CENTS: Dict[str, int] = {
-    "community_byok": 0,
     "team_flat": 1900,  # $19.00 / seat / month baseline (minimum 1 seat)
     "enterprise_vpc": 4900,  # $49.00 / seat / month baseline (minimum 5 seats)
 }
 
 PLAN_MIN_SEATS: Dict[str, int] = {
-    "community_byok": 1,
     "team_flat": 1,
     "enterprise_vpc": 5,
 }
@@ -307,6 +311,8 @@ def build_public_quote(
     geo_detected: bool = False,
     geo_price_protection_mode: str = "highest_of_geo_and_billing",
     regional_overrides: Optional[Dict[str, Dict[str, int]]] = None,
+    trial_eligible: bool = True,
+    card_brand: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Computes an authoritative server-side plan + anti-arbitrage floor + checkout tax quote."""
     if plan_tier not in PLAN_CATALOG:
@@ -370,6 +376,24 @@ def build_public_quote(
     else:
         geo_price_note = ""
 
+    eff_trial_days = TRIAL_DAYS if trial_eligible else 0
+    now_utc = datetime.now(timezone.utc)
+    first_charge_dt = now_utc + timedelta(days=eff_trial_days)
+    due_today_minor = 0 if eff_trial_days > 0 else tax["total_minor"]
+    brand_label = CARD_BRAND_LABELS.get((card_brand or "").strip().lower(), "credit card")
+    if eff_trial_days > 0:
+        trial_disclosure = (
+            f"{eff_trial_days}-day free trial ({tax['currency']} 0 due today). "
+            f"Unless canceled before {first_charge_dt.date().isoformat()}, your tokenized "
+            f"{brand_label} will be charged automatically for the {cycle} plan plus applicable "
+            f"{tax['tax_name']} and renew automatically until canceled."
+        )
+    else:
+        trial_disclosure = (
+            "Your account has already used its 7-day free trial. Billing starts immediately "
+            f"on your tokenized {brand_label} upon payment confirmation."
+        )
+
     return {
         "plan_tier": plan_tier,
         "plan_name": PLAN_CATALOG[plan_tier]["name"],
@@ -379,6 +403,13 @@ def build_public_quote(
         "seats": safe_seats,
         "min_seats": min_seats,
         "unit_monthly_minor": unit_monthly_minor,
+        "trial_days": eff_trial_days,
+        "trial_eligible": bool(trial_eligible),
+        "due_today_minor": due_today_minor,
+        "first_charge_minor": tax["total_minor"],
+        "first_charge_at": first_charge_dt.isoformat(),
+        "supported_card_brands": SUPPORTED_CARD_BRANDS,
+        "trial_disclosure": trial_disclosure,
         "annual_discount_pct": round(ANNUAL_DISCOUNT_BPS / 100.0, 2) if cycle == "annual" else 0.0,
         "discount_minor": discount_minor,
         "gross_subtotal_minor": gross_minor,
@@ -419,6 +450,8 @@ def build_public_catalog(
     geo_detected: bool = False,
     geo_price_protection_mode: str = "highest_of_geo_and_billing",
     regional_overrides: Optional[Dict[str, Dict[str, int]]] = None,
+    trial_eligible: bool = True,
+    card_brand: Optional[str] = None,
 ) -> Dict[str, Any]:
     norm_cc = (country_code or "US").strip().upper()
     if norm_cc not in COUNTRY_TAX_PROFILES:
@@ -451,6 +484,7 @@ def build_public_catalog(
                 "id": tier_id,
                 "name": meta["name"],
                 "billing_model": meta["billing_model"],
+                "trial_days": TRIAL_DAYS,
                 "min_seats": PLAN_MIN_SEATS[tier_id],
                 "unit_monthly_minor": unit_minor,
                 "pricing_country_code": plan_pricing_cc,
@@ -484,11 +518,15 @@ def build_public_catalog(
         "geo_price_protection_mode": geo_price_protection_mode,
         "countries": countries,
         "plans": plans_out,
+        "free_tier_available": False,
+        "trial_days": TRIAL_DAYS,
+        "card_required_for_trial": True,
+        "supported_card_brands": SUPPORTED_CARD_BRANDS,
         "platforms": list(PLATFORM_CATALOG.values()),
         "features": FEATURE_PILLARS,
         "payments_enabled": payments_enabled,
         "checkout_mode": (
-            "stripe_hosted_pending" if payments_enabled else "manual_enterprise_invoice"
+            "stripe_hosted_trial_checkout" if payments_enabled else "tokenized_trial_request"
         ),
         "fx_disclaimer": FX_DISCLAIMER,
         "geo_disclaimer": GEO_DISCLAIMER,

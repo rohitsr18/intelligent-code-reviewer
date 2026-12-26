@@ -276,16 +276,19 @@ async def test_13_service_mesh_isolation_auth_and_live_sync(monkeypatch):
                     "org_id": "iso-mac",
                     "org_name": "Iso Mac Co",
                     "contact_email": "iso@mac.dev",
-                    "plan_tier": "community_byok",
+                    "plan_tier": "team_flat",
                     "country_code": "US",
                     "seats": 1,
                     "billing_cycle": "monthly",
-                    "platform": "macos",
+                    "platform": "both",
+                    "card_brand": "visa",
                     "accepted_terms": True,
+                    "accepted_trial_terms": True,
                 },
                 headers={"X-User-CSRF": r_iso_reg.json()["csrf_token"]},
             )
-            assert r_iso.status_code == 201 and r_iso.json()["subscription_status"] == "active"
+            assert r_iso.status_code == 201 and r_iso.json()["subscription_status"] == "trialing"
+            assert r_iso.json()["trial_days"] == 7 and r_iso.json()["download_ready"] is True
 
         await gw_reg.aclose_all()
         await admin_reg.aclose_all()

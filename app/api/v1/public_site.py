@@ -50,6 +50,7 @@ from app.admin.user_auth import (
     get_customer_auth_store,
 )
 from app.core.config import get_settings
+from app.core.pricing import CARD_BRAND_LABELS, TRIAL_DAYS
 from app.core.rate_limiter import check_auth_rate_limit, check_public_rate_limit, get_client_ip
 
 logger = logging.getLogger(__name__)
@@ -134,16 +135,28 @@ async def require_customer_user(request: Request) -> CustomerPublic:
     return user
 
 
+def _is_entitled_sub(sub: SubscriptionRecord) -> bool:
+    if sub.status == SubscriptionStatus.ACTIVE:
+        return True
+    if sub.status == SubscriptionStatus.TRIALING and sub.trial_days > 0:
+        if sub.trial_ends_at is None:
+            return True
+        return sub.trial_ends_at > datetime.now(timezone.utc)
+    return False
+
+
 def _build_entitlement(user_id: str, store: AdminOperationsStore) -> Dict[str, Any]:
     mine: List[SubscriptionRecord] = [
         s for s in store.list_subscriptions() if s.owner_user_id == user_id
     ]
-    active = [s for s in mine if s.status == SubscriptionStatus.ACTIVE]
+    entitled = [s for s in mine if _is_entitled_sub(s)]
     allowed_set = set()
-    for sub in active:
+    for sub in entitled:
         allowed_set.update(allowed_download_platforms(sub.platform))
     return {
-        "has_active_subscription": bool(active),
+        "has_active_subscription": bool(entitled),
+        "trial_eligible": not store.has_used_trial(user_id),
+        "trial_days": TRIAL_DAYS,
         "allowed_platforms": sorted(allowed_set),
         "subscriptions": [
             {
@@ -159,10 +172,15 @@ def _build_entitlement(user_id: str, store: AdminOperationsStore) -> Dict[str, A
                 "minor_unit_exponent": s.minor_unit_exponent,
                 "total_with_tax_minor": s.total_with_tax_minor,
                 "seats": s.seats,
+                "card_brand": s.card_brand,
+                "card_last4": s.card_last4,
+                "trial_days": s.trial_days,
+                "trial_ends_at": s.trial_ends_at.isoformat() if s.trial_ends_at else None,
+                "next_charge_at": s.next_charge_at.isoformat() if s.next_charge_at else None,
+                "auto_renew": s.auto_renew,
+                "cancel_at_period_end": s.cancel_at_period_end,
                 "allowed_downloads": (
-                    allowed_download_platforms(s.platform)
-                    if s.status == SubscriptionStatus.ACTIVE
-                    else []
+                    allowed_download_platforms(s.platform) if _is_entitled_sub(s) else []
                 ),
             }
             for s in mine
@@ -171,13 +189,16 @@ def _build_entitlement(user_id: str, store: AdminOperationsStore) -> Dict[str, A
 
 
 class PublicQuoteRequest(BaseModel):
-    plan_tier: str = Field(..., pattern=r"^(community_byok|team_flat|enterprise_vpc)$")
+    plan_tier: str = Field(..., pattern=r"^(team_flat|enterprise_vpc)$")
     country_code: str = Field(default="US", min_length=2, max_length=2)
     seats: int = Field(default=1, ge=1, le=100_000)
     billing_cycle: str = Field(default="monthly", pattern=r"^(monthly|annual)$")
     platform: str = Field(default="both", pattern=r"^(macos|windows|both)$")
     customer_tax_id: Optional[str] = Field(default=None, max_length=32)
     is_b2b: bool = False
+    card_brand: Optional[str] = Field(
+        default=None, pattern=r"^(visa|mastercard|amex|discover|jcb|unionpay|diners)$"
+    )
 
     @field_validator("country_code")
     @classmethod
@@ -194,15 +215,20 @@ class PublicSubscribeRequest(BaseModel):
     org_id: str = Field(..., min_length=1, max_length=64, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
     org_name: str = Field(..., min_length=1, max_length=120)
     contact_email: str = Field(..., min_length=5, max_length=160)
-    plan_tier: str = Field(..., pattern=r"^(community_byok|team_flat|enterprise_vpc)$")
+    plan_tier: str = Field(..., pattern=r"^(team_flat|enterprise_vpc)$")
     country_code: str = Field(default="US", min_length=2, max_length=2)
     seats: int = Field(default=1, ge=1, le=100_000)
     billing_cycle: str = Field(default="monthly", pattern=r"^(monthly|annual)$")
     platform: str = Field(default="both", pattern=r"^(macos|windows|both)$")
     customer_tax_id: Optional[str] = Field(default=None, max_length=32)
     is_b2b: bool = False
+    card_brand: str = Field(
+        default="visa", pattern=r"^(visa|mastercard|amex|discover|jcb|unionpay|diners)$"
+    )
+    card_last4: Optional[str] = Field(default=None, pattern=r"^\d{4}$")
     masked_payment_method: Optional[str] = Field(default=None, max_length=64)
     accepted_terms: bool = Field(...)
+    accepted_trial_terms: bool = Field(default=True)
 
     @field_validator("country_code")
     @classmethod
@@ -227,11 +253,13 @@ class PublicSubscribeRequest(BaseModel):
     def check_tax_id(cls, v: Optional[str]) -> Optional[str]:
         return validate_tax_id(v)
 
-    @field_validator("accepted_terms")
+    @field_validator("accepted_terms", "accepted_trial_terms")
     @classmethod
     def check_terms(cls, v: bool) -> bool:
         if not v:
-            raise ValueError("You must accept the terms and privacy notice to continue.")
+            raise ValueError(
+                "You must accept the terms, privacy notice, and recurring billing authorization."
+            )
         return v
 
 
@@ -287,10 +315,17 @@ async def get_public_quote(
     req: PublicQuoteRequest,
     request: Request,
     response: Response,
+    ops_store: AdminOperationsStore = Depends(get_admin_store),
 ) -> Dict[str, Any]:
-    """Returns an authoritative server-computed plan, geo floor, currency, and checkout tax quote."""
+    """Returns an authoritative server-computed plan, 7-day trial, geo floor & checkout tax quote."""
     _set_no_store(response)
     settings = get_settings()
+    trial_eligible = True
+    tok = request.cookies.get(USER_SESSION_COOKIE, "") or _extract_bearer(request)
+    if tok:
+        sess = get_customer_auth_store().get_session(tok)
+        if sess is not None:
+            trial_eligible = not ops_store.has_used_trial(sess[0].user_id)
     geo = detect_geo_country(
         request.headers,
         trust_geo_headers=settings.trust_geo_headers,
@@ -311,6 +346,8 @@ async def get_public_quote(
         geo_detected=geo.detected,
         geo_price_protection_mode=settings.geo_price_protection_mode,
         regional_overrides=overrides,
+        trial_eligible=trial_eligible,
+        card_brand=req.card_brand,
     )
 
 
@@ -432,6 +469,7 @@ async def submit_public_subscription(
         default_country=settings.default_geo_country,
     )
     overrides = parse_regional_pricing_overrides(settings.regional_pricing_overrides_json)
+    trial_eligible = not store.has_used_trial(user.user_id)
     quote = build_public_quote(
         plan_tier=req.plan_tier,
         country_code=req.country_code,
@@ -446,6 +484,8 @@ async def submit_public_subscription(
         geo_detected=geo.detected,
         geo_price_protection_mode=settings.geo_price_protection_mode,
         regional_overrides=overrides,
+        trial_eligible=trial_eligible,
+        card_brand=req.card_brand,
     )
     masked_email = _mask_email(req.contact_email)
     if (
@@ -470,19 +510,20 @@ async def submit_public_subscription(
             ),
         )
 
-    is_free = quote["subtotal_minor"] == 0
-    sub_status = SubscriptionStatus.ACTIVE if is_free else SubscriptionStatus.TRIALING
-    pay_status = PaymentStatus.SUCCEEDED if is_free else PaymentStatus.PENDING
-    provider = "stripe" if (settings.payments_enabled and not is_free) else "manual"
+    now_utc = datetime.now(timezone.utc)
+    eff_trial_days = TRIAL_DAYS if trial_eligible else 0
+    trial_start_at = now_utc if eff_trial_days > 0 else None
+    trial_ends_at = (now_utc + timedelta(days=eff_trial_days)) if eff_trial_days > 0 else None
+    sub_status = SubscriptionStatus.TRIALING
+    pay_status = PaymentStatus.PENDING
+    provider = "stripe" if settings.payments_enabled else "manual"
     period_days = 365 if req.billing_cycle == "annual" else 30
+    brand_label = CARD_BRAND_LABELS.get(req.card_brand, req.card_brand.title())
+    card_suffix = f" •••• {req.card_last4}" if req.card_last4 else ""
     payment_label = req.masked_payment_method or (
-        "Free BYOK Tier"
-        if is_free
-        else (
-            "Stripe Checkout Pending"
-            if settings.payments_enabled
-            else f"Invoice Request ({PLATFORM_CATALOG[req.platform]['name']})"
-        )
+        f"{brand_label}{card_suffix} (7-day trial)"
+        if eff_trial_days > 0
+        else f"{brand_label}{card_suffix} (checkout pending)"
     )
     monthly_equiv_subtotal = (
         round(quote["subtotal_minor"] / 12)
@@ -507,7 +548,16 @@ async def submit_public_subscription(
             billing_cycle=req.billing_cycle,
             owner_user_id=user.user_id,
             masked_payment_method=payment_label[:64],
-            current_period_end=datetime.now(timezone.utc) + timedelta(days=period_days),
+            card_brand=req.card_brand,
+            card_last4=req.card_last4,
+            trial_days=eff_trial_days,
+            trial_start_at=trial_start_at,
+            trial_ends_at=trial_ends_at,
+            next_charge_at=trial_ends_at,
+            auto_renew=True,
+            current_period_end=(
+                trial_ends_at if trial_ends_at else now_utc + timedelta(days=period_days)
+            ),
         ),
         seller_country_code=settings.billing_seller_country,
     )
@@ -536,12 +586,14 @@ async def submit_public_subscription(
         target=(
             f"{sub_rec.subscription_id}:{req.org_id}:{req.plan_tier}:{req.platform}:"
             f"{quote['billing_cycle']}:{quote['country_code']}:{quote['currency']}:"
-            f"{quote['total_minor']}:geo={quote['detected_country_code']}:"
+            f"{quote['total_minor']}:trial={eff_trial_days}d:card={req.card_brand}:"
+            f"geo={quote['detected_country_code']}:"
             f"pricing={quote['pricing_country_code']}:floor={quote['price_floor_applied']}"
         ),
     )
     await alerts.evaluate_all(store=store)
 
+    download_ready = eff_trial_days > 0
     platform_meta = PLATFORM_CATALOG[req.platform]
     confirmation: Dict[str, Any] = {
         "duplicate": False,
@@ -549,15 +601,30 @@ async def submit_public_subscription(
         "payment_id": pay_rec.payment_id,
         "subscription_status": sub_rec.status.value,
         "payment_status": pay_rec.status.value,
-        "download_ready": is_free,
-        "allowed_downloads": allowed_download_platforms(sub_rec.platform) if is_free else [],
+        "download_ready": download_ready,
+        "allowed_downloads": allowed_download_platforms(sub_rec.platform) if download_ready else [],
+        "trial_days": eff_trial_days,
+        "trial_eligible": trial_eligible,
+        "trial_ends_at": trial_ends_at.isoformat() if trial_ends_at else None,
+        "due_today_minor": quote["due_today_minor"],
+        "first_charge_minor": quote["first_charge_minor"],
+        "first_charge_at": quote["first_charge_at"],
+        "card_brand": req.card_brand,
+        "card_brand_label": brand_label,
+        "card_last4": req.card_last4,
+        "auto_renew": True,
+        "trial_disclosure": quote["trial_disclosure"],
         "mode": (
-            "activated_free"
-            if is_free
+            "trial_active_hosted_card_tokenization"
+            if (eff_trial_days > 0 and settings.payments_enabled)
             else (
-                "awaiting_provider_confirmation"
-                if settings.payments_enabled
-                else "invoice_pending_admin_confirmation"
+                "trial_active_card_pending_provider"
+                if eff_trial_days > 0
+                else (
+                    "awaiting_provider_confirmation"
+                    if settings.payments_enabled
+                    else "invoice_pending_admin_confirmation"
+                )
             )
         ),
         "org_id": sub_rec.org_id,
@@ -598,13 +665,46 @@ async def submit_public_subscription(
     return confirmation
 
 
+@router.post(
+    "/subscriptions/{subscription_id}/cancel",
+    dependencies=[Depends(check_public_rate_limit)],
+)
+async def cancel_my_subscription(
+    subscription_id: str,
+    response: Response,
+    user: CustomerPublic = Depends(require_customer_user),
+    store: AdminOperationsStore = Depends(get_admin_store),
+) -> Dict[str, Any]:
+    """Self-serve owner-scoped cancellation (stops day-8 trial billing immediately)."""
+    _set_no_store(response)
+    updated = store.cancel_subscription(subscription_id, owner_user_id=user.user_id)
+    if updated is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Subscription not found for this account.",
+        )
+    store.record_audit(
+        actor_user_id=user.user_id,
+        actor_email=user.email or user.phone_masked or user.user_id,
+        action="website_trial_canceled",
+        target=f"{subscription_id}:{updated.status.value}:auto_renew={updated.auto_renew}",
+    )
+    return {
+        "subscription_id": updated.subscription_id,
+        "status": updated.status.value,
+        "auto_renew": updated.auto_renew,
+        "cancel_at_period_end": updated.cancel_at_period_end,
+        "canceled_at": updated.canceled_at.isoformat() if updated.canceled_at else None,
+    }
+
+
 @router.get("/downloads/{platform}", dependencies=[Depends(check_public_rate_limit)])
 async def download_platform_software(
     platform: str,
     user: CustomerPublic = Depends(require_customer_user),
     store: AdminOperationsStore = Depends(get_admin_store),
 ) -> Response:
-    """Serves OS-specific bootstrap ZIP ONLY to authenticated users with an ACTIVE subscription."""
+    """Serves OS-specific bootstrap ZIP to signed-in users with an ACTIVE or active 7-day TRIAL plan."""
     plat = platform.strip().lower()
     if plat not in ("macos", "windows"):
         raise HTTPException(
@@ -613,14 +713,14 @@ async def download_platform_software(
         )
 
     mine = [s for s in store.list_subscriptions() if s.owner_user_id == user.user_id]
-    active = [s for s in mine if s.status == SubscriptionStatus.ACTIVE]
-    if not active:
+    entitled = [s for s in mine if _is_entitled_sub(s)]
+    if not entitled:
         raise HTTPException(
             status_code=status.HTTP_402_PAYMENT_REQUIRED,
-            detail="An active subscription is required to download Code Sarathi.",
+            detail="An active subscription or 7-day free trial is required to download Code Sarathi.",
         )
 
-    matching = active[0]
+    matching = entitled[0]
     zip_bytes, filename, sha256_hex = build_platform_package(
         platform=plat,
         app_version=get_settings().app_version,

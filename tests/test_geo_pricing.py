@@ -201,7 +201,8 @@ async def test_geo_anti_arbitrage_end_to_end_monolith_and_strict_mode(monkeypatc
             r_cat_auto = await client.get("/api/v1/public/catalog", headers={"CF-IPCountry": "IN"})
             assert r_cat_auto.status_code == 200
             assert r_cat_auto.json()["active_country"]["country_code"] == "IN"
-            assert r_cat_auto.json()["plans"][1]["unit_monthly_minor"] == 75600
+            auto_team = next(p for p in r_cat_auto.json()["plans"] if p["id"] == "team_flat")
+            assert auto_team["unit_monthly_minor"] == 75600
             assert "CF-IPCountry" in r_cat_auto.headers.get("vary", "")
             assert "private" in r_cat_auto.headers.get("cache-control", "")
 
@@ -235,6 +236,8 @@ async def test_geo_anti_arbitrage_end_to_end_monolith_and_strict_mode(monkeypatc
                 "seats": 1,
                 "billing_cycle": "monthly",
                 "accepted_terms": True,
+                "card_brand": "visa",
+                "accepted_trial_terms": True,
             }
             r_sub = await client.post(
                 "/api/v1/public/subscribe",

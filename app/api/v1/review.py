@@ -167,8 +167,17 @@ async def submit_code_for_review(
         from app.admin.models import SubscriptionStatus
         from app.admin.store import get_admin_store
 
+        now_utc = datetime.now(timezone.utc)
         has_active_sub = any(
-            s.status == SubscriptionStatus.ACTIVE and s.owner_user_id == user.user_id
+            s.owner_user_id == user.user_id
+            and (
+                s.status == SubscriptionStatus.ACTIVE
+                or (
+                    s.status == SubscriptionStatus.TRIALING
+                    and s.trial_days > 0
+                    and (s.trial_ends_at is None or s.trial_ends_at > now_utc)
+                )
+            )
             for s in get_admin_store().list_subscriptions()
         )
         if not has_active_sub:

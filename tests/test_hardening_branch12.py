@@ -21,7 +21,7 @@ def test_config_rejects_insecure_bounds_models_and_prod_defaults(monkeypatch):
     monkeypatch.delenv("ADMIN_EMAILS", raising=False)
     monkeypatch.delenv("RATE_LIMIT_PER_MINUTE", raising=False)
 
-    assert Settings().admin_emails == []
+    assert Settings(_env_file=None).admin_emails == []
     assert Settings(gemini_model="gemini-2.5-flash-evil").gemini_model == "gemini-4-neon"
     assert Settings(gemini_model="gemini-2.5-flash-001").gemini_model == "gemini-2.5-flash-001"
 
@@ -33,6 +33,7 @@ def test_config_rejects_insecure_bounds_models_and_prod_defaults(monkeypatch):
         Settings(review_retention_days=0)
 
     insecure = Settings(
+        _env_file=None,
         environment="production",
         iap_enabled=True,
         iap_audience="/projects/1/global/backendServices/2",
