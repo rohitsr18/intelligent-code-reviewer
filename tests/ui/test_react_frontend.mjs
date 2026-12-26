@@ -73,6 +73,8 @@ test("apps/website and apps/admin are strictly isolated with zero unsafe DOM API
   assert.equal(webBundle.includes("co-country"), true, "Checkout billing country selector must exist!");
   assert.equal(webBundle.includes("My Account & Software Downloads"), false, "Use concise 'My Account' label!");
   assert.equal(webBundle.includes("My Account"), true, "My Account label must exist!");
+  assert.equal(webBundle.includes("Cross-Platform Teams"), false, "Cross-Platform Teams tab must be removed!");
+  assert.equal(webBundle.includes("Also for "), false, "Show only detected OS download button!");
 });
 
 test("device country auto-detection resolves timezone then locale offline without external URLs", () => {

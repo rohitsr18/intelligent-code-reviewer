@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { apiRequest, setUserCsrfToken } from "./shared/api.js";
 import { detectClientDevice, detectDeviceCountry } from "./shared/device.js";
+import { downloadCodeClapPackage } from "./shared/download.js";
 import AccountDownloadsPanel from "./components/AccountDownloadsPanel.jsx";
 import { CodeClapMark, CodeClapWordmark } from "./components/CodeClapLogo.jsx";
 import CheckoutModal from "./components/CheckoutModal.jsx";
@@ -39,7 +40,23 @@ export default function SiteApp() {
   const [pendingPlanId, setPendingPlanId] = useState(null);
 
   const [checkoutPlanId, setCheckoutPlanId] = useState(null);
+  const [heroDlBusy, setHeroDlBusy] = useState(false);
+  const [heroDlNotice, setHeroDlNotice] = useState("");
   const lastTriggerRef = useRef(null);
+  const detectedOsLabel = device.os === "windows" ? "Windows" : "macOS";
+
+  const handleHeroDownload = async () => {
+    setHeroDlNotice("");
+    setHeroDlBusy(true);
+    try {
+      const summary = await downloadCodeClapPackage(device.os);
+      setHeroDlNotice(`Download started: ${summary}`);
+    } catch (err) {
+      setHeroDlNotice(`Download failed: ${err.message || err}`);
+    } finally {
+      setHeroDlBusy(false);
+    }
+  };
 
   const loadCatalog = useCallback(async (countryCode, { userInitiated = false } = {}) => {
     if (userInitiated) manualCountryRef.current = true;
@@ -406,16 +423,26 @@ export default function SiteApp() {
                 to verifiable evidence.
               </p>
               <div className="hero-actions hero-seq-4">
-                <a href="#pricing" className="btn btn-primary btn-lg">
+                <button
+                  type="button"
+                  className="btn btn-primary btn-lg"
+                  disabled={heroDlBusy}
+                  onClick={handleHeroDownload}
+                >
+                  {heroDlBusy ? "Preparing…" : `Download for ${detectedOsLabel}`}
+                </button>
+                <a href="#pricing" className="btn btn-outline btn-lg">
                   View Pricing
                 </a>
-                <a href="#compare" className="btn btn-outline btn-lg">
-                  How It Differs
-                </a>
               </div>
+              {heroDlNotice ? (
+                <p className="geo-status hero-seq-5" role="status" aria-live="polite">
+                  {heroDlNotice}
+                </p>
+              ) : null}
               <div className="hero-notes mono hero-seq-5">
                 <span>{device.hint}</span>
-                <span>macOS &amp; Windows included</span>
+                <span>Free download · Subscription required to run</span>
                 <span>Self-hosted VPC ready</span>
               </div>
             </div>
@@ -432,6 +459,7 @@ export default function SiteApp() {
         <PlatformSwitcher
           platforms={catalog?.platforms || []}
           activePlatform={activePlatform}
+          device={device}
           onSelectPlatform={setActivePlatform}
           onSubscribe={requestSubscribe}
         />
