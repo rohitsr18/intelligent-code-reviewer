@@ -176,6 +176,20 @@ class Settings(BaseSettings):
         default_factory=list, alias="GITLAB_ALLOWED_PROJECTS"
     )
 
+    # Native Bitbucket Cloud & Azure DevOps Integrations (fail-closed disabled by default)
+    bitbucket_integration_enabled: bool = Field(
+        default=False, alias="BITBUCKET_INTEGRATION_ENABLED"
+    )
+    bitbucket_webhook_secret: Optional[SecretStr] = Field(
+        default=None, alias="BITBUCKET_WEBHOOK_SECRET"
+    )
+    azure_devops_integration_enabled: bool = Field(
+        default=False, alias="AZURE_DEVOPS_INTEGRATION_ENABLED"
+    )
+    azure_devops_webhook_secret: Optional[SecretStr] = Field(
+        default=None, alias="AZURE_DEVOPS_WEBHOOK_SECRET"
+    )
+
     # Agentic Auto-PRs (strictly opt-in & human-gated; never auto-merges)
     auto_pr_enabled: bool = Field(default=False, alias="AUTO_PR_ENABLED")
     auto_pr_max_files: int = Field(default=10, ge=1, le=50, alias="AUTO_PR_MAX_FILES")
