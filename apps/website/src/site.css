@@ -614,7 +614,7 @@ select:focus, input:focus { border-color: var(--accent); outline: none; box-shad
   .modal-backdrop, .modal-panel, .pr-timer-bar, .accent-dot,
   .hero-seq-1, .hero-seq-2, .hero-seq-3, .hero-seq-4, .hero-seq-5,
   .hero-demo-enter, .panel-swap, .thread-reveal, .price-swap,
-  .cap-swap-next, .cap-swap-prev, .cap-chip, .cap-rail-item,
+  .cap-swap-next, .cap-swap-prev, .cap-chip, .cap-rail-item, .cap-progress-bar,
   [class*="diff-stagger-"] { animation: none !important; opacity: 1 !important; transform: none !important; }
   .reveal { opacity: 1 !important; transform: none !important; transition: none !important; }
   .pr-body, .btn, .billing-thumb, .site-nav a::after, .plan-card, .rail-item,
@@ -992,9 +992,14 @@ select:focus, input:focus { border-color: var(--accent); outline: none; box-shad
 }
 .cap-progress-bar {
   height: 100%; width: 100%; background: var(--accent-on-dark);
-  transform-origin: left center; transform: scaleX(0.0833);
-  transition: transform 0.38s var(--ease-out-expo);
+  transform-origin: left center;
+  animation: capTimerFill 4.8s linear forwards;
   will-change: transform;
+}
+.cap-progress-bar.is-paused { animation-play-state: paused; opacity: 0.45; }
+@keyframes capTimerFill {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
 }
 .cap-spotlight {
   position: relative; overflow: hidden; flex: 1;
@@ -1029,6 +1034,7 @@ select:focus, input:focus { border-color: var(--accent); outline: none; box-shad
 .cap-stepper { display: inline-flex; align-items: center; gap: 0.4rem; }
 .cap-step-count { font-size: 0.72rem; color: var(--dark-muted); margin-right: 0.25rem; }
 .cap-step-btn { min-width: 30px; padding: 0.24rem 0.5rem; }
+.cap-play-btn { min-width: 54px; text-align: center; }
 
 .cap-spotlight-body { position: relative; z-index: 1; max-width: 44ch; }
 .cap-spotlight-body h3 {
