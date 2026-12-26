@@ -359,17 +359,33 @@ function BusinessMembersManager({ subscription, onUpdated }) {
 }
 
 export default function AccountDownloadsPanel({
+  open = false,
   user,
   entitlement,
   device,
   onRefresh,
   onChoosePlan,
+  onClose,
 }) {
   const [downloading, setDownloading] = useState("");
   const [cancelingId, setCancelingId] = useState("");
   const [confirmCancelId, setConfirmCancelId] = useState("");
   const [dlError, setDlError] = useState("");
   const [dlSha, setDlSha] = useState("");
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKey = (e) => {
+      if (e.key === "Escape" && onClose) onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open, onClose]);
 
   const handleCancel = async (subId) => {
     setDlError("");
@@ -399,7 +415,7 @@ export default function AccountDownloadsPanel({
     }
   };
 
-  if (!user) return null;
+  if (!user || !open) return null;
 
   const subs = entitlement?.subscriptions || [];
   const allowed = new Set(entitlement?.allowed_platforms || []);
@@ -448,45 +464,66 @@ export default function AccountDownloadsPanel({
   };
 
   return (
-    <section id="account" className="section">
-      <div className="container">
-        <div className="account-card reveal is-visible">
-          <div className="account-head">
-            <div>
-              <span className="section-kicker">My Account &amp; Software Downloads</span>
-              <h3>Welcome, {user.display_name}</h3>
-              <p className="muted">
-                {[user.email, user.phone_masked].filter(Boolean).join(" • ")} —{" "}
-                {device.hint}
-              </p>
-              {Array.isArray(user.auth_providers) && user.auth_providers.length > 0 ? (
-                <div className="auth-methods-row" aria-label="Linked sign-in methods">
-                  {user.auth_providers.map((m) => (
-                    <span key={m} className="card-brand-chip mono">
-                      {m === "google"
-                        ? "Google / Gmail"
-                        : m === "github"
-                        ? "GitHub"
-                        : m === "apple"
-                        ? "Apple"
-                        : "Password"}
-                    </span>
-                  ))}
-                </div>
-              ) : null}
-            </div>
-            <div className="header-cta">
-              <button type="button" className="btn btn-outline btn-sm" onClick={onRefresh}>
-                Refresh Status
-              </button>
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                onClick={onChoosePlan}
-              >
-                New Subscription
-              </button>
-            </div>
+    <div
+      id="account"
+      className="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="account-drawer-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && onClose) onClose();
+      }}
+    >
+      <div className="modal-panel account-drawer-panel">
+        <div className="modal-header">
+          <div>
+            <span className="section-kicker">My Account &amp; Software Downloads</span>
+            <h2 id="account-drawer-title">Welcome, {user.display_name}</h2>
+            <p className="muted">
+              {[user.email, user.phone_masked].filter(Boolean).join(" • ")} —{" "}
+              {device.hint}
+            </p>
+            {Array.isArray(user.auth_providers) && user.auth_providers.length > 0 ? (
+              <div className="auth-methods-row" aria-label="Linked sign-in methods">
+                {user.auth_providers.map((m) => (
+                  <span key={m} className="card-brand-chip mono">
+                    {m === "google"
+                      ? "Google / Gmail"
+                      : m === "github"
+                      ? "GitHub"
+                      : m === "apple"
+                      ? "Apple"
+                      : "Password"}
+                  </span>
+                ))}
+              </div>
+            ) : null}
+          </div>
+          <button
+            type="button"
+            className="btn-chip account-drawer-close"
+            aria-label="Close account panel"
+            onClick={onClose}
+          >
+            Close
+          </button>
+        </div>
+
+        <div className="account-drawer-body">
+          <div className="header-cta account-drawer-actions">
+            <button type="button" className="btn btn-outline btn-sm" onClick={onRefresh}>
+              Refresh Status
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => {
+                if (onClose) onClose();
+                if (onChoosePlan) onChoosePlan();
+              }}
+            >
+              New Subscription
+            </button>
           </div>
 
           {dlError ? (
@@ -515,7 +552,10 @@ export default function AccountDownloadsPanel({
                   <button
                     type="button"
                     className="btn btn-primary btn-sm"
-                    onClick={onChoosePlan}
+                    onClick={() => {
+                      if (onClose) onClose();
+                      if (onChoosePlan) onChoosePlan();
+                    }}
                   >
                     {entitlement.subscription_ended ? "Subscribe Again" : "View Plans"}
                   </button>
@@ -701,6 +741,6 @@ export default function AccountDownloadsPanel({
           ) : null}
         </div>
       </div>
-    </section>
+    </div>
   );
 }
