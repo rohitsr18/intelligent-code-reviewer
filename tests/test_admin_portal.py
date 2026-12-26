@@ -220,13 +220,14 @@ async def test_admin_portal_rbac_ui_billing_and_stripe_webhook(monkeypatch):
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://localhost:8080"
         ) as c:
-            # Admin static UI assets strictly CSP-clean and no-store
+            # Admin React UI assets strictly CSP-clean and no-store
             r_html = await c.get("/admin")
             assert r_html.status_code == 200 and "admin.js" in r_html.text
+            assert 'id="root"' in r_html.text
             assert r_html.headers.get("cache-control") == "no-store"
             assert "script-src 'self'" in r_html.headers.get("content-security-policy", "")
-            assert (await c.get("/static/admin.js")).status_code == 200
-            assert (await c.get("/static/admin.css")).status_code == 200
+            assert (await c.get("/static/react-app/assets/admin.js")).status_code == 200
+            assert (await c.get("/static/react-app/assets/admin.css")).status_code == 200
 
             # Strict RBAC: engineer and reviewer denied 403
             for hdrs in (eng, rev):

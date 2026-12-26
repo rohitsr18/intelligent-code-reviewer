@@ -40,8 +40,8 @@ logger = logging.getLogger(__name__)
 
 _STATIC_DIR = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "..", "app", "static"))
 _INDEX_HTML = os.path.join(_STATIC_DIR, "index.html")
-_ADMIN_HTML = os.path.join(_STATIC_DIR, "admin.html")
-_SITE_HTML = os.path.join(_STATIC_DIR, "site.html")
+_ADMIN_HTML = os.path.join(_STATIC_DIR, "react-app", "admin.html")
+_SITE_HTML = os.path.join(_STATIC_DIR, "react-app", "site.html")
 
 _STATIC_ANALYSIS_PATHS = frozenset(
     {

@@ -219,8 +219,8 @@ app.include_router(public_site_router, prefix="/api/v1")
 # Static assets and Web UI
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
 INDEX_HTML = os.path.join(STATIC_DIR, "index.html")
-ADMIN_HTML = os.path.join(STATIC_DIR, "admin.html")
-SITE_HTML = os.path.join(STATIC_DIR, "site.html")
+ADMIN_HTML = os.path.join(STATIC_DIR, "react-app", "admin.html")
+SITE_HTML = os.path.join(STATIC_DIR, "react-app", "site.html")
 
 if os.path.exists(STATIC_DIR):
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")

@@ -81,13 +81,14 @@ async def test_public_website_security_and_live_sync_with_admin(monkeypatch):
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://localhost:8080"
         ) as c:
-            # Strict CSP HTML/CSS/JS routes
+            # Strict CSP React HTML/CSS/JS routes
             for path in ("/site", "/pricing"):
                 r = await c.get(path)
                 assert r.status_code == 200 and "site.js" in r.text
+                assert 'id="root"' in r.text
                 assert "script-src 'self'" in r.headers.get("content-security-policy", "")
-            assert (await c.get("/static/site.css")).status_code == 200
-            assert (await c.get("/static/site.js")).status_code == 200
+            assert (await c.get("/static/react-app/assets/site.css")).status_code == 200
+            assert (await c.get("/static/react-app/assets/site.js")).status_code == 200
 
             # Catalog localized for India with macOS & Windows options
             r_cat = await c.get("/api/v1/public/catalog?country=IN")
