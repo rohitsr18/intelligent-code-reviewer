@@ -18,7 +18,7 @@ from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, status
 from fastapi.responses import RedirectResponse
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.admin.alerts import AlertEngine, get_alert_engine
 from app.admin.captcha import verify_captcha_if_required
@@ -64,7 +64,11 @@ from app.admin.user_auth import (
     get_customer_auth_store,
 )
 from app.core.config import get_settings
-from app.core.pricing import CARD_BRAND_LABELS, TRIAL_DAYS
+from app.core.pricing import (
+    CARD_BRAND_LABELS,
+    TRIAL_DAYS,
+    is_payment_method_allowed_for_country,
+)
 from app.core.rate_limiter import check_auth_rate_limit, check_public_rate_limit, get_client_ip
 
 logger = logging.getLogger(__name__)
@@ -210,7 +214,9 @@ class PublicQuoteRequest(BaseModel):
     platform: str = Field(default="both", pattern=r"^(macos|windows|both)$")
     customer_tax_id: Optional[str] = Field(default=None, max_length=32)
     is_b2b: bool = False
-    card_brand: Optional[str] = Field(default=None, pattern=r"^(visa|mastercard|amex|jcb|diners)$")
+    card_brand: Optional[str] = Field(
+        default=None, pattern=r"^(visa|mastercard|amex|jcb|diners|rupay|upi)$"
+    )
 
     @field_validator("country_code")
     @classmethod
@@ -234,7 +240,9 @@ class PublicSubscribeRequest(BaseModel):
     platform: str = Field(default="both", pattern=r"^(macos|windows|both)$")
     customer_tax_id: Optional[str] = Field(default=None, max_length=32)
     is_b2b: bool = False
-    card_brand: str = Field(default="visa", pattern=r"^(visa|mastercard|amex|jcb|diners)$")
+    card_brand: str = Field(
+        default="visa", pattern=r"^(visa|mastercard|amex|jcb|diners|rupay|upi)$"
+    )
     card_last4: Optional[str] = Field(default=None, pattern=r"^\d{4}$")
     masked_payment_method: Optional[str] = Field(default=None, max_length=64)
     accepted_terms: bool = Field(...)
@@ -271,6 +279,16 @@ class PublicSubscribeRequest(BaseModel):
                 "You must accept the terms, privacy notice, and recurring billing authorization."
             )
         return v
+
+    @model_validator(mode="after")
+    def check_regional_payment_method(self) -> "PublicSubscribeRequest":
+        if not is_payment_method_allowed_for_country(self.card_brand, self.country_code):
+            raise ValueError(
+                f"Payment method '{self.card_brand}' is only available in India and UPI-enabled countries."
+            )
+        if self.card_brand == "upi" and self.card_last4:
+            raise ValueError("Card last-4 digits must not be provided for UPI payments.")
+        return self
 
 
 _VARY_GEO_HEADER = (
@@ -710,12 +728,17 @@ async def submit_public_subscription(
     provider = "stripe" if settings.payments_enabled else "manual"
     period_days = 365 if req.billing_cycle == "annual" else 30
     brand_label = CARD_BRAND_LABELS.get(req.card_brand, req.card_brand.title())
-    card_suffix = f" •••• {req.card_last4}" if req.card_last4 else ""
-    payment_label = req.masked_payment_method or (
-        f"{brand_label}{card_suffix} (7-day trial)"
-        if eff_trial_days > 0
-        else f"{brand_label}{card_suffix} (checkout pending)"
-    )
+    if req.card_brand == "upi":
+        payment_label = req.masked_payment_method or (
+            "UPI AutoPay (7-day trial)" if eff_trial_days > 0 else "UPI AutoPay (checkout pending)"
+        )
+    else:
+        card_suffix = f" •••• {req.card_last4}" if req.card_last4 else ""
+        payment_label = req.masked_payment_method or (
+            f"{brand_label}{card_suffix} (7-day trial)"
+            if eff_trial_days > 0
+            else f"{brand_label}{card_suffix} (checkout pending)"
+        )
     monthly_equiv_subtotal = (
         round(quote["subtotal_minor"] / 12)
         if req.billing_cycle == "annual"

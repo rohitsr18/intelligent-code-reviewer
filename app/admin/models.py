@@ -8,6 +8,7 @@ from typing import Any, Dict, Optional
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.admin.tax import get_country_tax_profile, normalize_country_code, validate_tax_id
+from app.core.pricing import is_payment_method_allowed_for_country
 
 # Reject any string containing a 13-19 digit sequence (potential raw card PAN)
 _RAW_PAN_RE = re.compile(r"(?:\d[ -]?){13,19}")
@@ -82,7 +83,9 @@ class SubscriptionCreateRequest(BaseModel):
     owner_user_id: Optional[str] = Field(default=None, max_length=64)
     external_subscription_id: Optional[str] = Field(default=None, max_length=128)
     masked_payment_method: Optional[str] = Field(default=None, max_length=64)
-    card_brand: Optional[str] = Field(default=None, pattern=r"^(visa|mastercard|amex|jcb|diners)$")
+    card_brand: Optional[str] = Field(
+        default=None, pattern=r"^(visa|mastercard|amex|jcb|diners|rupay|upi)$"
+    )
     card_last4: Optional[str] = Field(default=None, pattern=r"^\d{4}$")
     trial_days: int = Field(default=0, ge=0, le=30)
     trial_start_at: Optional[datetime] = None
@@ -115,6 +118,12 @@ class SubscriptionCreateRequest(BaseModel):
             raise ValueError(
                 f"Currency '{self.currency}' does not match country '{self.country_code}' "
                 f"(expected '{profile.currency}')."
+            )
+        if self.card_brand and not is_payment_method_allowed_for_country(
+            self.card_brand, self.country_code
+        ):
+            raise ValueError(
+                f"Payment method '{self.card_brand}' is only available in India and UPI-enabled countries."
             )
         return self
 

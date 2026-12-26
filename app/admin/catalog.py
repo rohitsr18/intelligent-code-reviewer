@@ -15,8 +15,9 @@ from app.admin.tax import COUNTRY_TAX_PROFILES, calculate_tax, get_country_tax_p
 from app.core.pricing import (
     CARD_BRAND_LABELS,
     PLAN_CATALOG,
-    SUPPORTED_CARD_BRANDS,
     TRIAL_DAYS,
+    UPI_ENABLED_COUNTRIES,
+    payment_methods_for_country,
 )
 
 logger = logging.getLogger(__name__)
@@ -408,7 +409,8 @@ def build_public_quote(
         "due_today_minor": due_today_minor,
         "first_charge_minor": tax["total_minor"],
         "first_charge_at": first_charge_dt.isoformat(),
-        "supported_card_brands": SUPPORTED_CARD_BRANDS,
+        "supported_card_brands": payment_methods_for_country(tax["country_code"]),
+        "upi_enabled": tax["country_code"] in UPI_ENABLED_COUNTRIES,
         "trial_disclosure": trial_disclosure,
         "annual_discount_pct": round(ANNUAL_DISCOUNT_BPS / 100.0, 2) if cycle == "annual" else 0.0,
         "discount_minor": discount_minor,
@@ -521,7 +523,8 @@ def build_public_catalog(
         "free_tier_available": False,
         "trial_days": TRIAL_DAYS,
         "card_required_for_trial": True,
-        "supported_card_brands": SUPPORTED_CARD_BRANDS,
+        "supported_card_brands": payment_methods_for_country(norm_cc),
+        "upi_enabled": norm_cc in UPI_ENABLED_COUNTRIES,
         "platforms": list(PLATFORM_CATALOG.values()),
         "features": FEATURE_PILLARS,
         "payments_enabled": payments_enabled,

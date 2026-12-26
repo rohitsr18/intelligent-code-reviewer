@@ -1,22 +1,69 @@
 """Flat-pricing, 7-day trial, global card brand & VPC deployment metadata (zero secret leakage)."""
 
 import os
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from app.core.config import Settings
 
 TRIAL_DAYS = 7
 
 SUPPORTED_CARD_BRANDS: List[Dict[str, str]] = [
-    {"id": "visa", "label": "Visa"},
-    {"id": "mastercard", "label": "Mastercard"},
-    {"id": "amex", "label": "American Express"},
-    {"id": "jcb", "label": "JCB"},
-    {"id": "diners", "label": "Diners Club"},
+    {"id": "visa", "label": "Visa", "kind": "card"},
+    {"id": "mastercard", "label": "Mastercard", "kind": "card"},
+    {"id": "amex", "label": "American Express", "kind": "card"},
+    {"id": "jcb", "label": "JCB", "kind": "card"},
+    {"id": "diners", "label": "Diners Club", "kind": "card"},
 ]
 
-SUPPORTED_CARD_BRAND_IDS = frozenset(b["id"] for b in SUPPORTED_CARD_BRANDS)
-CARD_BRAND_LABELS: Dict[str, str] = {b["id"]: b["label"] for b in SUPPORTED_CARD_BRANDS}
+# Countries with live NPCI UPI merchant acceptance (including India) + RuPay acceptance.
+UPI_ENABLED_COUNTRIES = frozenset(
+    {"IN", "SG", "AE", "FR", "BT", "NP", "MU", "LK", "QA", "KH", "GR", "MV"}
+)
+
+REGIONAL_UPI_PAYMENT_METHODS: List[Dict[str, str]] = [
+    {"id": "rupay", "label": "RuPay", "kind": "card"},
+    {"id": "upi", "label": "UPI", "kind": "upi"},
+]
+
+ALL_PAYMENT_METHODS: List[Dict[str, str]] = SUPPORTED_CARD_BRANDS + REGIONAL_UPI_PAYMENT_METHODS
+SUPPORTED_CARD_BRAND_IDS = frozenset(b["id"] for b in ALL_PAYMENT_METHODS)
+CARD_BRAND_LABELS: Dict[str, str] = {b["id"]: b["label"] for b in ALL_PAYMENT_METHODS}
+
+
+def payment_methods_for_country(country_code: Optional[str]) -> List[Dict[str, str]]:
+    """Returns global cards plus RuPay & UPI for India and UPI-enabled countries."""
+    cc = (country_code or "US").strip().upper()
+    if cc in UPI_ENABLED_COUNTRIES:
+        return list(SUPPORTED_CARD_BRANDS) + list(REGIONAL_UPI_PAYMENT_METHODS)
+    return list(SUPPORTED_CARD_BRANDS)
+
+
+def is_payment_method_allowed_for_country(method_id: str, country_code: Optional[str]) -> bool:
+    allowed_ids = {m["id"] for m in payment_methods_for_country(country_code)}
+    return (method_id or "").strip().lower() in allowed_ids
+
+
+REGIONAL_UPI_PAYMENT_METHODS: List[Dict[str, str]] = [
+    {"id": "rupay", "label": "RuPay", "kind": "card"},
+    {"id": "upi", "label": "UPI", "kind": "upi"},
+]
+
+ALL_PAYMENT_METHODS: List[Dict[str, str]] = SUPPORTED_CARD_BRANDS + REGIONAL_UPI_PAYMENT_METHODS
+SUPPORTED_CARD_BRAND_IDS = frozenset(b["id"] for b in ALL_PAYMENT_METHODS)
+CARD_BRAND_LABELS: Dict[str, str] = {b["id"]: b["label"] for b in ALL_PAYMENT_METHODS}
+
+
+def payment_methods_for_country(country_code: Optional[str]) -> List[Dict[str, str]]:
+    """Returns global cards plus RuPay & UPI for India and UPI-enabled countries."""
+    cc = (country_code or "US").strip().upper()
+    if cc in UPI_ENABLED_COUNTRIES:
+        return list(SUPPORTED_CARD_BRANDS) + list(REGIONAL_UPI_PAYMENT_METHODS)
+    return list(SUPPORTED_CARD_BRANDS)
+
+
+def is_payment_method_allowed_for_country(method_id: str, country_code: Optional[str]) -> bool:
+    allowed_ids = {m["id"] for m in payment_methods_for_country(country_code)}
+    return (method_id or "").strip().lower() in allowed_ids
 
 # Paid plans only — zero free tier. Every first-time customer gets a 7-day free trial.
 PLAN_CATALOG: Dict[str, Dict[str, Any]] = {

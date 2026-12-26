@@ -137,8 +137,12 @@ export default function PricingSection({
           })}
         </div>
 
-        <div className="card-brands-strip reveal" aria-label="Accepted global credit cards">
-          <span className="card-brands-label mono">Accepted worldwide via tokenized checkout:</span>
+        <div className="card-brands-strip reveal" aria-label="Accepted payment methods">
+          <span className="card-brands-label mono">
+            {catalog?.upi_enabled
+              ? `Accepted in ${countryMeta?.country_name || "your region"} (Cards, RuPay & UPI):`
+              : "Accepted worldwide via tokenized checkout:"}
+          </span>
           <div className="card-brands-list">
             {cards.map((b) => (
               <CardBrandLogo key={b.id} id={b.id} label={b.label} size="md" />

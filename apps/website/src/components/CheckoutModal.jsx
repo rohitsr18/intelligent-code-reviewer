@@ -4,11 +4,20 @@ import { copyToClipboard, fmtMoney, makeIdemKey } from "../shared/format.js";
 import { CardBrandLogo } from "./CardBrandLogo.jsx";
 
 const DEFAULT_CARDS = [
-  { id: "visa", label: "Visa" },
-  { id: "mastercard", label: "Mastercard" },
-  { id: "amex", label: "American Express" },
-  { id: "jcb", label: "JCB" },
-  { id: "diners", label: "Diners Club" },
+  { id: "visa", label: "Visa", kind: "card" },
+  { id: "mastercard", label: "Mastercard", kind: "card" },
+  { id: "amex", label: "American Express", kind: "card" },
+  { id: "jcb", label: "JCB", kind: "card" },
+  { id: "diners", label: "Diners Club", kind: "card" },
+];
+
+const UPI_COUNTRY_CODES = new Set([
+  "IN", "SG", "AE", "FR", "BT", "NP", "MU", "LK", "QA", "KH", "GR", "MV",
+]);
+
+const REGIONAL_UPI_METHODS = [
+  { id: "rupay", label: "RuPay", kind: "card" },
+  { id: "upi", label: "UPI", kind: "upi" },
 ];
 
 export default function CheckoutModal({
@@ -25,8 +34,6 @@ export default function CheckoutModal({
   onSubscribed,
 }) {
   const orgIdInputRef = useRef(null);
-  const brands = cardBrands.length ? cardBrands : DEFAULT_CARDS;
-
   const [orgId, setOrgId] = useState("");
   const [orgName, setOrgName] = useState("");
   const [email, setEmail] = useState(user?.email || "");
@@ -46,6 +53,27 @@ export default function CheckoutModal({
   const [receipt, setReceipt] = useState(null);
   const [idemKey, setIdemKey] = useState("");
   const [copiedCmd, setCopiedCmd] = useState(false);
+
+  const isUpiCountry = UPI_COUNTRY_CODES.has(String(country || "").toUpperCase());
+  const baseBrands = cardBrands.length
+    ? cardBrands.filter((b) => b.id !== "rupay" && b.id !== "upi")
+    : DEFAULT_CARDS;
+  const brands =
+    quote && quote.country_code === country && Array.isArray(quote.supported_card_brands)
+      ? quote.supported_card_brands
+      : isUpiCountry
+        ? [...baseBrands, ...REGIONAL_UPI_METHODS]
+        : baseBrands;
+  const isUpiSelected = cardBrand === "upi";
+
+  useEffect(() => {
+    if (!isUpiCountry && (cardBrand === "upi" || cardBrand === "rupay")) {
+      setCardBrand("visa");
+    }
+    if (cardBrand === "upi" && cardLast4) {
+      setCardLast4("");
+    }
+  }, [isUpiCountry, cardBrand, cardLast4]);
 
   useEffect(() => {
     if (!open || !plan) return;
@@ -119,7 +147,7 @@ export default function CheckoutModal({
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError("");
-    const cleanedLast4 = cardLast4.trim();
+    const cleanedLast4 = isUpiSelected ? "" : cardLast4.trim();
     if (cleanedLast4 && !/^\d{4}$/.test(cleanedLast4)) {
       setError("Enter exactly 4 digits for optional card reference, or leave blank.");
       return;
@@ -307,7 +335,9 @@ export default function CheckoutModal({
 
             <div className="field">
               <span id="co-card-brand-label" className="control-label">
-                Credit Card Network (Global)
+                {isUpiCountry
+                  ? "Payment Method (Cards, RuPay & UPI)"
+                  : "Credit Card Network (Global)"}
               </span>
               <div
                 className="card-picker-grid"
@@ -333,19 +363,26 @@ export default function CheckoutModal({
                 })}
               </div>
             </div>
-            <div className="field">
-              <label htmlFor="co-card-last4">Card Last 4 Digits (optional)</label>
-              <input
-                id="co-card-last4"
-                type="text"
-                inputMode="numeric"
-                maxLength={4}
-                pattern="\d{4}"
-                placeholder="4242"
-                value={cardLast4}
-                onChange={(e) => setCardLast4(e.target.value.replace(/\D/g, "").slice(0, 4))}
-              />
-            </div>
+            {isUpiSelected ? (
+              <p className="fine-print left">
+                UPI AutoPay mandate is authorized inside your UPI app (GPay, PhonePe, Paytm, BHIM).
+                Never enter your UPI PIN or bank account number here.
+              </p>
+            ) : (
+              <div className="field">
+                <label htmlFor="co-card-last4">Card Last 4 Digits (optional)</label>
+                <input
+                  id="co-card-last4"
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={4}
+                  pattern="\d{4}"
+                  placeholder="4242"
+                  value={cardLast4}
+                  onChange={(e) => setCardLast4(e.target.value.replace(/\D/g, "").slice(0, 4))}
+                />
+              </div>
+            )}
             <p className="fine-print left">
               PCI-safe checkout: never enter full card numbers or CVV here. Live charges tokenize
               cards via the hosted payment processor (e.g., Stripe Checkout).
