@@ -267,6 +267,7 @@ class Settings(BaseSettings):
     )
     pr_outcomes_path: str = Field(default="data/pr_outcomes.json", alias="PR_OUTCOMES_PATH")
     pr_eval_min_samples: int = Field(default=20, ge=1, le=1000, alias="PR_EVAL_MIN_SAMPLES")
+    quality_eval_include_llm: bool = Field(default=False, alias="QUALITY_EVAL_INCLUDE_LLM")
     stripe_webhook_secret: Optional[SecretStr] = Field(default=None, alias="STRIPE_WEBHOOK_SECRET")
     smtp_host: Optional[str] = Field(default=None, alias="SMTP_HOST")
     smtp_port: int = Field(default=587, ge=1, le=65535, alias="SMTP_PORT")

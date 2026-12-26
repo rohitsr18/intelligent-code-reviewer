@@ -45,8 +45,11 @@ def test_live_evaluation_runs_real_analyzers_and_persists_atomically(tmp_path):
     assert snap["duration_ms"] >= 0.0
 
     by_cat = {c["category"]: c for c in snap["categories"]}
-    assert set(by_cat.keys()) == {"security", "logging", "testing"}
+    assert set(by_cat.keys()) == {"security", "logging", "testing", "architecture"}
+    assert snap["pipeline_coverage"]["deterministic_engines_evaluated"] == 12
+    assert snap["pipeline_coverage"]["llm_engine_included"] is False
     for name, c in by_cat.items():
+        assert c["engines"], name
         # Verify exact mathematical consistency of live TP/FP/TN/FN -> Recall & F1
         assert c["samples_evaluated"] == c["tp"] + c["fp"] + c["tn"] + c["fn"]
         expected_recall = c["tp"] / (c["tp"] + c["fn"])
@@ -90,6 +93,7 @@ async def test_public_quality_scores_endpoint_and_admin_auth(monkeypatch):
             "security",
             "logging",
             "testing",
+            "architecture",
         }
         # Unauthenticated manual recalculation must be rejected
         assert (await c.post("/api/v1/admin/quality-scores/recalculate")).status_code in (401, 403)
