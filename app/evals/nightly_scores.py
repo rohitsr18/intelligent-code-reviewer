@@ -1,11 +1,12 @@
-"""Nightly live F1 and Recall evaluator for the full CodeClap deterministic pipeline
-plus real-world human-labeled customer PR outcomes.
+"""Nightly live F1 and Recall evaluator powered EXCLUSIVELY by real customer PR outcomes.
 
-Executes CodeClap's real production engines against the versioned ground-truth corpus in
-`app.evals.benchmark_corpus`, aggregates human-labeled customer PR outcomes separately,
-persists the snapshot atomically (`QUALITY_SCORES_PATH` + 90-day `QUALITY_HISTORY_PATH`),
-and schedules automatic recalculation every night after 12:00 AM (`00:05` in
-`QUALITY_EVAL_TIMEZONE`). Zero hardcoded or fabricated scores.
+Zero fake, hardcoded, synthetic, or mock data:
+- Computes TP (accepted), FP (dismissed), FN (missed), Precision, Recall, and F1 solely from
+  human-labeled PR finding outcomes stored in `PrOutcomeStore`.
+- When no real labeled outcomes exist for a category, its scores are strictly `null` (`None`)
+  and `status` is `"collecting_data"` — never substituted with placeholder or fixture numbers.
+- Persists snapshots and a 90-day rolling history atomically (`O_NOFOLLOW`, `0600`, `os.replace`)
+  and recalculates every night after 12:00 AM (`00:05` in `QUALITY_EVAL_TIMEZONE`).
 """
 
 import asyncio
@@ -16,7 +17,7 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 try:
     from zoneinfo import ZoneInfo
@@ -24,30 +25,11 @@ except ImportError:  # pragma: no cover
     ZoneInfo = None  # type: ignore[misc,assignment]
 
 from app.core.config import get_settings
-from app.evals.benchmark_corpus import (
-    ARCHITECTURE_CASES,
-    CORPUS_VERSION,
-    LOGGING_CASES,
-    SECURITY_CASES,
-    TESTING_CASES,
-    EvalCase,
-)
 from app.evals.pr_outcomes import PrOutcomeStore, get_pr_outcome_store
-from app.reviewer.arch_linter import RepoArchitecturalLinter
-from app.reviewer.complexity_and_smells import analyze_complexity_and_smells
-from app.reviewer.dependency_auditor import DependencyAuditor
-from app.reviewer.iac_scanner import scan_iac_content
-from app.reviewer.intent_sweeper import IntentArtifactSweeper
-from app.reviewer.mcp_scanner import MCPAgentSecurityScanner
-from app.reviewer.sast_scanner import SASTScanner
-from app.reviewer.schema_drift_detector import SchemaContractDriftDetector
-from app.reviewer.slop_detector import AISlopDetector
-from app.reviewer.test_auditor import TestHealthAuditor
-from app.security.prompt_guard import PromptGuard
-from app.security.sanitizer import CodeSanitizer
 
 logger = logging.getLogger(__name__)
 
+_DATA_SOURCE = "live_customer_pr_outcomes"
 _MAX_SNAPSHOT_BYTES = 262_144
 _MAX_HISTORY_DAYS = 90
 _NIGHTLY_HOUR = 0
@@ -101,118 +83,6 @@ def _format_local_ts(dt_utc: datetime, tz_name: str) -> str:
     return f"{local_dt.strftime('%Y-%m-%d %H:%M:%S')} {tz_label}"
 
 
-def _detect_security(
-    case: EvalCase,
-    sast: SASTScanner,
-    mcp: MCPAgentSecurityScanner,
-    deps: DependencyAuditor,
-    sanitizer: CodeSanitizer,
-    guard: PromptGuard,
-) -> bool:
-    if sast.scan(case.code, language=case.language, filename=case.filename).findings:
-        return True
-    if mcp.scan(case.code, filename=case.filename).findings:
-        return True
-    if case.language in ("dockerfile", "hcl", "yaml", "terraform") or case.filename.endswith(
-        (".tf", "Dockerfile", ".yaml", ".yml")
-    ):
-        if scan_iac_content(case.code, filename=case.filename).get("findings"):
-            return True
-    if deps.audit_dependencies(case.code, filename=case.filename).findings:
-        return True
-    if sanitizer.sanitize(case.code).redactions:
-        return True
-    if not guard.inspect_and_wrap(case.code, language=case.language).is_safe:
-        return True
-    return False
-
-
-def _detect_logging(case: EvalCase, sweeper: IntentArtifactSweeper) -> bool:
-    art = sweeper.sweep_artifacts(case.code, language=case.language, filename=case.filename)
-    smell_res = analyze_complexity_and_smells(case.code, language=case.language)
-    smells = smell_res.get("smells") or []
-    log_smell_hit = any(
-        any(
-            kw in str(item.get("message") or "").lower()
-            for kw in ("logging", "console.log", "except exception", "print")
-        )
-        for item in smells
-        if isinstance(item, dict)
-    )
-    log_art_hit = any(
-        any(
-            kw in f"{a.title} {a.description} {a.rule_id}".lower()
-            for kw in ("print", "console", "log", "stacktrace")
-        )
-        for a in art
-    )
-    return log_art_hit or log_smell_hit
-
-
-def _detect_testing(case: EvalCase, auditor: TestHealthAuditor, slop: AISlopDetector) -> bool:
-    if auditor.audit_code(case.code, language=case.language, filename=case.filename).findings:
-        return True
-    slop_res = slop.detect(case.code, filename=case.filename, language=case.language)
-    return any(f.kind == "missing_branch_tests" for f in slop_res.findings)
-
-
-def _detect_architecture(
-    case: EvalCase,
-    arch: RepoArchitecturalLinter,
-    drift: SchemaContractDriftDetector,
-    slop: AISlopDetector,
-) -> bool:
-    if arch.lint(case.code, filename=case.filename, language=case.language).findings:
-        return True
-    if drift.detect_drift(case.code, filename=case.filename, language=case.language).findings:
-        return True
-    slop_res = slop.detect(case.code, filename=case.filename, language=case.language)
-    return any(f.kind != "missing_branch_tests" for f in slop_res.findings)
-
-
-def _score_category(
-    category: str,
-    label: str,
-    engines: List[str],
-    cases: Tuple[EvalCase, ...],
-    detector,
-) -> Dict[str, Any]:
-    tp = fp = tn = fn = 0
-    for case in cases:
-        predicted = bool(detector(case))
-        if predicted and case.expected_issue:
-            tp += 1
-        elif predicted and not case.expected_issue:
-            fp += 1
-        elif not predicted and case.expected_issue:
-            fn += 1
-        else:
-            tn += 1
-
-    precision: Optional[float] = (tp / (tp + fp)) if (tp + fp) > 0 else None
-    recall: Optional[float] = (tp / (tp + fn)) if (tp + fn) > 0 else None
-    f1: Optional[float] = (2 * tp / (2 * tp + fp + fn)) if (2 * tp + fp + fn) > 0 else None
-
-    return {
-        "category": category,
-        "label": label,
-        "engines": engines,
-        "tp": tp,
-        "fp": fp,
-        "tn": tn,
-        "fn": fn,
-        "samples_evaluated": len(cases),
-        "positive_samples": tp + fn,
-        "negative_samples": tn + fp,
-        "precision": round(precision, 4) if precision is not None else None,
-        "recall": round(recall, 4) if recall is not None else None,
-        "f1": round(f1, 4) if f1 is not None else None,
-        "precision_pct": round(precision * 100.0, 2) if precision is not None else None,
-        "recall_pct": round(recall * 100.0, 2) if recall is not None else None,
-        "f1_pct": round(f1 * 100.0, 2) if f1 is not None else None,
-    }
-
-
 def _resolve_scores_path(
     *, persist_path: Optional[Path] = None, allow_in_test: bool = False
 ) -> Optional[Path]:
@@ -225,13 +95,27 @@ def _resolve_scores_path(
     return Path(raw) if raw else None
 
 
-def _save_snapshot_atomic(snapshot: Dict[str, Any], path: Path) -> None:
+def _resolve_history_path(
+    *, scores_path: Optional[Path] = None, history_path: Optional[Path] = None
+) -> Optional[Path]:
+    if history_path is not None:
+        return history_path
+    if scores_path is not None:
+        return scores_path.parent / f"{scores_path.stem}_history.json"
+    settings = get_settings()
+    if settings.environment.strip().lower() == "test":
+        return None
+    raw = (settings.quality_history_path or "").strip()
+    return Path(raw) if raw else None
+
+
+def _write_json_atomic(payload: Any, path: Path) -> None:
     if path.is_symlink():
-        logger.warning("Refusing to write quality scores snapshot through symlink.")
+        logger.warning("Refusing to write quality evaluation file through symlink.")
         return
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = path.parent / f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp"
-    body = json.dumps(snapshot, indent=2, sort_keys=True).encode("utf-8")
+    body = json.dumps(payload, indent=2, sort_keys=True).encode("utf-8")
     fd = os.open(
         str(tmp_path),
         os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0),
@@ -252,28 +136,14 @@ def _load_snapshot(path: Path) -> Optional[Dict[str, Any]]:
             logger.warning("Ignoring oversized quality scores snapshot file.")
             return None
         data = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(data, dict) or not isinstance(data.get("categories"), list):
+        if not isinstance(data, dict) or data.get("data_source") != _DATA_SOURCE:
             return None
-        if not data.get("calculated_at"):
+        if not isinstance(data.get("categories"), list) or not data.get("calculated_at"):
             return None
         return data
     except Exception as exc:
         logger.warning("Failed to load quality scores snapshot (%s)", type(exc).__name__)
         return None
-
-
-def _resolve_history_path(
-    *, scores_path: Optional[Path] = None, history_path: Optional[Path] = None
-) -> Optional[Path]:
-    if history_path is not None:
-        return history_path
-    if scores_path is not None:
-        return scores_path.parent / f"{scores_path.stem}_history.json"
-    settings = get_settings()
-    if settings.environment.strip().lower() == "test":
-        return None
-    raw = (settings.quality_history_path or "").strip()
-    return Path(raw) if raw else None
 
 
 def _load_history(path: Optional[Path]) -> List[Dict[str, Any]]:
@@ -283,7 +153,15 @@ def _load_history(path: Optional[Path]) -> List[Dict[str, Any]]:
         if path.stat().st_size > _MAX_SNAPSHOT_BYTES:
             return []
         data = json.loads(path.read_text(encoding="utf-8"))
-        return [d for d in data if isinstance(d, dict)] if isinstance(data, list) else []
+        return (
+            [
+                d
+                for d in data
+                if isinstance(d, dict) and "total_labeled" in d and "benchmark" not in d
+            ]
+            if isinstance(data, list)
+            else []
+        )
     except Exception as exc:
         logger.warning("Failed to load quality history (%s)", type(exc).__name__)
         return []
@@ -294,28 +172,19 @@ def _append_history_entry(
 ) -> List[Dict[str, Any]]:
     calc_dt = datetime.fromisoformat(str(snapshot["calculated_at"]).replace("Z", "+00:00"))
     date_key = calc_dt.astimezone(_resolve_tz(tz_name)).date().isoformat()
-    rw = snapshot.get("real_world") or {}
-    rw_cats = {c["category"]: c for c in (rw.get("categories") or []) if isinstance(c, dict)}
-    bm_cats = {c["category"]: c for c in (snapshot.get("categories") or []) if isinstance(c, dict)}
+    cats = {c["category"]: c for c in (snapshot.get("categories") or []) if isinstance(c, dict)}
     entry: Dict[str, Any] = {
         "date": date_key,
         "calculated_at": snapshot["calculated_at"],
-        "real_world_total_labeled": int(rw.get("total_labeled") or 0),
-        "real_world": {
+        "total_labeled": int(snapshot.get("total_labeled") or 0),
+        "scores": {
             cat: {
-                "f1_pct": rw_cats.get(cat, {}).get("f1_pct"),
-                "recall_pct": rw_cats.get(cat, {}).get("recall_pct"),
-                "precision_pct": rw_cats.get(cat, {}).get("precision_pct"),
-                "total_labeled": rw_cats.get(cat, {}).get("total_labeled", 0),
+                "f1_pct": cats.get(cat, {}).get("f1_pct"),
+                "recall_pct": cats.get(cat, {}).get("recall_pct"),
+                "precision_pct": cats.get(cat, {}).get("precision_pct"),
+                "total_labeled": cats.get(cat, {}).get("total_labeled", 0),
             }
             for cat in ("security", "logging", "testing")
-        },
-        "benchmark": {
-            cat: {
-                "f1_pct": bm_cats.get(cat, {}).get("f1_pct"),
-                "recall_pct": bm_cats.get(cat, {}).get("recall_pct"),
-            }
-            for cat in ("security", "logging", "testing", "architecture")
         },
     }
     filtered = [h for h in history if h.get("date") != date_key]
@@ -332,109 +201,32 @@ def evaluate_quality_scores(
     now_utc: Optional[datetime] = None,
     tz_name: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Runs all 12 deterministic CodeClap analyzers and aggregates real-world PR outcomes."""
+    """Calculates live F1 & Recall solely from real human-labeled customer PR outcomes."""
     global _cached_snapshot
     settings = get_settings()
     eff_tz = (tz_name or settings.quality_eval_timezone or "Asia/Kolkata").strip()
     start_mono = time.perf_counter()
 
-    sast = SASTScanner()
-    mcp = MCPAgentSecurityScanner()
-    deps = DependencyAuditor()
-    sanitizer = CodeSanitizer(
-        entropy_threshold=settings.entropy_threshold,
-        scan_secrets=True,
-        scan_pii=False,
-    )
-    guard = PromptGuard()
-    sweeper = IntentArtifactSweeper()
-    auditor = TestHealthAuditor()
-    slop = AISlopDetector()
-    arch = RepoArchitecturalLinter()
-    drift = SchemaContractDriftDetector()
-
-    categories: List[Dict[str, Any]] = [
-        _score_category(
-            "security",
-            "Security",
-            [
-                "SASTScanner",
-                "MCPAgentSecurityScanner",
-                "IaC Scanner",
-                "DependencyAuditor",
-                "CodeSanitizer (DLP)",
-                "PromptGuard",
-            ],
-            SECURITY_CASES,
-            lambda c: _detect_security(c, sast, mcp, deps, sanitizer, guard),
-        ),
-        _score_category(
-            "logging",
-            "Logging",
-            ["IntentArtifactSweeper", "Complexity & Smells"],
-            LOGGING_CASES,
-            lambda c: _detect_logging(c, sweeper),
-        ),
-        _score_category(
-            "testing",
-            "Testing",
-            ["TestHealthAuditor", "AISlopDetector (branch tests)"],
-            TESTING_CASES,
-            lambda c: _detect_testing(c, auditor, slop),
-        ),
-        _score_category(
-            "architecture",
-            "Architecture & Quality",
-            ["RepoArchitecturalLinter", "SchemaContractDriftDetector", "AISlopDetector"],
-            ARCHITECTURE_CASES,
-            lambda c: _detect_architecture(c, arch, drift, slop),
-        ),
-    ]
-
-    duration_ms = round((time.perf_counter() - start_mono) * 1000.0, 2)
     calc_dt = now_utc or datetime.now(timezone.utc)
     if calc_dt.tzinfo is None:
         calc_dt = calc_dt.replace(tzinfo=timezone.utc)
     next_dt = compute_next_nightly_run(calc_dt, eff_tz)
 
     pr_store = outcome_store or get_pr_outcome_store()
-    rw_all = pr_store.aggregate(window_days=None, now_utc=calc_dt)
-    rw_30d = pr_store.aggregate(window_days=30, now_utc=calc_dt)
-    real_world: Dict[str, Any] = {
-        "available": rw_all["total_labeled"] > 0,
-        "data_source": "live_customer_pr_outcomes",
-        "status": rw_all["status"],
-        "min_sample_threshold": rw_all["min_sample_threshold"],
-        "total_labeled": rw_all["total_labeled"],
-        "total_labeled_30d": rw_30d["total_labeled"],
-        "categories": rw_all["categories"],
-        "rolling_30d": rw_30d["categories"],
-        "methodology": (
-            "Aggregated from human-labeled PR finding outcomes across the full CodeClap reviewer "
-            "(incl. LLM + cross-model inversion + all scanners): accepted=TP, dismissed=FP, "
-            "missed=FN. Zero synthetic or extrapolated counts."
-        ),
-    }
+    all_time = pr_store.aggregate(window_days=None, now_utc=calc_dt)
+    rolling_30d = pr_store.aggregate(window_days=30, now_utc=calc_dt)
+    duration_ms = round((time.perf_counter() - start_mono) * 1000.0, 2)
 
     snapshot: Dict[str, Any] = {
-        "available": True,
-        "data_source": "live_analyzer_benchmark",
+        "available": all_time["total_labeled"] > 0,
+        "status": all_time["status"],
+        "data_source": _DATA_SOURCE,
         "methodology": (
-            "Executed live across CodeClap's 12 deterministic production engines (Security, "
-            "Logging, Testing, and Architecture & Quality) against a versioned labeled corpus."
+            "Calculated strictly from real human-labeled customer PR finding outcomes "
+            "(accepted=TP, dismissed=FP, missed=FN) across Security, Logging, and Testing. "
+            "No hardcoded, mock, synthetic, or extrapolated data is ever used."
         ),
-        "pipeline_coverage": {
-            "deterministic_engines_evaluated": 12,
-            "llm_engine_included": False,
-            "llm_opt_in_enabled": bool(settings.quality_eval_include_llm),
-            "note": (
-                "Deterministic engines are benchmarked nightly with zero token spend. "
-                "End-to-end LLM + cross-model review quality is measured separately via "
-                "real-world human-labeled PR outcomes below."
-            ),
-        },
         "engine_version": settings.app_version,
-        "corpus_version": CORPUS_VERSION,
         "schedule": f"Daily at 00:05 ({eff_tz})",
         "timezone": eff_tz,
         "calculated_at": calc_dt.isoformat(),
@@ -442,9 +234,11 @@ def evaluate_quality_scores(
         "next_run_at": next_dt.isoformat(),
         "next_run_at_local": _format_local_ts(next_dt, eff_tz),
         "duration_ms": duration_ms,
-        "total_samples": sum(c["samples_evaluated"] for c in categories),
-        "categories": categories,
-        "real_world": real_world,
+        "min_sample_threshold": all_time["min_sample_threshold"],
+        "total_labeled": all_time["total_labeled"],
+        "total_labeled_30d": rolling_30d["total_labeled"],
+        "categories": all_time["categories"],
+        "rolling_30d": rolling_30d["categories"],
     }
 
     hist_file = _resolve_history_path(scores_path=persist_path, history_path=history_path)
@@ -454,36 +248,21 @@ def evaluate_quality_scores(
     disk_path = _resolve_scores_path(persist_path=persist_path)
     if disk_path is not None:
         try:
-            _save_snapshot_atomic(snapshot, disk_path)
+            _write_json_atomic(snapshot, disk_path)
         except Exception as exc:
             logger.warning("Failed to persist quality scores snapshot (%s)", type(exc).__name__)
     if hist_file is not None:
         try:
-            if not hist_file.is_symlink():
-                hist_file.parent.mkdir(parents=True, exist_ok=True)
-                tmp = (
-                    hist_file.parent
-                    / f".{hist_file.name}.{os.getpid()}.{threading.get_ident()}.tmp"
-                )
-                fd = os.open(
-                    str(tmp),
-                    os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0),
-                    0o600,
-                )
-                try:
-                    os.write(fd, json.dumps(updated_history, indent=2).encode("utf-8"))
-                finally:
-                    os.close(fd)
-                os.replace(str(tmp), str(hist_file))
+            _write_json_atomic(updated_history, hist_file)
         except Exception as exc:
             logger.warning("Failed to persist quality history (%s)", type(exc).__name__)
 
     with _mem_lock:
         _cached_snapshot = snapshot
     logger.info(
-        "AUDIT quality_scores_calculated corpus=%s rw_labeled=%d duration_ms=%.2f ts=%s",
-        CORPUS_VERSION,
-        rw_all["total_labeled"],
+        "AUDIT quality_scores_calculated source=%s total_labeled=%d duration_ms=%.2f ts=%s",
+        _DATA_SOURCE,
+        all_time["total_labeled"],
         duration_ms,
         snapshot["calculated_at"],
     )
@@ -495,7 +274,7 @@ def get_latest_quality_scores(
     persist_path: Optional[Path] = None,
     auto_compute_if_missing: bool = True,
 ) -> Dict[str, Any]:
-    """Returns the latest persisted live quality scores snapshot (never fake data)."""
+    """Returns the latest persisted live PR outcome scores (never fake/hardcoded data)."""
     with _mem_lock:
         if _cached_snapshot is not None:
             return _cached_snapshot
@@ -504,21 +283,25 @@ def get_latest_quality_scores(
     if disk_path is not None:
         loaded = _load_snapshot(disk_path)
         if loaded is not None:
-            if loaded.get("corpus_version") == CORPUS_VERSION:
-                _set_cached_snapshot(loaded)
-                return loaded
+            _set_cached_snapshot(loaded)
+            return loaded
 
     if auto_compute_if_missing:
         return evaluate_quality_scores(persist_path=persist_path)
 
     return {
         "available": False,
-        "data_source": "live_analyzer_benchmark",
+        "status": "collecting_data",
+        "data_source": _DATA_SOURCE,
         "calculated_at": None,
         "calculated_at_local": None,
         "next_run_at": None,
+        "total_labeled": 0,
+        "total_labeled_30d": 0,
         "categories": [],
-        "message": "Nightly evaluation has not run yet.",
+        "rolling_30d": [],
+        "history": [],
+        "message": "No live customer PR finding outcomes recorded yet.",
     }
 
 
@@ -535,12 +318,12 @@ def reset_quality_scores_cache() -> None:
 
 
 async def nightly_quality_eval_loop(stop_event: asyncio.Event) -> None:
-    """Computes live F1 and Recall right after 12:00 AM (00:05) every night."""
+    """Computes live customer PR F1 and Recall right after 12:00 AM (00:05) every night."""
     settings = get_settings()
     tz_name = settings.quality_eval_timezone
     disk_path = _resolve_scores_path()
     loaded = _load_snapshot(disk_path) if disk_path is not None else None
-    if loaded is None or loaded.get("corpus_version") != CORPUS_VERSION:
+    if loaded is None:
         try:
             await asyncio.to_thread(evaluate_quality_scores)
         except Exception as exc:

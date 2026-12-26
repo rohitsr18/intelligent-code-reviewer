@@ -173,7 +173,7 @@ async def recalculate_quality_scores(
         actor_user_id=user.user_id,
         actor_email=user.email,
         action="quality_scores_recalculated",
-        target=f"corpus={snap.get('corpus_version')}:ts={snap.get('calculated_at')}",
+        target=f"source={snap.get('data_source')}:ts={snap.get('calculated_at')}",
     )
     return snap
 
