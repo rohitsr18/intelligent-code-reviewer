@@ -59,7 +59,6 @@ export default function AccountDownloadsPanel({
   const subs = entitlement?.subscriptions || [];
   const hasActive = Boolean(entitlement?.has_active_subscription);
   const primaryOs = device?.os === "windows" ? "windows" : "macos";
-  const otherOs = primaryOs === "windows" ? "macos" : "windows";
   const contactSummary = [user.email, user.phone_masked].filter(Boolean).join(" • ");
 
   const handleTabKeyDown = (e, idx) => {
@@ -259,16 +258,6 @@ export default function AccountDownloadsPanel({
                     {downloading === primaryOs
                       ? "Preparing…"
                       : `Download for ${primaryOs === "windows" ? "Windows" : "macOS"}`}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-outline btn-sm"
-                    disabled={Boolean(downloading)}
-                    onClick={() => triggerDownload(otherOs)}
-                  >
-                    {downloading === otherOs
-                      ? "Preparing…"
-                      : `Also for ${otherOs === "windows" ? "Windows" : "macOS"}`}
                   </button>
                 </div>
               </div>

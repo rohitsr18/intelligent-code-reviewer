@@ -5,12 +5,12 @@ import { copyToClipboard } from "../shared/format.js";
 const OS_LABELS = {
   macos: "macOS",
   windows: "Windows",
-  both: "Cross-Platform Teams",
 };
 
 export default function PlatformSwitcher({
   platforms = [],
   activePlatform,
+  device,
   onSelectPlatform,
   onSubscribe,
 }) {
@@ -18,7 +18,13 @@ export default function PlatformSwitcher({
   const [downloading, setDownloading] = useState("");
   const [dlMsg, setDlMsg] = useState("");
   const [dlErr, setDlErr] = useState("");
-  const current = platforms.find((p) => p.id === activePlatform) || platforms[0] || null;
+  const osPlatforms = (
+    platforms.length ? platforms : [{ id: "macos" }, { id: "windows" }]
+  ).filter((p) => p.id === "macos" || p.id === "windows");
+  const selectedOs = activePlatform === "windows" ? "windows" : "macos";
+  const current = osPlatforms.find((p) => p.id === selectedOs) || osPlatforms[0] || null;
+  const activeLabel = current?.id === "windows" ? "Windows" : "macOS";
+  const isDetectedOs = Boolean(device?.detected && current && device.os === current.id);
 
   const handleDownload = async (osId) => {
     setDlErr("");
@@ -57,35 +63,43 @@ export default function PlatformSwitcher({
         </div>
 
         <div className="os-tabs reveal reveal-delay-1" role="tablist" aria-label="Operating system selector">
-          {(platforms.length ? platforms : [{ id: "macos" }, { id: "windows" }, { id: "both" }]).map(
-            (plat) => {
-              const label = OS_LABELS[plat.id] || plat.name || plat.id;
-              const active = plat.id === activePlatform;
-              return (
-                <button
-                  key={plat.id}
-                  type="button"
-                  className={`os-tab${active ? " is-active" : ""}`}
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => onSelectPlatform(plat.id)}
-                >
-                  {label}
-                </button>
-              );
-            }
-          )}
+          {osPlatforms.map((plat) => {
+            const label = OS_LABELS[plat.id] || plat.name || plat.id;
+            const active = plat.id === current?.id;
+            return (
+              <button
+                key={plat.id}
+                type="button"
+                className={`os-tab${active ? " is-active" : ""}`}
+                role="tab"
+                aria-selected={active}
+                onClick={() => onSelectPlatform(plat.id)}
+              >
+                {label}
+              </button>
+            );
+          })}
         </div>
+
+        {device?.detected ? (
+          <p className="req-line mono reveal reveal-delay-1">
+            {device.hint} — CodeClap for {device.os === "windows" ? "Windows" : "macOS"} is
+            selected automatically.
+          </p>
+        ) : null}
 
         {current ? (
           <div key={current.id} className="workflow-grid panel-swap reveal reveal-delay-2" role="tabpanel" aria-live="polite">
             <div className="workflow-info">
-              <div className="panel-kicker mono">{current.shell}</div>
+              <div className="panel-kicker mono">
+                {current.shell}
+                {isDetectedOs ? " · Detected for your device" : ""}
+              </div>
               <h3>{current.name}</h3>
               <p className="muted">{current.subtitle}</p>
               <p className="req-line mono">{current.requirements}</p>
               <ul className="panel-list">
-                {current.highlights.map((item) => (
+                {(current.highlights || []).map((item) => (
                   <li key={item}>{item}</li>
                 ))}
               </ul>
@@ -94,17 +108,9 @@ export default function PlatformSwitcher({
                   type="button"
                   className="btn btn-primary"
                   disabled={Boolean(downloading)}
-                  onClick={() => handleDownload("macos")}
+                  onClick={() => handleDownload(current.id)}
                 >
-                  {downloading === "macos" ? "Preparing…" : "Download for macOS"}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-outline"
-                  disabled={Boolean(downloading)}
-                  onClick={() => handleDownload("windows")}
-                >
-                  {downloading === "windows" ? "Preparing…" : "Download for Windows"}
+                  {downloading === current.id ? "Preparing…" : `Download for ${activeLabel}`}
                 </button>
                 <button
                   type="button"
