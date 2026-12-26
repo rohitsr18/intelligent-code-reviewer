@@ -225,12 +225,19 @@ def create_app(*, store: Optional[AdminOperationsStore] = None) -> FastAPI:
         provider = "stripe" if settings.payments_enabled else "manual"
         period_days = 365 if req.billing_cycle == "annual" else 30
         brand_label = CARD_BRAND_LABELS.get(req.card_brand, req.card_brand.title())
-        card_suffix = f" •••• {req.card_last4}" if req.card_last4 else ""
-        payment_label = req.masked_payment_method or (
-            f"{brand_label}{card_suffix} (7-day trial)"
-            if eff_trial_days > 0
-            else f"{brand_label}{card_suffix} (checkout pending)"
-        )
+        if req.card_brand == "upi":
+            payment_label = req.masked_payment_method or (
+                "UPI AutoPay (7-day trial)"
+                if eff_trial_days > 0
+                else "UPI AutoPay (checkout pending)"
+            )
+        else:
+            card_suffix = f" •••• {req.card_last4}" if req.card_last4 else ""
+            payment_label = req.masked_payment_method or (
+                f"{brand_label}{card_suffix} (7-day trial)"
+                if eff_trial_days > 0
+                else f"{brand_label}{card_suffix} (checkout pending)"
+            )
         monthly_equiv_subtotal = (
             round(quote["subtotal_minor"] / 12)
             if req.billing_cycle == "annual"

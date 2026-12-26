@@ -406,6 +406,38 @@ async def test_trial_card_validation_expired_trial_and_session_lifecycle(monkeyp
                 headers={USER_CSRF_HEADER: csrf},
             )
         ).status_code == 422
+        # UPI & RuPay are blocked for US (non-UPI) billing country (422)
+        assert (
+            await client.post(
+                "/api/v1/public/subscribe",
+                json=dict(base_sub, country_code="US", card_brand="upi"),
+                headers={USER_CSRF_HEADER: csrf},
+            )
+        ).status_code == 422
+        assert (
+            await client.post(
+                "/api/v1/public/subscribe",
+                json=dict(base_sub, country_code="US", card_brand="rupay"),
+                headers={USER_CSRF_HEADER: csrf},
+            )
+        ).status_code == 422
+        # Catalog exposes RuPay & UPI for India, SG, AE, FR — and omits them for US
+        for cc in ("IN", "SG", "AE", "FR"):
+            r_cc = await client.get(f"/api/v1/public/catalog?country={cc}")
+            ids = {b["id"] for b in r_cc.json()["supported_card_brands"]}
+            assert r_cc.json()["upi_enabled"] is True
+            assert {"rupay", "upi"}.issubset(ids)
+        r_us = await client.get("/api/v1/public/catalog?country=US")
+        assert r_us.json()["upi_enabled"] is False
+        assert {"rupay", "upi"}.isdisjoint({b["id"] for b in r_us.json()["supported_card_brands"]})
+        # UPI rejects card_last4 even for India
+        assert (
+            await client.post(
+                "/api/v1/public/subscribe",
+                json=dict(base_sub, country_code="IN", card_brand="upi", card_last4="4242"),
+                headers={USER_CSRF_HEADER: csrf},
+            )
+        ).status_code == 422
         assert (
             await client.post(
                 "/api/v1/public/subscribe",
