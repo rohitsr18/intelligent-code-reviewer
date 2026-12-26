@@ -135,8 +135,8 @@ def get_subscription_access_state(
                 "ended_at": None,
                 "notification_message": (
                     "Waiting for payment gateway confirmation. Complete CodeClap code reviewer "
-                    "access and software downloads will unlock immediately once your payment is "
-                    "confirmed, and we will send you a confirmation email."
+                    "services will unlock immediately once your payment is confirmed, and we will "
+                    "send you a confirmation email."
                 ),
                 "notification_severity": "warning",
             }

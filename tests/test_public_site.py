@@ -140,7 +140,13 @@ async def test_public_website_customer_auth_subscription_gate_and_downloads(monk
             assert (
                 await anon.post("/api/v1/public/subscribe", json=win_payload)
             ).status_code == 401
-            assert (await anon.get("/api/v1/public/downloads/windows")).status_code == 401
+            # Downloads are open for macOS and Windows even without signing in or subscribing
+            r_anon_win = await anon.get("/api/v1/public/downloads/windows")
+            assert r_anon_win.status_code == 200
+            assert r_anon_win.headers["content-type"] == "application/zip"
+            with zipfile.ZipFile(io.BytesIO(r_anon_win.content)) as zf:
+                assert "verify_subscription.py" in zf.namelist()
+            assert (await anon.get("/api/v1/public/downloads/macos")).status_code == 200
 
             # User A registers & signs in; customer token cannot access /api/v1/admin/*
             r_reg_a = await user_a.post(
@@ -217,9 +223,15 @@ async def test_public_website_customer_auth_subscription_gate_and_downloads(monk
             assert win_data["download_ready"] is False
             assert win_data["allowed_downloads"] == []
 
-            # Downloads stay locked (402) until gateway confirms payment
-            assert (await user_a.get("/api/v1/public/downloads/windows")).status_code == 402
-            assert (await user_a.get("/api/v1/public/downloads/macos")).status_code == 402
+            # Downloads remain available before confirmation (without leaking sub ID);
+            # full CodeClap entitlement & review service stay locked until gateway confirms.
+            r_pre_win = await user_a.get("/api/v1/public/downloads/windows")
+            assert r_pre_win.status_code == 200
+            assert win_data["subscription_id"].encode("utf-8") not in r_pre_win.content
+            assert (await user_a.get("/api/v1/public/downloads/macos")).status_code == 200
+            assert (await user_a.get("/api/v1/public/account/entitlement")).json()[
+                "has_active_subscription"
+            ] is False
 
             # Idempotent retry returns duplicate=True
             r_win2 = await user_a.post(
@@ -243,7 +255,10 @@ async def test_public_website_customer_auth_subscription_gate_and_downloads(monk
             assert (await user_b.get("/api/v1/public/account/entitlement")).json()[
                 "subscriptions"
             ] == []
-            assert (await user_b.get("/api/v1/public/downloads/windows")).status_code == 402
+            assert (await user_b.get("/api/v1/public/account/entitlement")).json()[
+                "has_active_subscription"
+            ] is False
+            assert (await user_b.get("/api/v1/public/downloads/windows")).status_code == 200
             assert (
                 await user_b.post(
                     f"/api/v1/public/subscriptions/{win_data['subscription_id']}/cancel",
@@ -543,7 +558,11 @@ async def test_trial_card_validation_expired_trial_and_session_lifecycle(monkeyp
             store._subscriptions[sub_id] = store._subscriptions[sub_id].model_copy(
                 update={"trial_ends_at": datetime.now(timezone.utc) - timedelta(minutes=5)}
             )
-        assert (await client.get("/api/v1/public/downloads/windows")).status_code == 402
+        # Downloads stay open even after trial expires, while entitlement is inactive
+        assert (await client.get("/api/v1/public/downloads/windows")).status_code == 200
+        assert (await client.get("/api/v1/public/account/entitlement")).json()[
+            "has_active_subscription"
+        ] is False
 
         # Canceling a payment-confirmed ACTIVE subscription stops auto-renew at period end
         confirmed_sub, outcome = store.confirm_subscription_payment(

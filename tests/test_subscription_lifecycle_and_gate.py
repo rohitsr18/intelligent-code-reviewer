@@ -338,7 +338,8 @@ async def test_non_refundable_cancel_period_end_and_fail_closed_gate(monkeypatch
             assert r_exp.json()["detail"]["code"] == "SUBSCRIPTION_EXPIRED"
             assert "ended" in r_exp.json()["detail"]["message"]
 
-            assert (await c.get("/api/v1/public/downloads/macos")).status_code == 402
+            # Bootstrap package remains downloadable, while service & entitlement stay expired
+            assert (await c.get("/api/v1/public/downloads/macos")).status_code == 200
             ent_exp = (await c.get("/api/v1/public/account/entitlement")).json()
             assert ent_exp["has_active_subscription"] is False
             assert ent_exp["subscription_ended"] is True

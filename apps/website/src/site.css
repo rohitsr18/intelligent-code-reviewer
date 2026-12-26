@@ -878,6 +878,7 @@ body {
 }
 .acct-tabpanel { display: flex; flex-direction: column; gap: 0.95rem; animation: panelIn 0.2s var(--ease-out-expo) both; }
 .acct-btn-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.workflow-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; margin-top: 0.35rem; }
 .acct-linked-block { display: flex; flex-direction: column; gap: 0.35rem; padding-top: 0.25rem; border-top: 1px solid var(--line); }
 
 /* Global-Standard Change Password Meter & Checklist */

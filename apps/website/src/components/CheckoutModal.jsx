@@ -550,9 +550,9 @@ export default function CheckoutModal({
           <div className="receipt-box" aria-live="polite">
             <div className={`inline-alert ${receipt.download_ready ? "inline-ok" : "inline-warn"}`}>
               {receipt.download_ready
-                ? "Payment confirmed! Complete CodeClap code reviewer access and macOS/Windows downloads are unlocked."
+                ? "Payment confirmed! Complete CodeClap code reviewer services are unlocked."
                 : receipt.message ||
-                  "Awaiting payment gateway confirmation. Complete CodeClap reviewer access and downloads unlock immediately once payment is confirmed, and you will receive an email notification."}
+                  "Awaiting payment gateway confirmation. You can download macOS and Windows packages anytime; complete CodeClap code reviewer services unlock immediately once payment is confirmed and you will receive an email notification."}
             </div>
             <div className="receipt-grid">
               {[

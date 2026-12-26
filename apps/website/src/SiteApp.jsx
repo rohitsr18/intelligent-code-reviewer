@@ -472,10 +472,11 @@ export default function SiteApp() {
                     <path d="M12 16v4" />
                   </svg>
                 </span>
-                <h3>Verified Cross-Platform Access</h3>
+                <h3>Free Downloads, Verified Access</h3>
                 <p>
-                  Every customer signs in before subscribing. One active plan unlocks SHA-256
-                  verified bootstrap archives for both macOS and Windows.
+                  Download SHA-256 verified bootstrap archives for macOS and Windows anytime. To
+                  run full CodeClap services, sign in or sign up with a valid, payment-confirmed
+                  subscription.
                 </p>
               </div>
               <div className="trust-cell">
