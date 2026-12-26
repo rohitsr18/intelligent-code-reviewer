@@ -3,7 +3,7 @@
 import re
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -165,6 +165,12 @@ class SubscriptionRecord(BaseModel):
     trial_start_at: Optional[datetime] = None
     trial_ends_at: Optional[datetime] = None
     next_charge_at: Optional[datetime] = None
+    payment_attempts: int = 0
+    max_payment_attempts: int = 3
+    last_payment_attempt_at: Optional[datetime] = None
+    last_payment_failure_reason: Optional[str] = None
+    cancellation_reason: Optional[str] = None
+    dunning_retry_schedule_hours: List[int] = Field(default_factory=lambda: [8, 24, 48])
     auto_renew: bool = True
     cancel_at_period_end: bool = False
     canceled_at: Optional[datetime] = None

@@ -6,6 +6,8 @@ from typing import Any, Dict, List, Optional
 from app.core.config import Settings
 
 TRIAL_DAYS = 7
+TRIAL_DUNNING_RETRY_OFFSETS_HOURS = (8, 24, 48)
+MAX_TRIAL_PAYMENT_ATTEMPTS = len(TRIAL_DUNNING_RETRY_OFFSETS_HOURS)
 BUSINESS_TOTAL_USERS_PER_SUB = 10
 BUSINESS_INCLUDED_MEMBERS = BUSINESS_TOTAL_USERS_PER_SUB - 1  # 1 admin + 9 added = 10 total
 
@@ -58,7 +60,7 @@ PLAN_CATALOG: Dict[str, Dict[str, Any]] = {
         "tier1_deterministic_free": True,
         "self_hosted_vpc": False,
         "features": [
-            "7-day free trial ($0.00 due today; cancel anytime before day 8)",
+            "7-day free trial ($0.00 due today; cancel anytime before day 7)",
             "1 user license with unified macOS, Windows & CI coverage",
             "Cross-model review (Claude / Gemini / GPT) + 21-type local secret redaction",
             "Tier-1 AST compression, Evidence Gate & zero per-review fees",
@@ -76,7 +78,7 @@ PLAN_CATALOG: Dict[str, Dict[str, Any]] = {
         "tier1_deterministic_free": True,
         "self_hosted_vpc": True,
         "features": [
-            "7-day free trial ($0.00 due today; cancel anytime before day 8)",
+            "7-day free trial ($0.00 due today; cancel anytime before day 7)",
             f"Up to {BUSINESS_TOTAL_USERS_PER_SUB} total users per subscription (1 Admin + {BUSINESS_INCLUDED_MEMBERS} added)",
             "AI slop, blast-radius risk routing, MCP & agentic security scanning",
             "Self-hosted / VPC deployment, postmortem rules & GDPR Art. 15/17/20 endpoints",

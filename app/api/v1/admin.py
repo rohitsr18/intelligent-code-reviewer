@@ -248,6 +248,35 @@ async def update_subscription_status(
     return updated
 
 
+@router.post(
+    "/billing/process-due-trials",
+    dependencies=[Depends(check_public_rate_limit)],
+)
+async def process_due_trials(
+    response: Response,
+    user: AdminActor = Depends(_require_billing_dep),
+    store: AdminOperationsStore = Depends(get_admin_store),
+    alerts: AlertEngine = Depends(get_alert_engine),
+) -> Dict[str, Any]:
+    """Runs idempotent Day-8 auto-charges and 8h/24h/48h retries after Day 7 ends."""
+    _set_no_store(response)
+    settings = get_settings()
+    result = store.process_due_trial_charges(
+        seller_country_code=settings.billing_seller_country,
+    )
+    store.record_audit(
+        actor_user_id=user.user_id,
+        actor_email=user.email,
+        action="admin_due_trials_processed",
+        target=(
+            f"processed={result['processed']}:ok={len(result['succeeded'])}:"
+            f"retried={len(result['retried'])}:canceled={len(result['canceled'])}"
+        ),
+    )
+    await alerts.evaluate_all(store=store)
+    return result
+
+
 @router.get(
     "/payments",
     response_model=List[PaymentRecord],

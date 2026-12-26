@@ -39,8 +39,8 @@ export default function PricingSection({
           <h2>{trialDays}-day free trial on every plan. Zero per-review meters.</h2>
           <p>
             No free tier required—start any paid plan with a {trialDays}-day free trial ({countryMeta?.currency || "USD"}{" "}
-            0 due today). After day {trialDays}, billing starts automatically on your selected
-            credit card unless canceled beforehand. Both macOS and Windows are included.
+            0 due today). Cancel anytime before day {trialDays}. If not canceled, billing starts
+            automatically on day 8 (failed payments retry at 8h, 24h, and 48h after day 7).
           </p>
         </div>
 

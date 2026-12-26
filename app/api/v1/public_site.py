@@ -68,6 +68,7 @@ from app.core.config import get_settings
 from app.core.pricing import (
     CARD_BRAND_LABELS,
     TRIAL_DAYS,
+    TRIAL_DUNNING_RETRY_OFFSETS_HOURS,
     is_payment_method_allowed_for_country,
 )
 from app.core.rate_limiter import check_auth_rate_limit, check_public_rate_limit, get_client_ip
@@ -216,6 +217,9 @@ def _build_entitlement(user: CustomerPublic, store: AdminOperationsStore) -> Dic
                 "trial_days": s.trial_days,
                 "trial_ends_at": s.trial_ends_at.isoformat() if s.trial_ends_at else None,
                 "next_charge_at": s.next_charge_at.isoformat() if s.next_charge_at else None,
+                "payment_attempts": s.payment_attempts,
+                "max_payment_attempts": s.max_payment_attempts,
+                "cancellation_reason": s.cancellation_reason,
                 "auto_renew": s.auto_renew,
                 "cancel_at_period_end": s.cancel_at_period_end,
                 "allowed_downloads": (
@@ -247,6 +251,9 @@ def _build_entitlement(user: CustomerPublic, store: AdminOperationsStore) -> Dic
                 "trial_days": s.trial_days,
                 "trial_ends_at": s.trial_ends_at.isoformat() if s.trial_ends_at else None,
                 "next_charge_at": None,
+                "payment_attempts": 0,
+                "max_payment_attempts": 0,
+                "cancellation_reason": None,
                 "auto_renew": False,
                 "cancel_at_period_end": False,
                 "allowed_downloads": allowed_download_platforms(s.platform),
@@ -779,6 +786,11 @@ async def submit_public_subscription(
     eff_trial_days = TRIAL_DAYS if trial_eligible else 0
     trial_start_at = now_utc if eff_trial_days > 0 else None
     trial_ends_at = (now_utc + timedelta(days=eff_trial_days)) if eff_trial_days > 0 else None
+    first_charge_at = (
+        trial_ends_at + timedelta(hours=TRIAL_DUNNING_RETRY_OFFSETS_HOURS[0])
+        if trial_ends_at
+        else None
+    )
     sub_status = SubscriptionStatus.TRIALING
     pay_status = PaymentStatus.PENDING
     provider = "stripe" if settings.payments_enabled else "manual"
@@ -823,7 +835,7 @@ async def submit_public_subscription(
             trial_days=eff_trial_days,
             trial_start_at=trial_start_at,
             trial_ends_at=trial_ends_at,
-            next_charge_at=trial_ends_at,
+            next_charge_at=first_charge_at,
             auto_renew=True,
             current_period_end=(
                 trial_ends_at if trial_ends_at else now_utc + timedelta(days=period_days)
@@ -946,7 +958,7 @@ async def cancel_my_subscription(
     user: CustomerPublic = Depends(require_customer_user),
     store: AdminOperationsStore = Depends(get_admin_store),
 ) -> Dict[str, Any]:
-    """Self-serve owner-scoped cancellation (stops day-8 trial billing immediately)."""
+    """Self-serve owner-scoped cancellation (cancels trial before day 7 charge or ends renewal)."""
     _set_no_store(response)
     updated = store.cancel_subscription(subscription_id, owner_user_id=user.user_id)
     if updated is None:
