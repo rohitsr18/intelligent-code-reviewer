@@ -74,7 +74,7 @@ export default function AdminApp() {
       setOverview(ovRes.data);
 
       const perms = new Set(ovRes.data.permissions || currentUser.permissions || []);
-      const canBilling = perms.has("billing_manage") || perms.has("overview");
+      const canBilling = perms.has("billing_view") || perms.has("billing_manage");
 
       const [subsRes, payRes, profRes] = await Promise.all([
         canBilling ? apiRequest("/api/v1/admin/subscriptions") : Promise.resolve(null),

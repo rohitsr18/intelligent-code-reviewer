@@ -32,7 +32,7 @@ from app.admin.tax import (
 )
 from app.api.v1.admin_auth import AdminActor, require_admin_permission
 from app.core.config import get_settings
-from app.core.rate_limiter import check_api_rate_limit
+from app.core.rate_limiter import check_public_rate_limit
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/admin", tags=["Admin Operations & Billing"])
@@ -42,6 +42,7 @@ _STRIPE_ORG_SAFE_RE = re.compile(r"[^A-Za-z0-9._-]+")
 _MAX_STRIPE_WEBHOOK_BYTES = 1_048_576
 
 _require_overview_dep = require_admin_permission("overview")
+_require_billing_view_dep = require_admin_permission("billing_view")
 _require_billing_dep = require_admin_permission("billing_manage")
 _require_alerts_dep = require_admin_permission("alerts_manage")
 _require_audit_dep = require_admin_permission("audit_view")
@@ -62,7 +63,7 @@ def _circuit_breakers_from_request(request: Request) -> Optional[Dict[str, Dict[
         return None
 
 
-@router.get("/overview", dependencies=[Depends(check_api_rate_limit)])
+@router.get("/overview", dependencies=[Depends(check_public_rate_limit)])
 async def get_admin_overview(
     request: Request,
     response: Response,
@@ -122,7 +123,7 @@ async def get_admin_overview(
     }
 
 
-@router.get("/tax-profiles", dependencies=[Depends(check_api_rate_limit)])
+@router.get("/tax-profiles", dependencies=[Depends(check_public_rate_limit)])
 async def get_tax_profiles(
     response: Response,
     user: AdminActor = Depends(_require_overview_dep),
@@ -138,7 +139,7 @@ async def get_tax_profiles(
     }
 
 
-@router.post("/tax-quote", dependencies=[Depends(check_api_rate_limit)])
+@router.post("/tax-quote", dependencies=[Depends(check_public_rate_limit)])
 async def quote_tax(
     req: TaxQuoteRequest,
     response: Response,
@@ -157,7 +158,7 @@ async def quote_tax(
     )
 
 
-@router.get("/performance", dependencies=[Depends(check_api_rate_limit)])
+@router.get("/performance", dependencies=[Depends(check_public_rate_limit)])
 async def get_performance_metrics(
     response: Response,
     window_seconds: int = Query(default=300, ge=10, le=86_400),
@@ -172,12 +173,12 @@ async def get_performance_metrics(
 @router.get(
     "/subscriptions",
     response_model=List[SubscriptionRecord],
-    dependencies=[Depends(check_api_rate_limit)],
+    dependencies=[Depends(check_public_rate_limit)],
 )
 async def list_subscriptions(
     response: Response,
     status_filter: Optional[SubscriptionStatus] = Query(default=None, alias="status"),
-    user: AdminActor = Depends(_require_overview_dep),
+    user: AdminActor = Depends(_require_billing_view_dep),
     store: AdminOperationsStore = Depends(get_admin_store),
 ) -> List[SubscriptionRecord]:
     del user
@@ -189,7 +190,7 @@ async def list_subscriptions(
     "/subscriptions",
     response_model=SubscriptionRecord,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(check_api_rate_limit)],
+    dependencies=[Depends(check_public_rate_limit)],
 )
 async def create_subscription(
     req: SubscriptionCreateRequest,
@@ -220,7 +221,7 @@ async def create_subscription(
 @router.put(
     "/subscriptions/{subscription_id}/status",
     response_model=SubscriptionRecord,
-    dependencies=[Depends(check_api_rate_limit)],
+    dependencies=[Depends(check_public_rate_limit)],
 )
 async def update_subscription_status(
     subscription_id: str,
@@ -250,13 +251,13 @@ async def update_subscription_status(
 @router.get(
     "/payments",
     response_model=List[PaymentRecord],
-    dependencies=[Depends(check_api_rate_limit)],
+    dependencies=[Depends(check_public_rate_limit)],
 )
 async def list_payments(
     response: Response,
     status_filter: Optional[PaymentStatus] = Query(default=None, alias="status"),
     limit: int = Query(default=100, ge=1, le=500),
-    user: AdminActor = Depends(_require_overview_dep),
+    user: AdminActor = Depends(_require_billing_view_dep),
     store: AdminOperationsStore = Depends(get_admin_store),
 ) -> List[PaymentRecord]:
     del user
@@ -268,7 +269,7 @@ async def list_payments(
     "/payments",
     response_model=PaymentRecord,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(check_api_rate_limit)],
+    dependencies=[Depends(check_public_rate_limit)],
 )
 async def record_payment(
     req: PaymentCreateRequest,
@@ -423,7 +424,7 @@ async def stripe_billing_webhook(
 @router.get(
     "/alerts",
     response_model=List[AlertRecord],
-    dependencies=[Depends(check_api_rate_limit)],
+    dependencies=[Depends(check_public_rate_limit)],
 )
 async def list_alerts(
     request: Request,
@@ -447,7 +448,7 @@ async def list_alerts(
 @router.post(
     "/alerts/{alert_id}/acknowledge",
     response_model=AlertRecord,
-    dependencies=[Depends(check_api_rate_limit)],
+    dependencies=[Depends(check_public_rate_limit)],
 )
 async def acknowledge_alert(
     alert_id: str,
@@ -472,7 +473,7 @@ async def acknowledge_alert(
 @router.post(
     "/alerts/{alert_id}/resolve",
     response_model=AlertRecord,
-    dependencies=[Depends(check_api_rate_limit)],
+    dependencies=[Depends(check_public_rate_limit)],
 )
 async def resolve_alert(
     alert_id: str,
@@ -497,7 +498,7 @@ async def resolve_alert(
 @router.get(
     "/audit-logs",
     response_model=List[AdminAuditEntry],
-    dependencies=[Depends(check_api_rate_limit)],
+    dependencies=[Depends(check_public_rate_limit)],
 )
 async def list_audit_logs(
     response: Response,

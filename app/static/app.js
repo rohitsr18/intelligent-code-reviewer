@@ -16,8 +16,8 @@ const SAMPLES = {
     context: "Review authentication helper for credential exposure",
     code: [
       "def connect_service():",
-      '    api_token = "ghp_111122223333444455556666777788889999"',
-      '    db_password = "ExampleProdPassword123!"',
+      '    api_token = "ghp_000000000000000000000000000000000000"',
+      '    db_password = "DEMO_PASSWORD_NOT_REAL_123!"',
       "    return api_token, db_password",
     ].join("\n"),
   },

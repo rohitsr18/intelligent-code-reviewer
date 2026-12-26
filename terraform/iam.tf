@@ -69,4 +69,11 @@ resource "google_cloud_run_v2_service_iam_member" "public_invoker_non_iap" {
   name     = google_cloud_run_v2_service.code_reviewer_api.name
   role     = "roles/run.invoker"
   member   = "allUsers"
+
+  lifecycle {
+    precondition {
+      condition     = contains(["development", "dev", "test", "testing"], lower(var.environment))
+      error_message = "Refusing to grant allUsers Cloud Run invoker outside development/test; set iap_enabled = true."
+    }
+  }
 }

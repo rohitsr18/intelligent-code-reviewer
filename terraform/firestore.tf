@@ -11,6 +11,24 @@ resource "google_firestore_database" "database" {
   depends_on = [google_project_service.enabled_apis]
 }
 
+# Deploy default-deny Firestore Security Rules blocking all direct client SDK access.
+# Server-side service accounts bypass client rules via IAM.
+resource "google_firebaserules_ruleset" "default_deny" {
+  project = var.project_id
+  source {
+    files {
+      name    = "firestore.rules"
+      content = file("${path.module}/../firestore.rules")
+    }
+  }
+}
+
+resource "google_firebaserules_release" "firestore_release" {
+  project      = var.project_id
+  name         = "cloud.firestore"
+  ruleset_name = google_firebaserules_ruleset.default_deny.name
+}
+
 # Native Firestore TTL policies matching expires_at UTC Timestamp fields
 resource "google_firestore_field" "reviews_ttl" {
   project    = var.project_id

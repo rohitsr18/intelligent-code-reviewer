@@ -17,7 +17,11 @@ from pydantic import BaseModel, Field, field_validator
 from app.admin.auth import (
     _DUMMY_HASH,
     _LOCKOUT_SECONDS,
+    _MAX_GLOBAL_IDENTIFIER_FAILURES,
     _MAX_LOGIN_FAILURES,
+    _MAX_SESSIONS,
+    _MAX_TRACKER_KEYS,
+    _MAX_USERS,
     classify_identifier,
     hash_password,
     mask_identifier,
@@ -55,6 +59,7 @@ class CustomerRegisterRequest(BaseModel):
     phone: Optional[str] = Field(default=None, max_length=24)
     password: str = Field(..., min_length=12, max_length=128)
     accepted_terms: bool = Field(...)
+    captcha_token: Optional[str] = Field(default=None, max_length=4096)
 
     @field_validator("display_name")
     @classmethod
@@ -89,6 +94,7 @@ class CustomerRegisterRequest(BaseModel):
 class CustomerLoginRequest(BaseModel):
     identifier: str = Field(..., min_length=3, max_length=160)
     password: str = Field(..., min_length=1, max_length=128)
+    captcha_token: Optional[str] = Field(default=None, max_length=4096)
 
 
 class _CustomerRecord:
@@ -140,6 +146,25 @@ class CustomerAuthStore:
         self._lock = threading.Lock()
         self._users: Dict[str, _CustomerRecord] = {}
         self._sessions: Dict[str, _CustomerSession] = {}
+        self._ip_user_failures: Dict[Tuple[str, str], Tuple[int, float]] = {}
+
+    def _prune_unlocked(self, now_mono: float) -> None:
+        if len(self._sessions) >= _MAX_SESSIONS:
+            expired = [k for k, s in self._sessions.items() if s.expires_at_mono <= now_mono]
+            for k in expired:
+                self._sessions.pop(k, None)
+            while len(self._sessions) >= _MAX_SESSIONS:
+                self._sessions.pop(next(iter(self._sessions)), None)
+        if len(self._ip_user_failures) >= _MAX_TRACKER_KEYS:
+            stale = [
+                k
+                for k, (cnt, lock_until) in self._ip_user_failures.items()
+                if lock_until <= now_mono and cnt == 0
+            ]
+            for fk in stale:
+                self._ip_user_failures.pop(fk, None)
+            while len(self._ip_user_failures) >= _MAX_TRACKER_KEYS:
+                self._ip_user_failures.pop(next(iter(self._ip_user_failures)), None)
 
     def _find_unlocked(self, kind: str, norm_val: str) -> Optional[_CustomerRecord]:
         for rec in self._users.values():
@@ -154,6 +179,9 @@ class CustomerAuthStore:
             raise CustomerAuthError(422, "Provide at least an email address or a phone number.")
         pw_hash = hash_password(req.password)
         with self._lock:
+            self._prune_unlocked(time.monotonic())
+            if len(self._users) >= _MAX_USERS:
+                raise CustomerAuthError(503, "Registration capacity limit reached.")
             if req.email and self._find_unlocked("email", req.email) is not None:
                 raise CustomerAuthError(409, "An account with this email already exists.")
             if req.phone and self._find_unlocked("phone", req.phone) is not None:
@@ -178,36 +206,57 @@ class CustomerAuthStore:
             )
             return raw_token, csrf_token, rec.to_public()
 
-    def authenticate(self, identifier: str, password: str) -> Tuple[str, str, CustomerPublic]:
+    def authenticate(
+        self, identifier: str, password: str, *, client_ip: str = "local"
+    ) -> Tuple[str, str, CustomerPublic]:
         try:
             kind, norm_val = classify_identifier(identifier)
         except ValueError as exc:
             verify_password(password, _DUMMY_HASH)
             raise CustomerAuthError(401, "Invalid credentials.") from exc
 
+        safe_ip = (client_ip or "local")[:64]
         now_mono = time.monotonic()
+        is_locked = False
         with self._lock:
             rec = self._find_unlocked(kind, norm_val)
             if rec is None:
                 pw_hash = _DUMMY_HASH
-            elif rec.locked_until_mono > now_mono:
-                raise CustomerAuthError(
-                    429, "Account temporarily locked due to repeated failed attempts."
-                )
             else:
-                pw_hash = rec.password_hash
+                _, ip_lock_until = self._ip_user_failures.get((safe_ip, rec.user_id), (0, 0.0))
+                if ip_lock_until > now_mono or rec.locked_until_mono > now_mono:
+                    is_locked = True
+                    pw_hash = _DUMMY_HASH
+                else:
+                    pw_hash = rec.password_hash
 
+        # Always run PBKDF2 even when locked/unknown to eliminate timing oracle
         ok = verify_password(password, pw_hash)
+        if is_locked:
+            raise CustomerAuthError(
+                429, "Account temporarily locked due to repeated failed attempts."
+            )
+
         with self._lock:
+            self._prune_unlocked(time.monotonic())
             rec = self._find_unlocked(kind, norm_val)
             if rec is None or not ok:
                 if rec is not None:
+                    now2 = time.monotonic()
+                    fkey = (safe_ip, rec.user_id)
+                    cur_cnt, _ = self._ip_user_failures.get(fkey, (0, 0.0))
+                    cur_cnt += 1
+                    if cur_cnt >= _MAX_LOGIN_FAILURES:
+                        self._ip_user_failures[fkey] = (0, now2 + _LOCKOUT_SECONDS)
+                    else:
+                        self._ip_user_failures[fkey] = (cur_cnt, 0.0)
                     rec.failed_attempts += 1
-                    if rec.failed_attempts >= _MAX_LOGIN_FAILURES:
-                        rec.locked_until_mono = time.monotonic() + _LOCKOUT_SECONDS
+                    if rec.failed_attempts >= _MAX_GLOBAL_IDENTIFIER_FAILURES:
+                        rec.locked_until_mono = now2 + _LOCKOUT_SECONDS
                         rec.failed_attempts = 0
                 raise CustomerAuthError(401, "Invalid credentials.")
 
+            self._ip_user_failures.pop((safe_ip, rec.user_id), None)
             rec.failed_attempts = 0
             rec.locked_until_mono = 0.0
             rec.last_login_at = datetime.now(timezone.utc)
@@ -246,6 +295,7 @@ class CustomerAuthStore:
         with self._lock:
             self._users.clear()
             self._sessions.clear()
+            self._ip_user_failures.clear()
 
 
 _cust_store: Optional[CustomerAuthStore] = None

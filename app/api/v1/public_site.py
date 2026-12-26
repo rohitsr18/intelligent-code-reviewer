@@ -19,6 +19,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, R
 from pydantic import BaseModel, Field, field_validator
 
 from app.admin.alerts import AlertEngine, get_alert_engine
+from app.admin.captcha import verify_captcha_if_required
 from app.admin.catalog import (
     PLATFORM_CATALOG,
     build_public_catalog,
@@ -49,7 +50,7 @@ from app.admin.user_auth import (
     get_customer_auth_store,
 )
 from app.core.config import get_settings
-from app.core.rate_limiter import check_api_rate_limit
+from app.core.rate_limiter import check_auth_rate_limit, check_public_rate_limit, get_client_ip
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/public", tags=["Public Website, Auth & Checkout"])
@@ -240,7 +241,7 @@ _VARY_GEO_HEADER = (
 )
 
 
-@router.get("/geo", dependencies=[Depends(check_api_rate_limit)])
+@router.get("/geo", dependencies=[Depends(check_public_rate_limit)])
 async def get_detected_geo(request: Request, response: Response) -> Dict[str, Any]:
     """Returns server-detected geographical country (never trusts client locale/query hints)."""
     _set_no_store(response)
@@ -253,7 +254,7 @@ async def get_detected_geo(request: Request, response: Response) -> Dict[str, An
     return geo.to_dict(price_protection_mode=settings.geo_price_protection_mode)
 
 
-@router.get("/catalog", dependencies=[Depends(check_api_rate_limit)])
+@router.get("/catalog", dependencies=[Depends(check_public_rate_limit)])
 async def get_public_catalog(
     request: Request,
     response: Response,
@@ -281,7 +282,7 @@ async def get_public_catalog(
     )
 
 
-@router.post("/quote", dependencies=[Depends(check_api_rate_limit)])
+@router.post("/quote", dependencies=[Depends(check_public_rate_limit)])
 async def get_public_quote(
     req: PublicQuoteRequest,
     request: Request,
@@ -316,14 +317,16 @@ async def get_public_quote(
 @router.post(
     "/auth/register",
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(check_api_rate_limit)],
+    dependencies=[Depends(check_auth_rate_limit)],
 )
 async def customer_register(
     req: CustomerRegisterRequest,
+    request: Request,
     response: Response,
     auth_store: CustomerAuthStore = Depends(get_customer_auth_store),
 ) -> Dict[str, Any]:
     _set_no_store(response)
+    await verify_captcha_if_required(req.captcha_token, client_ip=get_client_ip(request))
     try:
         raw_token, csrf_token, user = auth_store.register(req)
     except CustomerAuthError as exc:
@@ -332,22 +335,27 @@ async def customer_register(
     return {"user": user.model_dump(mode="json"), "csrf_token": csrf_token}
 
 
-@router.post("/auth/login", dependencies=[Depends(check_api_rate_limit)])
+@router.post("/auth/login", dependencies=[Depends(check_auth_rate_limit)])
 async def customer_login(
     req: CustomerLoginRequest,
+    request: Request,
     response: Response,
     auth_store: CustomerAuthStore = Depends(get_customer_auth_store),
 ) -> Dict[str, Any]:
     _set_no_store(response)
+    client_ip = get_client_ip(request)
+    await verify_captcha_if_required(req.captcha_token, client_ip=client_ip)
     try:
-        raw_token, csrf_token, user = auth_store.authenticate(req.identifier, req.password)
+        raw_token, csrf_token, user = auth_store.authenticate(
+            req.identifier, req.password, client_ip=client_ip
+        )
     except CustomerAuthError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
     _set_user_cookie(response, raw_token)
     return {"user": user.model_dump(mode="json"), "csrf_token": csrf_token}
 
 
-@router.post("/auth/logout", dependencies=[Depends(check_api_rate_limit)])
+@router.post("/auth/logout", dependencies=[Depends(check_public_rate_limit)])
 async def customer_logout(
     request: Request,
     response: Response,
@@ -361,7 +369,7 @@ async def customer_logout(
     return {"status": "signed_out"}
 
 
-@router.get("/auth/me", dependencies=[Depends(check_api_rate_limit)])
+@router.get("/auth/me", dependencies=[Depends(check_public_rate_limit)])
 async def customer_me(
     request: Request,
     response: Response,
@@ -380,7 +388,7 @@ async def customer_me(
     }
 
 
-@router.get("/account/entitlement", dependencies=[Depends(check_api_rate_limit)])
+@router.get("/account/entitlement", dependencies=[Depends(check_public_rate_limit)])
 async def account_entitlement(
     response: Response,
     user: CustomerPublic = Depends(require_customer_user),
@@ -393,7 +401,7 @@ async def account_entitlement(
 @router.post(
     "/subscribe",
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(check_api_rate_limit)],
+    dependencies=[Depends(check_public_rate_limit)],
 )
 async def submit_public_subscription(
     req: PublicSubscribeRequest,
@@ -590,7 +598,7 @@ async def submit_public_subscription(
     return confirmation
 
 
-@router.get("/downloads/{platform}", dependencies=[Depends(check_api_rate_limit)])
+@router.get("/downloads/{platform}", dependencies=[Depends(check_public_rate_limit)])
 async def download_platform_software(
     platform: str,
     user: CustomerPublic = Depends(require_customer_user),

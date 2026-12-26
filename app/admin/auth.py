@@ -43,12 +43,18 @@ _PBKDF2_ITERATIONS = 600_000
 _PBKDF2_DKLEN = 32
 
 _MAX_LOGIN_FAILURES = 5
+_MAX_GLOBAL_IDENTIFIER_FAILURES = 20
 _LOCKOUT_SECONDS = 900  # 15 min
 
 _OTP_TTL_SECONDS = 300  # 5 min
 _OTP_MAX_ATTEMPTS = 5
 _OTP_RATE_LIMIT_MAX = 3
 _OTP_RATE_LIMIT_WINDOW_SECONDS = 900  # 15 min
+
+_MAX_USERS = 10_000
+_MAX_SESSIONS = 20_000
+_MAX_OTPS = 5_000
+_MAX_TRACKER_KEYS = 20_000
 
 # Ephemeral per-process HMAC key used solely to hash short-lived OTP codes in memory
 _OTP_HMAC_KEY = secrets.token_bytes(32)
@@ -65,6 +71,7 @@ ROLE_PERMISSIONS: Dict[AdminAccessRole, Tuple[str, ...]] = {
     AdminAccessRole.SUPER_ADMIN: (
         "overview",
         "website_manage",
+        "billing_view",
         "billing_manage",
         "performance_manage",
         "alerts_manage",
@@ -74,6 +81,7 @@ ROLE_PERMISSIONS: Dict[AdminAccessRole, Tuple[str, ...]] = {
     AdminAccessRole.WEBSITE_MANAGER: (
         "overview",
         "website_manage",
+        "billing_view",
         "billing_manage",
     ),
     AdminAccessRole.PERF_ENGINEER: (
@@ -216,16 +224,19 @@ class AdminUserPublic(BaseModel):
 class AdminLoginRequest(BaseModel):
     identifier: str = Field(..., min_length=3, max_length=160)
     password: str = Field(..., min_length=1, max_length=128)
+    captcha_token: Optional[str] = Field(default=None, max_length=4096)
 
 
 class ForgotPasswordRequest(BaseModel):
     identifier: str = Field(..., min_length=3, max_length=160)
+    captcha_token: Optional[str] = Field(default=None, max_length=4096)
 
 
 class ResetPasswordRequest(BaseModel):
     identifier: str = Field(..., min_length=3, max_length=160)
     otp: str = Field(..., min_length=6, max_length=6, pattern=r"^\d{6}$")
     new_password: str = Field(..., min_length=12, max_length=128)
+    captcha_token: Optional[str] = Field(default=None, max_length=4096)
 
     @field_validator("new_password")
     @classmethod
@@ -347,9 +358,47 @@ class AdminAuthStore:
         self._users: Dict[str, _InternalUserRecord] = {}
         self._sessions: Dict[str, _SessionRecord] = {}  # sha256(token) -> _SessionRecord
         self._otps: Dict[str, _OtpRecord] = {}  # user_id -> _OtpRecord
-        self._otp_rate: Dict[str, List[float]] = {}  # normalized_identifier -> monotonic timestamps
+        self._otp_rate: Dict[str, List[float]] = {}  # normalized_identifier or ip -> timestamps
+        self._ip_user_failures: Dict[Tuple[str, str], Tuple[int, float]] = {}
         self._otp_sender = otp_sender
         self._bootstrapped_from_env = False
+
+    def _prune_sessions_unlocked(self, now_mono: float) -> None:
+        if len(self._sessions) < _MAX_SESSIONS:
+            return
+        expired = [k for k, s in self._sessions.items() if s.expires_at_mono <= now_mono]
+        for k in expired:
+            self._sessions.pop(k, None)
+        while len(self._sessions) >= _MAX_SESSIONS:
+            self._sessions.pop(next(iter(self._sessions)), None)
+
+    def _prune_tracker_unlocked(self, now_mono: float) -> None:
+        if len(self._ip_user_failures) >= _MAX_TRACKER_KEYS:
+            stale = [
+                k
+                for k, (cnt, lock_until) in self._ip_user_failures.items()
+                if lock_until <= now_mono and cnt == 0
+            ]
+            for stale_fk in stale:
+                self._ip_user_failures.pop(stale_fk, None)
+            while len(self._ip_user_failures) >= _MAX_TRACKER_KEYS:
+                self._ip_user_failures.pop(next(iter(self._ip_user_failures)), None)
+        if len(self._otp_rate) >= _MAX_TRACKER_KEYS:
+            stale_keys = [
+                rk
+                for rk, ts in self._otp_rate.items()
+                if not ts or (now_mono - ts[-1]) >= _OTP_RATE_LIMIT_WINDOW_SECONDS
+            ]
+            for rk in stale_keys:
+                self._otp_rate.pop(rk, None)
+            while len(self._otp_rate) >= _MAX_TRACKER_KEYS:
+                self._otp_rate.pop(next(iter(self._otp_rate)), None)
+        if len(self._otps) >= _MAX_OTPS:
+            stale_otps = [ok_id for ok_id, o in self._otps.items() if o.expires_at_mono <= now_mono]
+            for ok_id in stale_otps:
+                self._otps.pop(ok_id, None)
+            while len(self._otps) >= _MAX_OTPS:
+                self._otps.pop(next(iter(self._otps)), None)
 
     def ensure_env_bootstrap(self, settings: Optional[Settings] = None) -> None:
         cfg = settings or get_settings()
@@ -416,6 +465,8 @@ class AdminAuthStore:
             raise AdminAuthError(422, "Provide at least an email address or a phone number.")
         pw_hash = hash_password(req.password)
         with self._lock:
+            if len(self._users) >= _MAX_USERS:
+                raise AdminAuthError(503, "User capacity limit reached.")
             if req.email and self._find_by_identifier_unlocked("email", req.email) is not None:
                 raise AdminAuthError(409, "An account with this email already exists.")
             if req.phone and self._find_by_identifier_unlocked("phone", req.phone) is not None:
@@ -474,9 +525,14 @@ class AdminAuthStore:
             self._users.pop(user_id, None)
 
     def authenticate(
-        self, identifier: str, password: str, *, ttl_seconds: Optional[int] = None
+        self,
+        identifier: str,
+        password: str,
+        *,
+        ttl_seconds: Optional[int] = None,
+        client_ip: str = "local",
     ) -> Tuple[str, str, AdminUserPublic]:
-        """Authenticates via email/phone + password. Returns (raw_token, csrf_token, user)."""
+        """Authenticates via email/phone + password with (ip, user) + global lockout guards."""
         self.ensure_env_bootstrap()
         try:
             kind, norm_val = classify_identifier(identifier)
@@ -484,29 +540,47 @@ class AdminAuthStore:
             verify_password(password, _DUMMY_HASH)
             raise AdminAuthError(401, "Invalid credentials.") from exc
 
+        safe_ip = (client_ip or "local")[:64]
         now_mono = time.monotonic()
+        is_locked = False
         with self._lock:
             rec = self._find_by_identifier_unlocked(kind, norm_val)
             if rec is None:
                 pw_to_check = _DUMMY_HASH
-            elif rec.locked_until_mono > now_mono:
-                raise AdminAuthError(
-                    429, "Account temporarily locked due to repeated failed attempts."
-                )
             else:
-                pw_to_check = rec.password_hash
+                _, ip_lock_until = self._ip_user_failures.get((safe_ip, rec.user_id), (0, 0.0))
+                if ip_lock_until > now_mono or rec.locked_until_mono > now_mono:
+                    is_locked = True
+                    pw_to_check = _DUMMY_HASH
+                else:
+                    pw_to_check = rec.password_hash
 
+        # Always run PBKDF2 even when locked/unknown to eliminate timing oracle
         ok = verify_password(password, pw_to_check)
+        if is_locked:
+            raise AdminAuthError(429, "Account temporarily locked due to repeated failed attempts.")
+
         with self._lock:
+            self._prune_tracker_unlocked(time.monotonic())
+            self._prune_sessions_unlocked(time.monotonic())
             rec = self._find_by_identifier_unlocked(kind, norm_val)
             if rec is None or not rec.is_active or not ok:
                 if rec is not None:
+                    now2 = time.monotonic()
+                    fkey = (safe_ip, rec.user_id)
+                    cur_cnt, _ = self._ip_user_failures.get(fkey, (0, 0.0))
+                    cur_cnt += 1
+                    if cur_cnt >= _MAX_LOGIN_FAILURES:
+                        self._ip_user_failures[fkey] = (0, now2 + _LOCKOUT_SECONDS)
+                    else:
+                        self._ip_user_failures[fkey] = (cur_cnt, 0.0)
                     rec.failed_attempts += 1
-                    if rec.failed_attempts >= _MAX_LOGIN_FAILURES:
-                        rec.locked_until_mono = time.monotonic() + _LOCKOUT_SECONDS
+                    if rec.failed_attempts >= _MAX_GLOBAL_IDENTIFIER_FAILURES:
+                        rec.locked_until_mono = now2 + _LOCKOUT_SECONDS
                         rec.failed_attempts = 0
                 raise AdminAuthError(401, "Invalid credentials.")
 
+            self._ip_user_failures.pop((safe_ip, rec.user_id), None)
             rec.failed_attempts = 0
             rec.locked_until_mono = 0.0
             rec.last_login_at = datetime.now(timezone.utc)
@@ -541,33 +615,48 @@ class AdminAuthStore:
             with self._lock:
                 self._sessions.pop(_hash_token(raw_token), None)
 
-    async def request_password_reset_otp(self, identifier: str) -> Dict[str, Any]:
-        """Generates and delivers a 6-digit single-use OTP (anti-enumeration safe)."""
+    async def request_password_reset_otp(
+        self, identifier: str, *, client_ip: str = "local"
+    ) -> Dict[str, Any]:
+        """Generates and delivers a 6-digit single-use OTP (uniform anti-enumeration response)."""
         self.ensure_env_bootstrap()
-        generic_msg = (
-            "If an active account matches that email or phone number, "
-            "a 6-digit verification OTP has been dispatched."
-        )
+        generic_resp: Dict[str, Any] = {
+            "message": (
+                "If an active account matches that email or phone number, "
+                "a 6-digit verification OTP has been dispatched."
+            ),
+            "expires_in_seconds": _OTP_TTL_SECONDS,
+        }
         try:
             kind, norm_val = classify_identifier(identifier)
         except ValueError:
-            return {"message": generic_msg, "expires_in_seconds": _OTP_TTL_SECONDS}
+            return generic_resp
 
+        safe_ip = (client_ip or "local")[:64]
         now_mono = time.monotonic()
         with self._lock:
+            self._prune_tracker_unlocked(now_mono)
             hist = [
                 t
                 for t in self._otp_rate.get(norm_val, [])
                 if (now_mono - t) < _OTP_RATE_LIMIT_WINDOW_SECONDS
             ]
-            if len(hist) >= _OTP_RATE_LIMIT_MAX:
+            ip_key = f"ip:{safe_ip}"
+            ip_hist = [
+                t
+                for t in self._otp_rate.get(ip_key, [])
+                if (now_mono - t) < _OTP_RATE_LIMIT_WINDOW_SECONDS
+            ]
+            if len(hist) >= _OTP_RATE_LIMIT_MAX or len(ip_hist) >= (_OTP_RATE_LIMIT_MAX * 3):
                 raise AdminAuthError(429, "Too many OTP requests. Please wait before trying again.")
             hist.append(now_mono)
+            ip_hist.append(now_mono)
             self._otp_rate[norm_val] = hist
+            self._otp_rate[ip_key] = ip_hist
 
             rec = self._find_by_identifier_unlocked(kind, norm_val)
             if rec is None or not rec.is_active:
-                return {"message": generic_msg, "expires_in_seconds": _OTP_TTL_SECONDS}
+                return generic_resp
 
             otp = f"{secrets.randbelow(1_000_000):06d}"
             salt_hex = secrets.token_hex(8)
@@ -581,11 +670,8 @@ class AdminAuthStore:
             uid = rec.user_id
 
         await self._deliver_otp(kind, norm_val, otp, uid)
-        return {
-            "message": generic_msg,
-            "channel": kind,
-            "expires_in_seconds": _OTP_TTL_SECONDS,
-        }
+        # Return byte-identical keys whether account exists or not (zero enumeration oracle)
+        return generic_resp
 
     async def _deliver_otp(self, channel: str, target: str, otp: str, user_id: str) -> None:
         settings = get_settings()
@@ -678,6 +764,9 @@ class AdminAuthStore:
             rec2.password_hash = new_hash
             rec2.failed_attempts = 0
             rec2.locked_until_mono = 0.0
+            stale_ip_locks = [fk for fk in self._ip_user_failures if fk[1] == uid]
+            for fk in stale_ip_locks:
+                self._ip_user_failures.pop(fk, None)
             self._revoke_user_sessions_unlocked(uid)
         return uid
 
@@ -687,6 +776,7 @@ class AdminAuthStore:
             self._sessions.clear()
             self._otps.clear()
             self._otp_rate.clear()
+            self._ip_user_failures.clear()
             self._bootstrapped_from_env = False
 
 

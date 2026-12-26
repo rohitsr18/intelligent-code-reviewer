@@ -134,6 +134,15 @@ class Settings(BaseSettings):
     max_csv_upload_bytes: int = Field(default=1_048_576, ge=1, alias="MAX_CSV_UPLOAD_BYTES")
     rate_limit_per_minute: int = Field(default=60, ge=1, alias="RATE_LIMIT_PER_MINUTE")
     rate_limit_max_keys: int = Field(default=10_000, ge=1, alias="RATE_LIMIT_MAX_KEYS")
+    public_rate_limit_per_minute: int = Field(
+        default=60, ge=1, alias="PUBLIC_RATE_LIMIT_PER_MINUTE"
+    )
+    auth_rate_limit_per_minute: int = Field(default=15, ge=1, alias="AUTH_RATE_LIMIT_PER_MINUTE")
+    trust_proxy_headers: bool = Field(default=False, alias="TRUST_PROXY_HEADERS")
+    trusted_proxy_hops: int = Field(default=1, ge=1, le=5, alias="TRUSTED_PROXY_HOPS")
+    captcha_required: bool = Field(default=False, alias="CAPTCHA_REQUIRED")
+    captcha_provider: str = Field(default="turnstile", alias="CAPTCHA_PROVIDER")
+    captcha_secret_key: Optional[SecretStr] = Field(default=None, alias="CAPTCHA_SECRET_KEY")
     review_retention_days: int = Field(default=90, ge=1, alias="REVIEW_RETENTION_DAYS")
     telemetry_retention_days: int = Field(default=365, ge=1, alias="TELEMETRY_RETENTION_DAYS")
 
