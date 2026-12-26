@@ -752,6 +752,103 @@ body {
 }
 .sub-top-banner-wrap { padding-top: 1rem; }
 
+/* Header User Icon + Hamburger Menu Dropdown */
+.user-menu { position: relative; display: inline-flex; align-items: center; }
+.user-menu-trigger {
+  display: inline-flex; align-items: center; gap: 0.5rem;
+  padding: 0.3rem 0.34rem 0.3rem 0.68rem;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--bg);
+  color: var(--ink);
+  cursor: pointer;
+  box-shadow: var(--shadow-xs);
+  transition: border-color 0.18s ease, box-shadow 0.2s ease, background 0.18s ease;
+}
+.user-menu-trigger:hover,
+.user-menu-trigger.is-open {
+  border-color: #94a3b8;
+  box-shadow: var(--shadow-sm);
+  background: var(--bg-subtle);
+}
+.user-menu-trigger:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.user-menu-bars {
+  width: 17px; height: 17px; fill: none; stroke: currentColor;
+  stroke-width: 2; stroke-linecap: round;
+}
+.user-menu-avatar {
+  position: relative;
+  width: 30px; height: 30px; border-radius: 999px;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--brand-grad-deep);
+  color: #fff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+.user-menu-user-svg {
+  width: 17px; height: 17px; fill: none; stroke: currentColor;
+  stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+}
+.user-menu-dot {
+  position: absolute; right: -1px; bottom: -1px;
+  width: 9px; height: 9px; border-radius: 999px;
+  border: 1.5px solid #fff;
+}
+.user-menu-dot.is-active { background: #10b981; }
+.user-menu-dot.is-warn { background: #f59e0b; }
+.user-menu-dot.is-error { background: #e11d48; }
+
+.user-menu-dropdown {
+  position: absolute; right: 0; top: calc(100% + 0.55rem); z-index: 80;
+  width: min(300px, calc(100vw - 2rem));
+  padding: 0.45rem;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.98);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: var(--shadow-lg);
+  display: flex; flex-direction: column; gap: 0.15rem;
+  animation: modalScale 0.18s var(--ease-out-expo) both;
+  transform-origin: top right;
+}
+.user-menu-head {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 0.65rem;
+  padding: 0.55rem 0.65rem;
+}
+.user-menu-identity { min-width: 0; display: flex; flex-direction: column; gap: 0.12rem; }
+.user-menu-name {
+  font-size: 0.88rem; font-weight: 700; color: var(--ink);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.user-menu-sub {
+  font-size: 0.75rem; color: var(--ink-dim);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.user-menu-divider { height: 1px; background: var(--line); margin: 0.25rem 0.35rem; }
+.user-menu-item {
+  width: 100%; display: flex; align-items: center; gap: 0.6rem;
+  padding: 0.62rem 0.65rem; border: none; border-radius: 8px;
+  background: transparent; color: var(--ink-secondary);
+  font-family: var(--font-sans); font-size: 0.85rem; font-weight: 600;
+  text-align: left; cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.user-menu-item:hover,
+.user-menu-item:focus-visible { background: var(--bg-subtle); color: var(--ink); outline: none; }
+.user-menu-item-icon {
+  width: 16px; height: 16px; flex-shrink: 0;
+  fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+}
+.user-menu-item-danger { color: var(--danger-text); }
+.user-menu-item-danger:hover,
+.user-menu-item-danger:focus-visible { background: var(--danger-bg); color: var(--danger-text); }
+
+/* Slide-Over Drawer variant for My Account & Software Downloads */
+.account-drawer-panel { width: min(680px, 100%); gap: 1.1rem; }
+.account-drawer-body { display: flex; flex-direction: column; gap: 1rem; }
+.account-drawer-actions { justify-content: flex-start; }
+.account-drawer-close { flex-shrink: 0; }
+
 /* Modals (Clean Light Editorial Slide-Over & Auth Dialog) */
 .modal-backdrop {
   position: fixed; inset: 0; z-index: 120;
@@ -830,7 +927,7 @@ select:focus, input:focus { border-color: var(--accent); outline: none; box-shad
 
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
-  .modal-backdrop, .modal-panel, .pr-timer-bar, .accent-dot,
+  .modal-backdrop, .modal-panel, .pr-timer-bar, .accent-dot, .user-menu-dropdown,
   .hero-seq-1, .hero-seq-2, .hero-seq-3, .hero-seq-4, .hero-seq-5,
   .hero-demo-enter, .panel-swap, .thread-reveal, .price-swap,
   [class*="diff-stagger-"] { animation: none !important; opacity: 1 !important; transform: none !important; }

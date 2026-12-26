@@ -31,6 +31,7 @@ export default function CheckoutModal({
   defaultCycle,
   paymentsEnabled,
   onClose,
+  onOpenAccount,
   onSubscribed,
 }) {
   const orgIdInputRef = useRef(null);
@@ -634,9 +635,16 @@ export default function CheckoutModal({
               <pre className="terminal-body">{receipt.install_command}</pre>
             </div>
             <div className="modal-actions">
-              <a href="#account" className="btn btn-primary" onClick={onClose}>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => {
+                  onClose();
+                  if (onOpenAccount) onOpenAccount();
+                }}
+              >
                 {receipt.download_ready ? "Download Software Now" : "View Subscription Status"}
-              </a>
+              </button>
               <button type="button" className="btn btn-outline btn-sm" onClick={onClose}>
                 Done
               </button>

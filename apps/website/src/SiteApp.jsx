@@ -10,6 +10,7 @@ import HeroDemo from "./components/HeroDemo.jsx";
 import MetricsStrip from "./components/MetricsStrip.jsx";
 import PlatformSwitcher from "./components/PlatformSwitcher.jsx";
 import PricingSection from "./components/PricingSection.jsx";
+import UserAccountMenu from "./components/UserAccountMenu.jsx";
 import UserAuthModal from "./components/UserAuthModal.jsx";
 
 export default function SiteApp() {
@@ -27,6 +28,10 @@ export default function SiteApp() {
 
   const [user, setUser] = useState(null);
   const [entitlement, setEntitlement] = useState(null);
+  const [authChecked, setAuthChecked] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
+  const pendingAccountRef = useRef(false);
+  const accountTriggerRef = useRef(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalMode, setAuthModalMode] = useState("login");
   const [authReason, setAuthReason] = useState("");
@@ -86,6 +91,8 @@ export default function SiteApp() {
       }
     } catch {
       // stay signed out
+    } finally {
+      setAuthChecked(true);
     }
   }, []);
 
@@ -191,6 +198,37 @@ export default function SiteApp() {
     return () => obs.disconnect();
   }, [catalog, user]);
 
+  useEffect(() => {
+    const syncHash = () => {
+      if (window.location.hash !== "#account" || !authChecked) return;
+      if (user) {
+        setAccountOpen(true);
+      } else {
+        pendingAccountRef.current = true;
+        setAuthModalMode("login");
+        setAuthReason("Please sign in to access My Account & Software Downloads.");
+        setAuthModalOpen(true);
+      }
+    };
+    syncHash();
+    window.addEventListener("hashchange", syncHash);
+    return () => window.removeEventListener("hashchange", syncHash);
+  }, [authChecked, user]);
+  const openAccount = (triggerEl) => {
+    accountTriggerRef.current = triggerEl || document.activeElement;
+    setAccountOpen(true);
+  };
+
+  const closeAccount = () => {
+    setAccountOpen(false);
+    if (window.location.hash === "#account") {
+      window.history.replaceState({}, "", `${window.location.pathname}${window.location.search}`);
+    }
+    if (accountTriggerRef.current && typeof accountTriggerRef.current.focus === "function") {
+      accountTriggerRef.current.focus();
+    }
+  };
+
   // Require sign-in BEFORE initiating any subscription
   const requestSubscribe = (planId, triggerEl) => {
     lastTriggerRef.current = triggerEl || document.activeElement;
@@ -213,6 +251,11 @@ export default function SiteApp() {
       const next = pendingPlanId;
       setPendingPlanId(null);
       setCheckoutPlanId(next);
+      return;
+    }
+    if (pendingAccountRef.current) {
+      pendingAccountRef.current = false;
+      setAccountOpen(true);
     }
   };
 
@@ -221,7 +264,11 @@ export default function SiteApp() {
     setUserCsrfToken("");
     setUser(null);
     setEntitlement(null);
+    setAccountOpen(false);
     setCheckoutPlanId(null);
+    if (window.location.hash === "#account") {
+      window.history.replaceState({}, "", `${window.location.pathname}${window.location.search}`);
+    }
   };
 
   const closeCheckout = () => {
@@ -264,18 +311,15 @@ export default function SiteApp() {
                 {label}
               </a>
             ))}
-            {user ? <a href="#account">Downloads</a> : null}
           </nav>
           <div className="header-cta">
             {user ? (
-              <>
-                <a href="#account" className="btn btn-ghost btn-sm">
-                  {user.display_name}
-                </a>
-                <button type="button" className="btn btn-outline btn-sm" onClick={handleSignOut}>
-                  Sign Out
-                </button>
-              </>
+              <UserAccountMenu
+                user={user}
+                entitlement={entitlement}
+                onOpenAccount={openAccount}
+                onSignOut={handleSignOut}
+              />
             ) : (
               <>
                 <button
@@ -331,7 +375,15 @@ export default function SiteApp() {
                   >
                     {entitlement.subscription_ended ? "Subscribe Again" : "Subscribe Now"}
                   </button>
-                ) : null}
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    onClick={(e) => openAccount(e.currentTarget)}
+                  >
+                    Manage Plan
+                  </button>
+                )}
               </div>
             </div>
           </div>
@@ -372,16 +424,6 @@ export default function SiteApp() {
         </section>
 
         <MetricsStrip />
-
-        <AccountDownloadsPanel
-          user={user}
-          entitlement={entitlement}
-          device={device}
-          onRefresh={refreshAccount}
-          onChoosePlan={() => {
-            document.getElementById("pricing")?.scrollIntoView({ behavior: "smooth" });
-          }}
-        />
 
         <FeaturesSection />
 
@@ -541,6 +583,18 @@ export default function SiteApp() {
         </div>
       </footer>
 
+      <AccountDownloadsPanel
+        open={accountOpen}
+        user={user}
+        entitlement={entitlement}
+        device={device}
+        onRefresh={refreshAccount}
+        onClose={closeAccount}
+        onChoosePlan={() => {
+          document.getElementById("pricing")?.scrollIntoView({ behavior: "smooth" });
+        }}
+      />
+
       <UserAuthModal
         open={authModalOpen}
         initialMode={authModalMode}
@@ -550,6 +604,7 @@ export default function SiteApp() {
           setAuthModalOpen(false);
           setAuthError("");
           setPendingPlanId(null);
+          pendingAccountRef.current = false;
         }}
         onAuthenticated={handleAuthenticated}
       />
@@ -566,6 +621,7 @@ export default function SiteApp() {
         defaultCycle={activeCycle}
         paymentsEnabled={Boolean(catalog?.payments_enabled)}
         onClose={closeCheckout}
+        onOpenAccount={() => openAccount(lastTriggerRef.current)}
         onSubscribed={() => {
           refreshAccount();
         }}
