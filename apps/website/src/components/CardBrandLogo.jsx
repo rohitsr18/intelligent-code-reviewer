@@ -151,63 +151,25 @@ export function CardBrandLogo({ id, label, className = "card-logo-svg", size = "
 
   if (key === "rupay") {
     return (
-      <svg
-        className={`${className} card-logo-${size}`}
-        viewBox="0 0 60 38"
-        width={w}
-        height={h}
-        role="img"
-        aria-label={title}
-      >
-        <title>{title}</title>
-        <rect x="0.75" y="0.75" width="58.5" height="36.5" rx="5" fill="#FFFFFF" stroke="#D1D5DB" strokeWidth="1.5" />
-        <text
-          x="25.5"
-          y="23"
-          textAnchor="middle"
-          fontFamily="Arial, Helvetica, sans-serif"
-          fontWeight="900"
-          fontStyle="italic"
-          fontSize="11.2"
-          letterSpacing="-0.3"
-        >
-          <tspan fill="#1A3C8B">Ru</tspan>
-          <tspan fill="#E46B22">Pay</tspan>
-        </text>
-        <polygon points="43.5,14 47.2,19 43.5,24 45.8,24 49.5,19 45.8,14" fill="#E46B22" />
-        <polygon points="47.5,14 51.2,19 47.5,24 49.8,24 53.5,19 49.8,14" fill="#097939" />
-      </svg>
+      <span className={`card-logo-badge card-logo-${size}`} title={title}>
+        <img
+          src="/static/website/payment/rupay.svg"
+          alt={title}
+          className="card-official-img"
+        />
+      </span>
     );
   }
 
   if (key === "upi") {
     return (
-      <svg
-        className={`${className} card-logo-${size}`}
-        viewBox="0 0 60 38"
-        width={w}
-        height={h}
-        role="img"
-        aria-label={title}
-      >
-        <title>{title}</title>
-        <rect x="0.75" y="0.75" width="58.5" height="36.5" rx="5" fill="#FFFFFF" stroke="#D1D5DB" strokeWidth="1.5" />
-        <text
-          x="23.5"
-          y="23.5"
-          textAnchor="middle"
-          fill="#2E3192"
-          fontFamily="Arial, Helvetica, sans-serif"
-          fontWeight="900"
-          fontStyle="italic"
-          fontSize="14.5"
-          letterSpacing="-0.2"
-        >
-          UPI
-        </text>
-        <polygon points="39.5,12 44.7,19 39.5,26 42.7,26 47.9,19 42.7,12" fill="#ED752E" />
-        <polygon points="44.5,12 49.7,19 44.5,26 47.7,26 52.9,19 47.7,12" fill="#097939" />
-      </svg>
+      <span className={`card-logo-badge card-logo-${size}`} title={title}>
+        <img
+          src="/static/website/payment/upi.svg"
+          alt={title}
+          className="card-official-img"
+        />
+      </span>
     );
   }
 
