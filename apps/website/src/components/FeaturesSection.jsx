@@ -158,7 +158,7 @@ const FEATURES = [
     tag: "Governance",
     title: "Flat Plans",
     tagline: "One license. Isolated microservices.",
-    summary: "Simple Individual and Business plans with zero per-review fees.",
+    summary: "Flat Individual and Business plans with no per-review fees from codeClap.",
     points: [
       "Business: $160 · 10 users (incl. admin)",
       "macOS, Windows & CI included",
