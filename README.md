@@ -173,6 +173,8 @@ Python, JavaScript, TypeScript, Go, Rust, Java, C++, C, C#, Kotlin, Swift, PHP, 
 | `POST` | `/api/v1/public/quote` | Calculate authoritative server-side plan, geo price floor, annual discount, currency, and checkout-country tax quote for `/site`. |
 | `POST` | `/api/v1/public/auth/register` | Create a customer account (email or phone, PBKDF2-SHA256) and start an isolated `cs_user_session` cookie. |
 | `POST` | `/api/v1/public/auth/login` | Sign in to customer account via email or phone number with lockout protection. |
+| `POST` | `/api/v1/public/auth/device-token` | Issue a short-lived Bearer token for downloaded macOS/Windows/CLI CodeClap launchers (rate-limited, lockout-protected). |
+| `POST` | `/api/v1/public/auth/change-password` | Change (or initially set for OAuth-only accounts) the signed-in customer password, revoking other active sessions and rotating the current session/CSRF tokens. |
 | `GET` | `/api/v1/public/auth/providers` | List customer OAuth providers (`github`, `google`, `apple`) and server configuration status (no secrets). |
 | `GET` | `/api/v1/public/auth/oauth/{provider}/start` | Initiate PKCE (`S256`) + `nonce` + single-use `state` OAuth flow bound to `mode=login` or `mode=signup` (fail-closed if unconfigured). |
 | `GET` | `/api/v1/public/auth/oauth/{provider}/callback` | Complete GitHub / Google OAuth callback; `login` requires an existing account, `signup` creates one with verified email. |

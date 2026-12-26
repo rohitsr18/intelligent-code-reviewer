@@ -742,7 +742,15 @@ body {
 }
 .status-active { background: var(--ok-bg); border-color: var(--ok-border); color: var(--ok-text); }
 .status-trialing, .status-pending { background: var(--warn-bg); border-color: var(--warn-border); color: var(--warn-text); }
-.status-past_due, .status-canceled, .status-failed { background: var(--danger-bg); border-color: var(--danger-border); color: var(--danger-text); }
+.status-past_due, .status-canceled, .status-failed, .status-expired { background: var(--danger-bg); border-color: var(--danger-border); color: var(--danger-text); }
+.account-security-box {
+  padding: 1.05rem 1.15rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: var(--bg);
+  display: flex; flex-direction: column; gap: 0.85rem;
+}
+.sub-top-banner-wrap { padding-top: 1rem; }
 
 /* Modals (Clean Light Editorial Slide-Over & Auth Dialog) */
 .modal-backdrop {

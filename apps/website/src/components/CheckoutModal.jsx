@@ -34,6 +34,8 @@ export default function CheckoutModal({
   onSubscribed,
 }) {
   const orgIdInputRef = useRef(null);
+  const emailInputRef = useRef(null);
+  const isBusiness = plan?.id === "business";
   const [orgId, setOrgId] = useState("");
   const [orgName, setOrgName] = useState("");
   const [email, setEmail] = useState(user?.email || "");
@@ -87,7 +89,7 @@ export default function CheckoutModal({
     setError("");
     setReceipt(null);
     setIdemKey(makeIdemKey());
-    setTimeout(() => orgIdInputRef.current?.focus(), 0);
+    setTimeout(() => (plan.id === "business" ? orgIdInputRef.current : emailInputRef.current)?.focus(), 0);
   }, [open, plan, user, defaultCountry, defaultCycle]);
 
   useEffect(() => {
@@ -162,8 +164,8 @@ export default function CheckoutModal({
           "Idempotency-Key": idemKey,
         },
         body: JSON.stringify({
-          org_id: orgId.trim(),
-          org_name: orgName.trim(),
+          org_id: isBusiness ? orgId.trim() : null,
+          org_name: isBusiness ? orgName.trim() : null,
           contact_email: email.trim(),
           plan_tier: plan.id,
           country_code: country,
@@ -234,44 +236,47 @@ export default function CheckoutModal({
 
         {!receipt ? (
           <form className="checkout-form" onSubmit={handleSubmit}>
-            <div className="form-row-2">
-              <div className="field">
-                <label htmlFor="co-org-id">Organization ID</label>
-                <input
-                  ref={orgIdInputRef}
-                  id="co-org-id"
-                  type="text"
-                  required
-                  maxLength={64}
-                  pattern="[A-Za-z0-9][A-Za-z0-9._-]*"
-                  placeholder="acme-dev"
-                  value={orgId}
-                  onChange={(e) => setOrgId(e.target.value)}
-                />
+            {isBusiness ? (
+              <div className="form-row-2">
+                <div className="field">
+                  <label htmlFor="co-org-id">Organization ID</label>
+                  <input
+                    ref={orgIdInputRef}
+                    id="co-org-id"
+                    type="text"
+                    required
+                    maxLength={64}
+                    pattern="[A-Za-z0-9][A-Za-z0-9._-]*"
+                    placeholder="acme-dev"
+                    value={orgId}
+                    onChange={(e) => setOrgId(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="co-org-name">Organization Name</label>
+                  <input
+                    id="co-org-name"
+                    type="text"
+                    required
+                    maxLength={120}
+                    placeholder="Acme Engineering"
+                    value={orgName}
+                    onChange={(e) => setOrgName(e.target.value)}
+                  />
+                </div>
               </div>
-              <div className="field">
-                <label htmlFor="co-org-name">Organization Name</label>
-                <input
-                  id="co-org-name"
-                  type="text"
-                  required
-                  maxLength={120}
-                  placeholder="Acme Engineering"
-                  value={orgName}
-                  onChange={(e) => setOrgName(e.target.value)}
-                />
-              </div>
-            </div>
+            ) : null}
 
             <div className="form-row-2">
               <div className="field">
                 <label htmlFor="co-email">Billing Email</label>
                 <input
+                  ref={emailInputRef}
                   id="co-email"
                   type="email"
                   required
                   maxLength={160}
-                  placeholder="billing@company.com"
+                  placeholder={isBusiness ? "billing@company.com" : "you@example.com"}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                 />
@@ -520,7 +525,10 @@ export default function CheckoutModal({
                 onChange={(e) => setTerms(e.target.checked)}
               />
               <span>
-                I agree to the terms &amp; privacy notice. Zero raw card numbers are collected here.
+                I agree to the terms &amp; privacy notice. Payments for charged billing periods are
+                non-refundable (except where required by applicable law); after cancellation, access
+                continues until the end of the current paid period. Zero raw card numbers are
+                collected here.
               </span>
             </label>
 

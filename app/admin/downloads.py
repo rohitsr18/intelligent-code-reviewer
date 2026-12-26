@@ -3,6 +3,8 @@
 Honest packaging note: produces self-contained launcher scripts + license/manifest metadata
 without fabricating unsigned native `.dmg` or `.msi` binaries. For Apple Developer ID notarized
 `.dmg` and EV-signed `.msi`/`.exe` installers, wire your org's code-signing certs into CI.
+Every launcher enforces live server-side CodeClap sign-in and active subscription verification
+before starting services (fails closed if signed out, canceled past period end, or expired).
 """
 
 import hashlib
@@ -10,6 +12,99 @@ import io
 import json
 import zipfile
 from typing import Dict, Tuple
+
+_VERIFY_SUBSCRIPTION_PY = '''"""Fail-closed CodeClap sign-in and active subscription verifier for local launchers."""
+
+import getpass
+import json
+import os
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+
+
+def _base_url() -> str:
+    raw = os.environ.get("CODECLAP_SERVER_URL", "http://127.0.0.1:8080").strip().rstrip("/")
+    parsed = urllib.parse.urlparse(raw)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme != "https" and host not in ("127.0.0.1", "localhost"):
+        sys.stderr.write(
+            "ERROR: CODECLAP_SERVER_URL must use https:// outside localhost.\\n"
+        )
+        raise SystemExit(2)
+    return raw
+
+
+def _request_json(url: str, *, method: str = "GET", payload=None, token: str = ""):
+    headers = {"Accept": "application/json"}
+    data = None
+    if payload is not None:
+        data = json.dumps(payload).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def main() -> int:
+    base = _base_url()
+    token = os.environ.get("CODECLAP_ACCESS_TOKEN", "").strip()
+    if not token:
+        sys.stdout.write("Sign in with your subscribed CodeClap account to launch services.\\n")
+        identifier = input("Email or phone: ").strip()
+        password = getpass.getpass("Password: ")
+        if not identifier or not password:
+            sys.stderr.write(f"Sign-in required. Visit {base}/site to sign in or subscribe.\\n")
+            return 2
+        try:
+            res = _request_json(
+                f"{base}/api/v1/public/auth/device-token",
+                method="POST",
+                payload={"identifier": identifier, "password": password},
+            )
+        except urllib.error.HTTPError as exc:
+            sys.stderr.write(
+                f"Sign-in failed (HTTP {exc.code}). Visit {base}/site to sign in or subscribe.\\n"
+            )
+            return 2
+        except Exception as exc:
+            sys.stderr.write(f"Unable to reach CodeClap server ({exc}). Launch blocked.\\n")
+            return 2
+        token = str(res.get("access_token") or "").strip()
+        if not token:
+            sys.stderr.write("Server did not issue a valid session token. Launch blocked.\\n")
+            return 2
+
+    try:
+        ent = _request_json(f"{base}/api/v1/public/account/entitlement", token=token)
+    except urllib.error.HTTPError as exc:
+        sys.stderr.write(
+            f"Access denied (HTTP {exc.code}). Please sign in at {base}/site#signin\\n"
+        )
+        return 2
+    except Exception as exc:
+        sys.stderr.write(f"Subscription verification failed ({exc}). Launch blocked.\\n")
+        return 2
+
+    if not ent.get("has_active_subscription"):
+        msg = ent.get("notification_message") or (
+            "Your CodeClap subscription has ended or is inactive."
+        )
+        sys.stderr.write(f"{msg}\\nSubscribe again at: {base}/site#pricing\\n")
+        return 2
+
+    if ent.get("notification_message"):
+        sys.stdout.write(f"Notice: {ent['notification_message']}\\n")
+    sys.stdout.write("CodeClap account and active subscription verified.\\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+'''
 
 
 def build_platform_package(
@@ -34,9 +129,10 @@ def build_platform_package(
         "plan_tier": plan_tier,
         "subscription_ref": safe_sub,
         "packaging": "bootstrap_launcher_zip",
+        "requires_active_subscription": True,
         "note": (
             "Bootstrap launcher package containing OS-native scripts. "
-            "Requires Python 3.11+ and Git (optional Docker Desktop / OrbStack)."
+            "Requires Python 3.11+, Git, and an active signed-in CodeClap subscription."
         ),
     }
 
@@ -47,12 +143,15 @@ def build_platform_package(
         "IMPORTANT PACKAGING & SECURITY NOTICE\n"
         "-------------------------------------\n"
         "This ZIP contains clean, auditable launcher scripts (no unsigned binaries).\n"
-        "Prerequisites: Python 3.11+, Git.\n\n"
+        "Prerequisites: Python 3.11+, Git, and an active signed-in CodeClap subscription.\n"
+        "If your subscription ends, launching is blocked until you resubscribe.\n"
+        "Payments for charged billing periods are non-refundable (except where required by law).\n\n"
     )
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("manifest.json", json.dumps(manifest, indent=2))
+        zf.writestr("verify_subscription.py", _VERIFY_SUBSCRIPTION_PY)
         if plat == "macos":
             readme += (
                 "macOS Quickstart (Terminal):\n"
@@ -64,11 +163,13 @@ def build_platform_package(
                 "#!/usr/bin/env bash\n"
                 "set -euo pipefail\n"
                 'echo "CodeClap macOS Bootstrap (' + safe_sub + ')"\n'
+                "python3 verify_subscription.py\n"
                 "python3 -m venv .venv\n"
                 "source .venv/bin/activate\n"
                 "pip install -r requirements.txt\n"
+                "export SUBSCRIPTION_ENFORCEMENT_ENABLED=true\n"
                 "python scripts/pr_review_bot.py --tier1-only --dry-run-payload\n"
-                'echo "Ready! Start local server with: uvicorn app.main:app --host 127.0.0.1 --port 8080"\n'
+                'echo "Ready! Start server with: SUBSCRIPTION_ENFORCEMENT_ENABLED=true uvicorn app.main:app --host 127.0.0.1 --port 8080"\n'
             )
             zf.writestr("README.txt", readme)
             info = zipfile.ZipInfo("run-codeclap.sh")
@@ -83,11 +184,14 @@ def build_platform_package(
             ps_script = (
                 "$ErrorActionPreference = 'Stop'\n"
                 'Write-Host "CodeClap Windows Bootstrap (' + safe_sub + ')"\n'
+                "py -3.11 verify_subscription.py\n"
+                "if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }\n"
                 "py -3.11 -m venv .venv\n"
                 ".\\.venv\\Scripts\\Activate.ps1\n"
                 "pip install -r requirements.txt\n"
+                "$env:SUBSCRIPTION_ENFORCEMENT_ENABLED = 'true'\n"
                 "python scripts\\pr_review_bot.py --tier1-only --dry-run-payload\n"
-                'Write-Host "Ready! Start local server with: uvicorn app.main:app --host 127.0.0.1 --port 8080"\n'
+                "Write-Host \"Ready! Start server with: `$env:SUBSCRIPTION_ENFORCEMENT_ENABLED='true'; uvicorn app.main:app --host 127.0.0.1 --port 8080\"\n"
             )
             zf.writestr("README.txt", readme)
             zf.writestr("run-codeclap.ps1", ps_script)

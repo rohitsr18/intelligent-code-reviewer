@@ -1,7 +1,174 @@
 import { useCallback, useEffect, useState } from "react";
-import { apiRequest } from "../shared/api.js";
+import { apiRequest, setUserCsrfToken } from "../shared/api.js";
 import { fmtMoney } from "../shared/format.js";
 import { CardBrandLogo } from "./CardBrandLogo.jsx";
+import { PasswordField, scorePw } from "./UserAuthModal.jsx";
+
+function ChangePasswordCard({ user, onChanged }) {
+  const [open, setOpen] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [showCurrent, setShowCurrent] = useState(false);
+  const [showNew, setShowNew] = useState(false);
+  const [showConfirm, setShowConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [msg, setMsg] = useState("");
+
+  const hasPassword = Boolean(user?.has_password);
+  const strength = scorePw(newPassword);
+  const mismatch = confirmPassword.length > 0 && newPassword !== confirmPassword;
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setErr("");
+    setMsg("");
+    if (newPassword !== confirmPassword) {
+      setErr("New passwords do not match.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await apiRequest("/api/v1/public/auth/change-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          current_password: hasPassword ? currentPassword : null,
+          new_password: newPassword,
+          confirm_password: confirmPassword,
+        }),
+      });
+      if (!res.ok || !res.data) {
+        const detail = res.data?.detail;
+        setErr(
+          typeof detail === "string"
+            ? detail
+            : Array.isArray(detail) && detail[0]?.msg
+              ? detail[0].msg
+              : `Could not update password (HTTP ${res.status})`
+        );
+        return;
+      }
+      if (res.data.csrf_token) setUserCsrfToken(res.data.csrf_token);
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+      setShowCurrent(false);
+      setShowNew(false);
+      setShowConfirm(false);
+      setMsg(res.data.message || "Password updated successfully.");
+      if (onChanged) await onChanged(res.data.user);
+    } catch (e2) {
+      setErr(`Password update failed: ${e2.message || e2}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="account-security-box">
+      <div className="members-head">
+        <div>
+          <span className="section-kicker">Account Security</span>
+          <p className="muted">
+            {hasPassword
+              ? "Change your password anytime. Other active sessions are signed out automatically."
+              : "Set a password to sign in directly alongside your connected OAuth login."}
+          </p>
+        </div>
+        <button
+          type="button"
+          className="btn btn-outline btn-sm"
+          aria-expanded={open}
+          onClick={() => {
+            setOpen((v) => !v);
+            setErr("");
+            setMsg("");
+          }}
+        >
+          {open ? "Close" : hasPassword ? "Change Password" : "Set Password"}
+        </button>
+      </div>
+      {msg ? (
+        <div className="inline-alert inline-ok" role="status">
+          {msg}
+        </div>
+      ) : null}
+      {open ? (
+        <form className="checkout-form" onSubmit={handleSubmit}>
+          {err ? (
+            <div className="inline-alert inline-danger" role="alert">
+              {err}
+            </div>
+          ) : null}
+          {hasPassword ? (
+            <div className="field">
+              <label htmlFor="acct-cur-pw">Current Password</label>
+              <PasswordField
+                id="acct-cur-pw"
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                visible={showCurrent}
+                onToggleVisible={() => setShowCurrent((v) => !v)}
+                autoComplete="current-password"
+                placeholder="Enter current password"
+                toggleLabel="current password"
+              />
+            </div>
+          ) : null}
+          <div className="form-row-2">
+            <div className="field">
+              <label htmlFor="acct-new-pw">New Password</label>
+              <PasswordField
+                id="acct-new-pw"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                visible={showNew}
+                onToggleVisible={() => setShowNew((v) => !v)}
+                autoComplete="new-password"
+                minLength={12}
+                placeholder="Min 12 chars (A-Z, a-z, 0-9, symbol)"
+                toggleLabel="new password"
+              />
+              {newPassword ? (
+                <span className="pw-match-hint">
+                  Strength: {strength >= 5 ? "Strong" : strength >= 4 ? "Good" : "Weak"} ({strength}/5)
+                </span>
+              ) : null}
+            </div>
+            <div className="field">
+              <label htmlFor="acct-confirm-pw">Confirm New Password</label>
+              <PasswordField
+                id="acct-confirm-pw"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                visible={showConfirm}
+                onToggleVisible={() => setShowConfirm((v) => !v)}
+                autoComplete="new-password"
+                minLength={12}
+                placeholder="Re-enter new password"
+                ariaInvalid={mismatch}
+                toggleLabel="confirm new password"
+              />
+              {confirmPassword ? (
+                <span className={`pw-match-hint ${mismatch ? "pw-match-err" : "pw-match-ok"}`}>
+                  {mismatch ? "Passwords do not match" : "Passwords match"}
+                </span>
+              ) : null}
+            </div>
+          </div>
+          <div className="modal-actions">
+            <span className="fine-print left">Minimum 12 characters with upper, lower, digit, and symbol.</span>
+            <button type="submit" className="btn btn-primary btn-sm" disabled={busy || mismatch}>
+              {busy ? "Updating…" : hasPassword ? "Update Password" : "Save Password"}
+            </button>
+          </div>
+        </form>
+      ) : null}
+    </div>
+  );
+}
 
 function BusinessMembersManager({ subscription, onUpdated }) {
   const [members, setMembers] = useState([]);
@@ -200,6 +367,7 @@ export default function AccountDownloadsPanel({
 }) {
   const [downloading, setDownloading] = useState("");
   const [cancelingId, setCancelingId] = useState("");
+  const [confirmCancelId, setConfirmCancelId] = useState("");
   const [dlError, setDlError] = useState("");
   const [dlSha, setDlSha] = useState("");
 
@@ -216,10 +384,12 @@ export default function AccountDownloadsPanel({
         setDlError(res.data?.detail || `Cancel failed (HTTP ${res.status})`);
         return;
       }
+      setConfirmCancelId("");
       setDlSha(
-        res.data?.status === "canceled"
-          ? "Trial canceled — no automatic charge will occur."
-          : "Auto-renewal canceled at the end of the current period."
+        res.data?.message ||
+          (res.data?.status === "canceled"
+            ? "Subscription canceled — no automatic charge will occur."
+            : "Subscription canceled. Charged billing periods are non-refundable; access continues until the end of the current paid period.")
       );
       await onRefresh();
     } catch (err) {
@@ -330,6 +500,30 @@ export default function AccountDownloadsPanel({
             </div>
           ) : null}
 
+          {entitlement?.notification_message ? (
+            <div
+              className={`inline-alert ${
+                entitlement.notification_severity === "error"
+                  ? "inline-danger"
+                  : "inline-warn"
+              }`}
+              role="alert"
+            >
+              <div className="members-head">
+                <span>{entitlement.notification_message}</span>
+                {!hasActive ? (
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={onChoosePlan}
+                  >
+                    {entitlement.subscription_ended ? "Subscribe Again" : "View Plans"}
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+
           {hasActive ? (
             <div className="download-hero">
               <div>
@@ -339,8 +533,9 @@ export default function AccountDownloadsPanel({
                   {primaryOs === "windows" ? "Windows (x64 / ARM64)" : "macOS (Apple Silicon & Intel)"}
                 </h4>
                 <p className="muted">
-                  SHA-256 verified bootstrap launcher package (.zip). Notarized `.dmg` / EV-signed
-                  `.msi` installers require org code-signing certificates in CI.
+                  SHA-256 verified bootstrap launcher package (.zip) with live sign-in &amp;
+                  subscription verification built in. Notarized `.dmg` / EV-signed `.msi` installers
+                  require org code-signing certificates in CI.
                 </p>
               </div>
               <div className="download-btns">
@@ -370,12 +565,14 @@ export default function AccountDownloadsPanel({
                 ) : null}
               </div>
             </div>
-          ) : (
+          ) : !entitlement?.notification_message ? (
             <div className="inline-alert inline-warn">
               No active subscription yet. Choose Individual or Business below — both include a
               7-day free trial and unlock macOS &amp; Windows downloads immediately.
             </div>
-          )}
+          ) : null}
+
+          <ChangePasswordCard user={user} onChanged={onRefresh} />
 
           {subs.length ? (
             <div className="sub-list">
@@ -383,13 +580,21 @@ export default function AccountDownloadsPanel({
                 const isMember = s.access_role === "member";
                 const isBusinessAdmin = s.plan_tier === "business" && s.access_role === "admin";
                 const planLabel = s.plan_tier === "business" ? "Business" : "Individual";
+                const titleLabel =
+                  s.plan_tier === "business" ? `${s.org_name} (${planLabel})` : "Individual Plan";
+                const periodEndStr = s.current_period_end
+                  ? String(s.current_period_end).slice(0, 10)
+                  : "";
+                const canCancel =
+                  !isMember &&
+                  (s.status === "trialing" ||
+                    s.status === "past_due" ||
+                    (s.status === "active" && s.auto_renew && !s.cancel_at_period_end));
                 return (
                   <div key={s.subscription_id} className="sub-block">
                     <div className="sub-row">
                       <div>
-                        <strong>
-                          {s.org_name} ({planLabel})
-                        </strong>
+                        <strong>{titleLabel}</strong>
                         <div className="muted sub-meta-row">
                           {isMember ? (
                             <span>Team Member access · Managed by {s.org_name}</span>
@@ -410,6 +615,12 @@ export default function AccountDownloadsPanel({
                                   • Cancel before day 7 ({String(s.trial_ends_at).slice(0, 10)})
                                 </span>
                               ) : null}
+                              {s.status === "active" && s.cancel_at_period_end && periodEndStr ? (
+                                <span>• Canceled (no refund) · Access until {periodEndStr}</span>
+                              ) : null}
+                              {s.status === "expired" && periodEndStr ? (
+                                <span>• Ended on {periodEndStr}</span>
+                              ) : null}
                               {s.status === "past_due" && s.payment_attempts > 0 ? (
                                 <span>
                                   • Payment retry {s.payment_attempts}/{s.max_payment_attempts || 3}
@@ -427,33 +638,59 @@ export default function AccountDownloadsPanel({
                           <span className="badge-glow">Member Seat</span>
                         ) : null}
                         <span className={`status-badge status-${s.status}`}>
-                          {s.status === "trialing" ? "7-day trial" : s.status}
+                          {s.status === "trialing"
+                            ? "7-day trial"
+                            : s.status === "active" && s.cancel_at_period_end
+                              ? "ending"
+                              : s.status}
                         </span>
                         {!isMember ? (
                           <strong>
                             {fmtMoney(s.total_with_tax_minor, s.currency, s.minor_unit_exponent)}
                           </strong>
                         ) : null}
-                        {!isMember &&
-                        (s.status === "trialing" ||
-                          s.status === "past_due" ||
-                          (s.status === "active" && s.auto_renew)) &&
-                        !s.cancel_at_period_end ? (
+                        {canCancel ? (
                           <button
                             type="button"
                             className="btn btn-outline btn-sm"
                             disabled={cancelingId === s.subscription_id}
-                            onClick={() => handleCancel(s.subscription_id)}
+                            onClick={() => setConfirmCancelId(s.subscription_id)}
                           >
-                            {cancelingId === s.subscription_id
-                              ? "Canceling…"
-                              : s.status === "trialing"
-                                ? "Cancel Trial"
-                                : "Cancel Renewal"}
+                            {s.status === "trialing" ? "Cancel Trial" : "Cancel Subscription"}
                           </button>
                         ) : null}
                       </div>
                     </div>
+                    {confirmCancelId === s.subscription_id ? (
+                      <div className="inline-alert inline-warn" role="alertdialog" aria-label="Confirm cancellation">
+                        <div className="members-head">
+                          <span>
+                            {s.status === "trialing"
+                              ? "Cancel your 7-day free trial now? No automatic charge will occur."
+                              : `Cancel your ${planLabel} subscription? Payments for charged billing periods are non-refundable (except where required by applicable law). You will keep full access until ${periodEndStr || "the end of the current paid period"}.`}
+                          </span>
+                          <div className="header-cta">
+                            <button
+                              type="button"
+                              className="btn btn-outline btn-sm"
+                              onClick={() => setConfirmCancelId("")}
+                            >
+                              Keep Plan
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              disabled={cancelingId === s.subscription_id}
+                              onClick={() => handleCancel(s.subscription_id)}
+                            >
+                              {cancelingId === s.subscription_id
+                                ? "Canceling…"
+                                : "Confirm Cancel"}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ) : null}
                     {isBusinessAdmin ? (
                       <BusinessMembersManager subscription={s} onUpdated={onRefresh} />
                     ) : null}

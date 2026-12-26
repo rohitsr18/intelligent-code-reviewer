@@ -161,12 +161,22 @@ def create_app(*, store: Optional[AdminOperationsStore] = None) -> FastAPI:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Missing required X-Customer-User-Id header.",
             )
+        effective_org_id = (
+            (req.org_id or f"ind-{safe_owner}")
+            if req.plan_tier == "individual"
+            else (req.org_id or "")
+        )
+        effective_org_name = (
+            (req.org_name or "Individual Plan")
+            if req.plan_tier == "individual"
+            else (req.org_name or "")
+        )
         safe_idem: Optional[str] = None
         if idempotency_key:
             cand = idempotency_key.strip()
             if _IDEM_KEY_SAFE_RE.fullmatch(cand):
                 # Scope idempotency strictly to (owner_user_id, org_id, key) to prevent cross-user leaks
-                safe_idem = f"{safe_owner}:{req.org_id}:{cand}"
+                safe_idem = f"{safe_owner}:{effective_org_id}:{cand}"
                 with _idem_lock:
                     cached = _idem_results.get(safe_idem)
                     if cached is not None:
@@ -210,7 +220,7 @@ def create_app(*, store: Optional[AdminOperationsStore] = None) -> FastAPI:
                 actor_email=masked_email,
                 action="website_geo_mismatch_blocked",
                 target=(
-                    f"{req.org_id}:{req.plan_tier}:geo={geo.country_code}:"
+                    f"{effective_org_id}:{req.plan_tier}:geo={geo.country_code}:"
                     f"billing={quote['country_code']}:floor={quote['price_floor_applied']}"
                 ),
             )
@@ -255,8 +265,8 @@ def create_app(*, store: Optional[AdminOperationsStore] = None) -> FastAPI:
         )
         sub_rec = ops_store.create_subscription(
             SubscriptionCreateRequest(
-                org_id=req.org_id,
-                org_name=req.org_name,
+                org_id=effective_org_id,
+                org_name=effective_org_name,
                 plan_tier=req.plan_tier,
                 status=sub_status,
                 country_code=quote["country_code"],
@@ -286,7 +296,7 @@ def create_app(*, store: Optional[AdminOperationsStore] = None) -> FastAPI:
         pay_rec, _ = ops_store.record_payment(
             PaymentCreateRequest(
                 subscription_id=sub_rec.subscription_id,
-                org_id=req.org_id,
+                org_id=effective_org_id,
                 country_code=quote["country_code"],
                 amount_cents=quote["subtotal_minor"],
                 currency=quote["currency"],
@@ -304,7 +314,7 @@ def create_app(*, store: Optional[AdminOperationsStore] = None) -> FastAPI:
             actor_email=masked_email,
             action="website_subscription_requested",
             target=(
-                f"{sub_rec.subscription_id}:{req.org_id}:{req.plan_tier}:{req.platform}:"
+                f"{sub_rec.subscription_id}:{effective_org_id}:{req.plan_tier}:{req.platform}:"
                 f"{quote['billing_cycle']}:{quote['country_code']}:{quote['currency']}:"
                 f"{quote['total_minor']}:trial={eff_trial_days}d:card={req.card_brand}:"
                 f"geo={quote['detected_country_code']}:"
@@ -419,7 +429,9 @@ def create_app(*, store: Optional[AdminOperationsStore] = None) -> FastAPI:
         member_email: Optional[str] = Query(default=None, max_length=160),
     ) -> List[SubscriptionRecord]:
         if member_email is not None:
+            ops_store.expire_ended_subscriptions()
             return ops_store.list_member_subscriptions(member_email)
+        ops_store.expire_ended_subscriptions()
         items = ops_store.list_subscriptions(status=status_filter)
         if owner_user_id is not None:
             return [s for s in items if s.owner_user_id == owner_user_id]

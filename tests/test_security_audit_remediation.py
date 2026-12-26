@@ -239,10 +239,28 @@ async def test_billing_idempotency_is_owner_scoped_and_review_gate_ignores_spoof
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://localhost:8080"
         ) as client:
-            r_rev = await client.post(
+            # Spoofed mock header without customer session is rejected fail-closed (401).
+            r_spoof = await client.post(
                 "/api/v1/review/submit",
                 json={"code": "def f(): return 1\n", "language": "python"},
                 headers={"x-mock-user-id": "victim-user-99", "x-mock-user-email": "v@example.com"},
+            )
+            assert r_spoof.status_code == 401
+            # Real signed-in user without ownership still hits 402 despite matching org_id.
+            reg_v = await client.post(
+                "/api/v1/public/auth/register",
+                json={
+                    "display_name": "Victim",
+                    "email": "victim99@example.com",
+                    "password": "Victim!Password123",
+                    "accepted_terms": True,
+                },
+            )
+            assert reg_v.status_code == 201
+            r_rev = await client.post(
+                "/api/v1/review/submit",
+                json={"code": "def f(): return 1\n", "language": "python"},
+                headers={"X-User-CSRF": reg_v.json()["csrf_token"]},
             )
             assert r_rev.status_code == 402
     finally:

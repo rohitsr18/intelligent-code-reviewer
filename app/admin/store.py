@@ -65,10 +65,19 @@ class AdminOperationsStore:
             if req.plan_tier == "business"
             else 0
         )
+        raw_org_id = (req.org_id or "").strip()
+        raw_org_name = (req.org_name or "").strip()
+        if req.plan_tier == "individual":
+            owner_suffix = (req.owner_user_id or uuid.uuid4().hex[:8]).replace(" ", "-")[:48]
+            effective_org_id = raw_org_id or f"ind-{owner_suffix}"
+            effective_org_name = raw_org_name or "Individual Plan"
+        else:
+            effective_org_id = raw_org_id
+            effective_org_name = raw_org_name
         rec = SubscriptionRecord(
             subscription_id=sub_id,
-            org_id=req.org_id,
-            org_name=san.sanitize_metadata(req.org_name) or req.org_name,
+            org_id=effective_org_id,
+            org_name=san.sanitize_metadata(effective_org_name) or effective_org_name,
             plan_tier=req.plan_tier,
             status=req.status,
             country_code=tax["country_code"],
@@ -138,15 +147,66 @@ class AdminOperationsStore:
         with self._lock:
             return self._subscriptions.get(subscription_id)
 
+    def expire_ended_subscriptions(self, *, now: Optional[datetime] = None) -> int:
+        """Marks canceled/non-renewing subscriptions whose paid period has ended as EXPIRED."""
+        eval_now = now or datetime.now(timezone.utc)
+        if eval_now.tzinfo is None:
+            eval_now = eval_now.replace(tzinfo=timezone.utc)
+        expired_ids: List[str] = []
+        with self._lock:
+            for sub_id, sub in list(self._subscriptions.items()):
+                if sub.status == SubscriptionStatus.ACTIVE and sub.current_period_end is not None:
+                    end_dt = sub.current_period_end
+                    if end_dt.tzinfo is None:
+                        end_dt = end_dt.replace(tzinfo=timezone.utc)
+                    if end_dt <= eval_now and (sub.cancel_at_period_end or not sub.auto_renew):
+                        self._subscriptions[sub_id] = sub.model_copy(
+                            update={
+                                "status": SubscriptionStatus.EXPIRED,
+                                "next_charge_at": None,
+                                "updated_at": eval_now,
+                            }
+                        )
+                        expired_ids.append(sub_id)
+                elif sub.status == SubscriptionStatus.TRIALING and sub.trial_ends_at is not None:
+                    end_dt = sub.trial_ends_at
+                    if end_dt.tzinfo is None:
+                        end_dt = end_dt.replace(tzinfo=timezone.utc)
+                    if end_dt <= eval_now and (sub.cancel_at_period_end or not sub.auto_renew):
+                        self._subscriptions[sub_id] = sub.model_copy(
+                            update={
+                                "status": SubscriptionStatus.EXPIRED,
+                                "next_charge_at": None,
+                                "updated_at": eval_now,
+                            }
+                        )
+                        expired_ids.append(sub_id)
+        for sub_id in expired_ids:
+            self.record_audit(
+                actor_user_id="system-billing",
+                actor_email="billing@system",
+                action="subscription_period_ended_expired",
+                target=sub_id,
+            )
+        return len(expired_ids)
+
     def cancel_subscription(
         self, subscription_id: str, *, owner_user_id: str
     ) -> Optional[SubscriptionRecord]:
-        """Owner-scoped cancellation: stops trial/past-due immediately before next charge or ends renewal."""
+        """Owner-scoped cancellation with strict non-refundable period-end access rules.
+
+        - TRIALING / PAST_DUE: cancels immediately so no future charge/retry runs.
+        - ACTIVE (already charged): disables auto-renewal (NO refund for charged periods);
+          status remains ACTIVE and full access continues until `current_period_end`.
+        """
         now = datetime.now(timezone.utc)
+        self.expire_ended_subscriptions(now=now)
         with self._lock:
             existing = self._subscriptions.get(subscription_id)
             if existing is None or existing.owner_user_id != owner_user_id:
                 return None
+            if existing.status in (SubscriptionStatus.CANCELED, SubscriptionStatus.EXPIRED):
+                return existing
             if existing.status in (SubscriptionStatus.TRIALING, SubscriptionStatus.PAST_DUE):
                 updated = existing.model_copy(
                     update={
@@ -154,7 +214,7 @@ class AdminOperationsStore:
                         "auto_renew": False,
                         "next_charge_at": None,
                         "cancel_at_period_end": True,
-                        "canceled_at": now,
+                        "canceled_at": existing.canceled_at or now,
                         "cancellation_reason": "canceled_by_owner",
                         "updated_at": now,
                     }
@@ -165,7 +225,7 @@ class AdminOperationsStore:
                         "auto_renew": False,
                         "next_charge_at": None,
                         "cancel_at_period_end": True,
-                        "canceled_at": now,
+                        "canceled_at": existing.canceled_at or now,
                         "cancellation_reason": "canceled_by_owner",
                         "updated_at": now,
                     }
@@ -363,12 +423,21 @@ class AdminOperationsStore:
         return sorted(items, key=lambda s: s.updated_at, reverse=True)
 
     def _is_sub_active_or_trialing_unlocked(self, sub: SubscriptionRecord) -> bool:
+        now = datetime.now(timezone.utc)
         if sub.status == SubscriptionStatus.ACTIVE:
-            return True
+            if sub.current_period_end is None:
+                return True
+            end_dt = sub.current_period_end
+            if end_dt.tzinfo is None:
+                end_dt = end_dt.replace(tzinfo=timezone.utc)
+            return end_dt > now
         if sub.status == SubscriptionStatus.TRIALING and sub.trial_days > 0:
             if sub.trial_ends_at is None:
                 return True
-            return sub.trial_ends_at > datetime.now(timezone.utc)
+            end_dt = sub.trial_ends_at
+            if end_dt.tzinfo is None:
+                end_dt = end_dt.replace(tzinfo=timezone.utc)
+            return end_dt > now
         return False
 
     def list_subscription_members(
