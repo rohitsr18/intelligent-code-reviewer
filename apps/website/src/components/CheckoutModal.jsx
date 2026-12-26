@@ -554,6 +554,32 @@ export default function CheckoutModal({
                   : [["License", "1 user (Individual)"]]),
                 ["Card Network", `${receipt.card_brand_label || receipt.card_brand}${receipt.card_last4 ? ` •••• ${receipt.card_last4}` : ""}`],
                 [
+                  "Subtotal (Pre-Tax)",
+                  fmtMoney(
+                    receipt.subtotal_minor ?? 0,
+                    receipt.currency,
+                    receipt.minor_unit_exponent
+                  ),
+                ],
+                [
+                  receipt.reverse_charge_applied
+                    ? `${receipt.tax_name || "Tax"} (0% B2B Reverse Charge)`
+                    : `${receipt.tax_name || "Tax"} (${receipt.tax_rate_pct ?? 0}%)`,
+                  fmtMoney(
+                    receipt.tax_amount_minor ?? 0,
+                    receipt.currency,
+                    receipt.minor_unit_exponent
+                  ),
+                ],
+                [
+                  "Final Total (incl. Tax)",
+                  fmtMoney(
+                    receipt.total_minor,
+                    receipt.currency,
+                    receipt.minor_unit_exponent
+                  ),
+                ],
+                [
                   "Due Today",
                   fmtMoney(
                     receipt.due_today_minor ?? 0,

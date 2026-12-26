@@ -460,7 +460,7 @@ export default function SiteApp() {
             >
               {(catalog?.countries || []).map((c) => (
                 <option key={c.country_code} value={c.country_code}>
-                  {c.country_name} — {c.currency} ({c.tax_name} {c.tax_rate_pct}%)
+                  {c.country_name} — {c.currency}
                 </option>
               ))}
             </select>
