@@ -14,8 +14,10 @@ import re
 import threading
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, status
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field, field_validator
 
 from app.admin.alerts import AlertEngine, get_alert_engine
@@ -35,6 +37,18 @@ from app.admin.models import (
     SubscriptionRecord,
     SubscriptionStatus,
     _reject_raw_pan,
+)
+from app.admin.oauth import (
+    OAUTH_BIND_COOKIE,
+    OAUTH_FLOW_TTL_SECONDS,
+    OAUTH_PROVIDERS,
+    OAuthError,
+    OAuthFlowStore,
+    build_authorization_url,
+    exchange_code_for_identity,
+    get_oauth_flow_store,
+    is_provider_configured,
+    list_provider_status,
 )
 from app.admin.store import AdminOperationsStore, get_admin_store
 from app.admin.tax import normalize_country_code, validate_tax_id
@@ -390,6 +404,187 @@ async def customer_login(
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
     _set_user_cookie(response, raw_token)
     return {"user": user.model_dump(mode="json"), "csrf_token": csrf_token}
+
+
+@router.get("/auth/providers", dependencies=[Depends(check_public_rate_limit)])
+async def customer_oauth_providers(response: Response) -> Dict[str, Any]:
+    _set_no_store(response)
+    return {"providers": list_provider_status(get_settings())}
+
+
+def _oauth_redirect_error(
+    *, error_code: str, provider: str = "", mode: str = "login"
+) -> RedirectResponse:
+    safe_mode = mode if mode in ("login", "signup") else "login"
+    safe_provider = provider if provider in OAUTH_PROVIDERS else ""
+    params: Dict[str, str] = {"auth_error": error_code, "auth_mode": safe_mode}
+    if safe_provider:
+        params["provider"] = safe_provider
+    resp = RedirectResponse(url=f"/site?{urlencode(params)}", status_code=status.HTTP_303_SEE_OTHER)
+    resp.headers["Cache-Control"] = "no-store"
+    resp.delete_cookie(key=OAUTH_BIND_COOKIE, path="/api/v1/public/auth/oauth")
+    return resp
+
+
+def _set_oauth_bind_cookie(response: Response, *, bind_token: str, provider: str) -> None:
+    cfg = get_settings()
+    if provider == "apple":
+        # Apple uses cross-site form_post; SameSite=None requires Secure.
+        response.set_cookie(
+            key=OAUTH_BIND_COOKIE,
+            value=bind_token,
+            max_age=OAUTH_FLOW_TTL_SECONDS,
+            httponly=True,
+            samesite="none",
+            secure=True,
+            path="/api/v1/public/auth/oauth",
+        )
+    else:
+        response.set_cookie(
+            key=OAUTH_BIND_COOKIE,
+            value=bind_token,
+            max_age=OAUTH_FLOW_TTL_SECONDS,
+            httponly=True,
+            samesite="lax",
+            secure=cfg.is_production,
+            path="/api/v1/public/auth/oauth",
+        )
+
+
+def _complete_oauth_redirect(*, provider: str, raw_token: str) -> RedirectResponse:
+    resp = RedirectResponse(
+        url=f"/site?{urlencode({'auth_ok': provider})}", status_code=status.HTTP_303_SEE_OTHER
+    )
+    resp.headers["Cache-Control"] = "no-store"
+    resp.delete_cookie(key=OAUTH_BIND_COOKIE, path="/api/v1/public/auth/oauth")
+    _set_user_cookie(resp, raw_token)
+    return resp
+
+
+async def _handle_oauth_callback(
+    *,
+    provider: str,
+    code: Optional[str],
+    state: Optional[str],
+    oauth_error: Optional[str],
+    request: Request,
+    auth_store: CustomerAuthStore,
+    flow_store: OAuthFlowStore,
+    apple_user_json: Optional[str] = None,
+) -> RedirectResponse:
+    settings = get_settings()
+    if not state:
+        return _oauth_redirect_error(error_code="invalid_state", provider=provider)
+    bind_cookie = request.cookies.get(OAUTH_BIND_COOKIE)
+    require_bind = provider != "apple" or settings.is_production or bool(bind_cookie)
+    try:
+        flow = flow_store.consume(
+            provider=provider,
+            state=state,
+            bind_cookie=bind_cookie,
+            require_bind_cookie=require_bind,
+        )
+    except OAuthError as exc:
+        return _oauth_redirect_error(error_code=exc.error_code, provider=provider)
+
+    if oauth_error:
+        return _oauth_redirect_error(error_code="oauth_denied", provider=provider, mode=flow.mode)
+    if not code:
+        return _oauth_redirect_error(error_code="oauth_failed", provider=provider, mode=flow.mode)
+    try:
+        identity = await exchange_code_for_identity(
+            provider,
+            code=code,
+            code_verifier=flow.pkce_verifier,
+            expected_nonce=flow.nonce,
+            settings=settings,
+            apple_user_json=apple_user_json,
+        )
+        raw_token, _csrf, _user = auth_store.oauth_authenticate(identity, mode=flow.mode)
+    except OAuthError as exc:
+        logger.warning("OAuth callback rejected provider=%s code=%s", provider, exc.error_code)
+        return _oauth_redirect_error(error_code=exc.error_code, provider=provider, mode=flow.mode)
+    except CustomerAuthError as exc:
+        err_code = exc.code or "oauth_failed"
+        logger.info("OAuth auth refused provider=%s mode=%s code=%s", provider, flow.mode, err_code)
+        return _oauth_redirect_error(error_code=err_code, provider=provider, mode=flow.mode)
+    return _complete_oauth_redirect(provider=provider, raw_token=raw_token)
+
+
+@router.get("/auth/oauth/{provider}/start", dependencies=[Depends(check_auth_rate_limit)])
+async def customer_oauth_start(
+    provider: str,
+    mode: str = Query(default="login", pattern=r"^(login|signup)$"),
+    flow_store: OAuthFlowStore = Depends(get_oauth_flow_store),
+) -> Response:
+    prov = provider.strip().lower()
+    if prov not in OAUTH_PROVIDERS:
+        raise HTTPException(status_code=404, detail="Unsupported OAuth provider.")
+    settings = get_settings()
+    if not is_provider_configured(prov, settings):
+        return _oauth_redirect_error(error_code="provider_not_configured", provider=prov, mode=mode)
+    try:
+        state, bind_token, challenge, nonce = flow_store.create(provider=prov, mode=mode)
+        auth_url = build_authorization_url(
+            prov,
+            state=state,
+            code_challenge=challenge,
+            nonce=nonce,
+            settings=settings,
+        )
+    except OAuthError as exc:
+        return _oauth_redirect_error(error_code=exc.error_code, provider=prov, mode=mode)
+    resp = RedirectResponse(url=auth_url, status_code=status.HTTP_302_FOUND)
+    resp.headers["Cache-Control"] = "no-store"
+    _set_oauth_bind_cookie(resp, bind_token=bind_token, provider=prov)
+    return resp
+
+
+@router.get("/auth/oauth/{provider}/callback", dependencies=[Depends(check_auth_rate_limit)])
+async def customer_oauth_callback_get(
+    provider: str,
+    request: Request,
+    code: Optional[str] = Query(default=None),
+    state: Optional[str] = Query(default=None),
+    error: Optional[str] = Query(default=None),
+    auth_store: CustomerAuthStore = Depends(get_customer_auth_store),
+    flow_store: OAuthFlowStore = Depends(get_oauth_flow_store),
+) -> RedirectResponse:
+    prov = provider.strip().lower()
+    if prov not in ("github", "google"):
+        return _oauth_redirect_error(error_code="oauth_failed", provider=prov)
+    return await _handle_oauth_callback(
+        provider=prov,
+        code=code,
+        state=state,
+        oauth_error=error,
+        request=request,
+        auth_store=auth_store,
+        flow_store=flow_store,
+    )
+
+
+@router.post("/auth/oauth/apple/callback", dependencies=[Depends(check_auth_rate_limit)])
+async def customer_oauth_callback_apple(
+    request: Request,
+    auth_store: CustomerAuthStore = Depends(get_customer_auth_store),
+    flow_store: OAuthFlowStore = Depends(get_oauth_flow_store),
+) -> RedirectResponse:
+    form = await request.form()
+    code_raw = form.get("code")
+    state_raw = form.get("state")
+    err_raw = form.get("error")
+    user_raw = form.get("user")
+    return await _handle_oauth_callback(
+        provider="apple",
+        code=code_raw if isinstance(code_raw, str) else None,
+        state=state_raw if isinstance(state_raw, str) else None,
+        oauth_error=err_raw if isinstance(err_raw, str) else None,
+        request=request,
+        auth_store=auth_store,
+        flow_store=flow_store,
+        apple_user_json=user_raw if isinstance(user_raw, str) else None,
+    )
 
 
 @router.post("/auth/logout", dependencies=[Depends(check_public_rate_limit)])

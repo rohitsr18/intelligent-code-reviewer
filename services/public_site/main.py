@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response, status
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from starlette.staticfiles import StaticFiles
 
 from app.admin.captcha import verify_captcha_if_required
@@ -18,6 +18,15 @@ from app.admin.geo import (
     INTERNAL_GEO_COUNTRY_HEADER,
     INTERNAL_GEO_SOURCE_HEADER,
     detect_geo_country,
+)
+from app.admin.oauth import (
+    OAUTH_PROVIDERS,
+    OAuthError,
+    OAuthFlowStore,
+    build_authorization_url,
+    get_oauth_flow_store,
+    is_provider_configured,
+    list_provider_status,
 )
 from app.admin.user_auth import (
     USER_SESSION_COOKIE,
@@ -34,6 +43,9 @@ from app.api.v1.public_site import (
     PublicQuoteRequest,
     PublicSubscribeRequest,
     _extract_bearer,
+    _handle_oauth_callback,
+    _oauth_redirect_error,
+    _set_oauth_bind_cookie,
     _set_user_cookie,
     require_customer_user,
 )
@@ -255,6 +267,95 @@ def create_app(*, registry: Optional[ServiceRegistry] = None) -> FastAPI:
             raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
         _set_user_cookie(response, tok)
         return {"user": user.model_dump(mode="json"), "csrf_token": csrf}
+
+    @site_app.get("/api/v1/public/auth/providers", dependencies=[Depends(check_public_rate_limit)])
+    async def oauth_providers(response: Response) -> Dict[str, Any]:
+        response.headers["Cache-Control"] = "no-store"
+        return {"providers": list_provider_status(get_settings())}
+
+    @site_app.get(
+        "/api/v1/public/auth/oauth/{provider}/start",
+        dependencies=[Depends(check_auth_rate_limit)],
+    )
+    async def oauth_start(
+        provider: str,
+        mode: str = Query(default="login", pattern=r"^(login|signup)$"),
+        flow_store: OAuthFlowStore = Depends(get_oauth_flow_store),
+    ) -> Response:
+        prov = provider.strip().lower()
+        if prov not in OAUTH_PROVIDERS:
+            raise HTTPException(status_code=404, detail="Unsupported OAuth provider.")
+        settings = get_settings()
+        if not is_provider_configured(prov, settings):
+            return _oauth_redirect_error(
+                error_code="provider_not_configured", provider=prov, mode=mode
+            )
+        try:
+            state, bind_token, challenge, nonce = flow_store.create(provider=prov, mode=mode)
+            auth_url = build_authorization_url(
+                prov,
+                state=state,
+                code_challenge=challenge,
+                nonce=nonce,
+                settings=settings,
+            )
+        except OAuthError as exc:
+            return _oauth_redirect_error(error_code=exc.error_code, provider=prov, mode=mode)
+        resp = RedirectResponse(url=auth_url, status_code=status.HTTP_302_FOUND)
+        resp.headers["Cache-Control"] = "no-store"
+        _set_oauth_bind_cookie(resp, bind_token=bind_token, provider=prov)
+        return resp
+
+    @site_app.get(
+        "/api/v1/public/auth/oauth/{provider}/callback",
+        dependencies=[Depends(check_auth_rate_limit)],
+    )
+    async def oauth_callback_get(
+        provider: str,
+        request: Request,
+        code: Optional[str] = Query(default=None),
+        state: Optional[str] = Query(default=None),
+        error: Optional[str] = Query(default=None),
+        auth_store: CustomerAuthStore = Depends(get_customer_auth_store),
+        flow_store: OAuthFlowStore = Depends(get_oauth_flow_store),
+    ) -> RedirectResponse:
+        prov = provider.strip().lower()
+        if prov not in ("github", "google"):
+            return _oauth_redirect_error(error_code="oauth_failed", provider=prov)
+        return await _handle_oauth_callback(
+            provider=prov,
+            code=code,
+            state=state,
+            oauth_error=error,
+            request=request,
+            auth_store=auth_store,
+            flow_store=flow_store,
+        )
+
+    @site_app.post(
+        "/api/v1/public/auth/oauth/apple/callback",
+        dependencies=[Depends(check_auth_rate_limit)],
+    )
+    async def oauth_callback_apple(
+        request: Request,
+        auth_store: CustomerAuthStore = Depends(get_customer_auth_store),
+        flow_store: OAuthFlowStore = Depends(get_oauth_flow_store),
+    ) -> RedirectResponse:
+        form = await request.form()
+        code_raw = form.get("code")
+        state_raw = form.get("state")
+        err_raw = form.get("error")
+        user_raw = form.get("user")
+        return await _handle_oauth_callback(
+            provider="apple",
+            code=code_raw if isinstance(code_raw, str) else None,
+            state=state_raw if isinstance(state_raw, str) else None,
+            oauth_error=err_raw if isinstance(err_raw, str) else None,
+            request=request,
+            auth_store=auth_store,
+            flow_store=flow_store,
+            apple_user_json=user_raw if isinstance(user_raw, str) else None,
+        )
 
     @site_app.post("/api/v1/public/auth/logout", dependencies=[Depends(check_public_rate_limit)])
     async def logout(

@@ -783,3 +783,31 @@ select:focus, input:focus { border-color: var(--accent); outline: none; box-shad
   padding: 0.2rem 0.58rem; border-radius: 4px; font-size: 0.7rem; font-weight: 700;
   border: 1px solid var(--line-strong); background: var(--bg-subtle); color: var(--ink-secondary);
 }
+
+/* Social OAuth Auth Buttons & Divider */
+.oauth-group { display: flex; flex-direction: column; gap: 0.55rem; margin-bottom: 0.85rem; }
+.oauth-btn {
+  display: flex; align-items: center; justify-content: center; gap: 0.6rem;
+  width: 100%; padding: 0.62rem 0.9rem; border-radius: var(--radius-sm);
+  border: 1px solid var(--line-strong); background: var(--bg); color: var(--ink);
+  font-size: 0.87rem; font-weight: 600; cursor: pointer;
+  transition: border-color 0.16s ease, background 0.16s ease, transform 0.12s ease;
+}
+.oauth-btn:hover:not(:disabled) {
+  border-color: var(--ink-muted); background: var(--bg-subtle); transform: translateY(-1px);
+}
+.oauth-btn:disabled { opacity: 0.58; cursor: not-allowed; }
+.oauth-icon { width: 18px; height: 18px; flex-shrink: 0; }
+.oauth-tag {
+  margin-left: auto; font-size: 0.66rem; padding: 0.12rem 0.42rem;
+  border-radius: 3px; border: 1px solid var(--line-strong); color: var(--ink-muted);
+}
+.oauth-note { font-size: 0.74rem; color: var(--ink-muted); margin: 0.15rem 0 0; line-height: 1.4; }
+.auth-divider {
+  display: flex; align-items: center; gap: 0.75rem; margin: 0.65rem 0 0.9rem;
+  font-size: 0.74rem; color: var(--ink-muted); text-transform: uppercase; letter-spacing: 0.04em;
+}
+.auth-divider::before, .auth-divider::after {
+  content: ""; flex: 1; height: 1px; background: var(--line);
+}
+.auth-methods-row { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.45rem; }

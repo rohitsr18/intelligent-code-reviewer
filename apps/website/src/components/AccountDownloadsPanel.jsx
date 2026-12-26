@@ -100,6 +100,21 @@ export default function AccountDownloadsPanel({
                 {[user.email, user.phone_masked].filter(Boolean).join(" • ")} —{" "}
                 {device.hint}
               </p>
+              {Array.isArray(user.auth_providers) && user.auth_providers.length > 0 ? (
+                <div className="auth-methods-row" aria-label="Linked sign-in methods">
+                  {user.auth_providers.map((m) => (
+                    <span key={m} className="card-brand-chip mono">
+                      {m === "google"
+                        ? "Google / Gmail"
+                        : m === "github"
+                        ? "GitHub"
+                        : m === "apple"
+                        ? "Apple"
+                        : "Password"}
+                    </span>
+                  ))}
+                </div>
+              ) : null}
             </div>
             <div className="header-cta">
               <button type="button" className="btn btn-outline btn-sm" onClick={onRefresh}>
