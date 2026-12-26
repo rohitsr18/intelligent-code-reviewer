@@ -412,7 +412,7 @@ export default function SiteApp() {
               <button
                 type="button"
                 className="btn btn-primary btn-lg"
-                onClick={() => requestSubscribe("team_flat")}
+                onClick={() => requestSubscribe("business")}
               >
                 Start 7-Day Free Trial
               </button>

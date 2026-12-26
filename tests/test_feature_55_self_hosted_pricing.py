@@ -14,11 +14,11 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_plan_info_reports_zero_metering_and_never_leaks_byok_keys(monkeypatch):
-    monkeypatch.setenv("DEPLOYMENT_TIER", "enterprise_vpc")
+    monkeypatch.setenv("DEPLOYMENT_TIER", "business")
     fake_oai = "sk-" + "test-secret-do-not-leak-9999"
     settings = get_settings().model_copy(update={"openai_api_key": SecretStr(fake_oai)})
     info = build_plan_info(settings)
-    assert info["active_tier"] == "enterprise_vpc"
+    assert info["active_tier"] == "business"
     assert info["metering"]["per_re_review_fee"] == 0
     assert info["metering"]["per_file_fee"] == 0
     assert info["data_residency"]["self_hosted_vpc_ready"] is True
@@ -52,4 +52,4 @@ def test_self_hosted_bundle_hardened():
     assert "no-new-privileges:true" in compose
     assert "IAP_AUDIENCE" in compose and "ANALYTICS_PSEUDONYM_KEY" in compose
     assert "ENABLE_MOCK_AUTH=true" not in env_ex
-    assert "enterprise_vpc" in doc
+    assert "business" in doc and "individual" in doc

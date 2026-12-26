@@ -21,7 +21,7 @@ services:
       - "127.0.0.1:8080:8080"
     environment:
       ENVIRONMENT: ${ENVIRONMENT:-production}
-      DEPLOYMENT_TIER: ${DEPLOYMENT_TIER:-enterprise_vpc}
+      DEPLOYMENT_TIER: ${DEPLOYMENT_TIER:-business}
       IAP_ENABLED: ${IAP_ENABLED:-true}
       IAP_AUDIENCE: ${IAP_AUDIENCE:?Set IAP_AUDIENCE from your corporate IAP / API gateway}
       ANALYTICS_PSEUDONYM_KEY: ${ANALYTICS_PSEUDONYM_KEY:?Set a 32-byte hex HMAC pepper}

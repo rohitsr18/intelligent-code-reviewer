@@ -1,7 +1,192 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { apiRequest } from "../shared/api.js";
 import { fmtMoney } from "../shared/format.js";
 import { CardBrandLogo } from "./CardBrandLogo.jsx";
+
+function BusinessMembersManager({ subscription, onUpdated }) {
+  const [members, setMembers] = useState([]);
+  const [maxUsers, setMaxUsers] = useState(subscription.max_member_users || 10);
+  const [loading, setLoading] = useState(false);
+  const [memberEmail, setMemberEmail] = useState("");
+  const [memberName, setMemberName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [removingId, setRemovingId] = useState("");
+  const [msg, setMsg] = useState("");
+  const [err, setErr] = useState("");
+
+  const subId = subscription.subscription_id;
+  const active = subscription.status === "active" || subscription.status === "trialing";
+  const isFull = members.length >= maxUsers;
+
+  const loadMembers = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await apiRequest(
+        `/api/v1/public/subscriptions/${encodeURIComponent(subId)}/members`
+      );
+      if (!res.ok || !res.data) {
+        setErr(res.data?.detail || `Unable to load team users (HTTP ${res.status})`);
+        return;
+      }
+      setMembers(Array.isArray(res.data.members) ? res.data.members : []);
+      if (Number.isInteger(res.data.max_member_users)) {
+        setMaxUsers(res.data.max_member_users);
+      }
+    } catch (e) {
+      setErr(`Unable to load team users: ${e.message || e}`);
+    } finally {
+      setLoading(false);
+    }
+  }, [subId]);
+
+  useEffect(() => {
+    loadMembers();
+  }, [loadMembers]);
+
+  const handleAdd = async (e) => {
+    e.preventDefault();
+    setErr("");
+    setMsg("");
+    setBusy(true);
+    try {
+      const res = await apiRequest(
+        `/api/v1/public/subscriptions/${encodeURIComponent(subId)}/members`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            email: memberEmail.trim(),
+            display_name: memberName.trim() || null,
+          }),
+        }
+      );
+      if (!res.ok || !res.data) {
+        setErr(res.data?.detail || `Could not add user (HTTP ${res.status})`);
+        return;
+      }
+      setMemberEmail("");
+      setMemberName("");
+      setMsg(`Added ${res.data.member.email} (${res.data.members_count}/${res.data.max_member_users} users).`);
+      await loadMembers();
+      if (onUpdated) await onUpdated();
+    } catch (e2) {
+      setErr(`Could not add user: ${e2.message || e2}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRemove = async (memberId, email) => {
+    setErr("");
+    setMsg("");
+    setRemovingId(memberId);
+    try {
+      const res = await apiRequest(
+        `/api/v1/public/subscriptions/${encodeURIComponent(subId)}/members/${encodeURIComponent(memberId)}`,
+        { method: "DELETE" }
+      );
+      if (!res.ok) {
+        setErr(res.data?.detail || `Could not remove user (HTTP ${res.status})`);
+        return;
+      }
+      setMsg(`Removed ${email} — download access revoked immediately.`);
+      await loadMembers();
+      if (onUpdated) await onUpdated();
+    } catch (e) {
+      setErr(`Could not remove user: ${e.message || e}`);
+    } finally {
+      setRemovingId("");
+    }
+  };
+
+  return (
+    <div className="members-panel">
+      <div className="members-head">
+        <div>
+          <span className="section-kicker">Business Admin · Team Access</span>
+          <p className="muted">
+            Add up to {maxUsers} users under this subscription. Added users inherit macOS &amp;
+            Windows downloads when signed in with their matching email.
+          </p>
+        </div>
+        <span className={`status-badge mono ${isFull ? "status-trialing" : "status-active"}`}>
+          {members.length} / {maxUsers} users
+        </span>
+      </div>
+
+      {err ? (
+        <div className="inline-alert inline-danger" role="alert">
+          {err}
+        </div>
+      ) : null}
+      {msg ? (
+        <div className="inline-alert inline-ok" role="status">
+          {msg}
+        </div>
+      ) : null}
+
+      {active ? (
+        <form className="members-form" onSubmit={handleAdd}>
+          <input
+            type="email"
+            required
+            maxLength={160}
+            aria-label="Team user email"
+            placeholder="teammate@company.com"
+            value={memberEmail}
+            disabled={busy || isFull}
+            onChange={(e) => setMemberEmail(e.target.value)}
+          />
+          <input
+            type="text"
+            maxLength={80}
+            aria-label="Team user name (optional)"
+            placeholder="Name (optional)"
+            value={memberName}
+            disabled={busy || isFull}
+            onChange={(e) => setMemberName(e.target.value)}
+          />
+          <button
+            type="submit"
+            className="btn btn-primary btn-sm"
+            disabled={busy || isFull}
+          >
+            {busy ? "Adding…" : isFull ? "Limit Reached" : "Add User"}
+          </button>
+        </form>
+      ) : (
+        <p className="fine-print left">
+          Reactivate this Business subscription to add or manage team users.
+        </p>
+      )}
+
+      {loading && !members.length ? (
+        <p className="muted">Loading team users…</p>
+      ) : members.length ? (
+        <ul className="members-list" aria-label="Added Business users">
+          {members.map((m) => (
+            <li key={m.member_id} className="member-row">
+              <div>
+                <strong>{m.display_name || m.email}</strong>
+                {m.display_name ? <span className="muted"> · {m.email}</span> : null}
+              </div>
+              <button
+                type="button"
+                className="btn-chip"
+                disabled={removingId === m.member_id}
+                onClick={() => handleRemove(m.member_id, m.email)}
+              >
+                {removingId === m.member_id ? "Removing…" : "Remove"}
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="fine-print left">No users added yet ({maxUsers} slots available).</p>
+      )}
+    </div>
+  );
+}
 
 export default function AccountDownloadsPanel({
   user,
@@ -184,59 +369,82 @@ export default function AccountDownloadsPanel({
             </div>
           ) : (
             <div className="inline-alert inline-warn">
-              No active subscription yet. Choose a plan below — paid invoice requests unlock
-              downloads automatically as soon as payment is confirmed.
+              No active subscription yet. Choose Individual or Business below — both include a
+              7-day free trial and unlock macOS &amp; Windows downloads immediately.
             </div>
           )}
 
           {subs.length ? (
             <div className="sub-list">
-              {subs.map((s) => (
-                <div key={s.subscription_id} className="sub-row">
-                  <div>
-                    <strong>
-                      {s.org_name} ({s.plan_tier})
-                    </strong>
-                    <div className="muted sub-meta-row">
-                      <span>
-                        {s.subscription_id} • {s.billing_cycle} • {s.country_code} / {s.currency}
-                      </span>
-                      {s.card_brand ? (
-                        <span className="sub-card-inline">
-                          <CardBrandLogo id={s.card_brand} size="sm" />
-                          {s.card_last4 ? <span>•••• {s.card_last4}</span> : null}
+              {subs.map((s) => {
+                const isMember = s.access_role === "member";
+                const isBusinessAdmin = s.plan_tier === "business" && s.access_role === "admin";
+                const planLabel = s.plan_tier === "business" ? "Business" : "Individual";
+                return (
+                  <div key={s.subscription_id} className="sub-block">
+                    <div className="sub-row">
+                      <div>
+                        <strong>
+                          {s.org_name} ({planLabel})
+                        </strong>
+                        <div className="muted sub-meta-row">
+                          {isMember ? (
+                            <span>Team Member access · Managed by {s.org_name}</span>
+                          ) : (
+                            <>
+                              <span>
+                                {s.subscription_id} • {s.billing_cycle} • {s.country_code} /{" "}
+                                {s.currency}
+                              </span>
+                              {s.card_brand ? (
+                                <span className="sub-card-inline">
+                                  <CardBrandLogo id={s.card_brand} size="sm" />
+                                  {s.card_last4 ? <span>•••• {s.card_last4}</span> : null}
+                                </span>
+                              ) : null}
+                              {s.status === "trialing" && s.trial_ends_at ? (
+                                <span>• Trial ends {String(s.trial_ends_at).slice(0, 10)}</span>
+                              ) : null}
+                            </>
+                          )}
+                        </div>
+                      </div>
+                      <div className="sub-row-right">
+                        {isMember ? (
+                          <span className="badge-glow">Member Seat</span>
+                        ) : null}
+                        <span className={`status-badge status-${s.status}`}>
+                          {s.status === "trialing" ? "7-day trial" : s.status}
                         </span>
-                      ) : null}
-                      {s.status === "trialing" && s.trial_ends_at ? (
-                        <span>• Trial ends {String(s.trial_ends_at).slice(0, 10)}</span>
-                      ) : null}
+                        {!isMember ? (
+                          <strong>
+                            {fmtMoney(s.total_with_tax_minor, s.currency, s.minor_unit_exponent)}
+                          </strong>
+                        ) : null}
+                        {!isMember &&
+                        (s.status === "trialing" || (s.status === "active" && s.auto_renew)) &&
+                        !s.cancel_at_period_end ? (
+                          <button
+                            type="button"
+                            className="btn btn-outline btn-sm"
+                            disabled={cancelingId === s.subscription_id}
+                            onClick={() => handleCancel(s.subscription_id)}
+                          >
+                            {cancelingId === s.subscription_id
+                              ? "Canceling…"
+                              : s.status === "trialing"
+                                ? "Cancel Trial"
+                                : "Cancel Renewal"}
+                          </button>
+                        ) : null}
+                      </div>
                     </div>
-                  </div>
-                  <div className="sub-row-right">
-                    <span className={`status-badge status-${s.status}`}>
-                      {s.status === "trialing" ? "7-day trial" : s.status}
-                    </span>
-                    <strong>
-                      {fmtMoney(s.total_with_tax_minor, s.currency, s.minor_unit_exponent)}
-                    </strong>
-                    {(s.status === "trialing" || (s.status === "active" && s.auto_renew)) &&
-                    !s.cancel_at_period_end ? (
-                      <button
-                        type="button"
-                        className="btn btn-outline btn-sm"
-                        disabled={cancelingId === s.subscription_id}
-                        onClick={() => handleCancel(s.subscription_id)}
-                      >
-                        {cancelingId === s.subscription_id
-                          ? "Canceling…"
-                          : s.status === "trialing"
-                            ? "Cancel Trial"
-                            : "Cancel Renewal"}
-                      </button>
+                    {isBusinessAdmin ? (
+                      <BusinessMembersManager subscription={s} onUpdated={onRefresh} />
                     ) : null}
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           ) : null}
         </div>

@@ -13,6 +13,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from app.admin.geo import GEO_DISCLAIMER
 from app.admin.tax import COUNTRY_TAX_PROFILES, calculate_tax, get_country_tax_profile
 from app.core.pricing import (
+    BUSINESS_INCLUDED_MEMBERS,
     CARD_BRAND_LABELS,
     PLAN_CATALOG,
     TRIAL_DAYS,
@@ -26,15 +27,26 @@ logger = logging.getLogger(__name__)
 # Leave empty for FX parity; configure via REGIONAL_PRICING_OVERRIDES_JSON in deployment.
 REGIONAL_PRICE_USD_CENTS: Dict[str, Dict[str, int]] = {}
 
-# Base monthly price per seat (in USD cents) — paid plans only; 7-day free trial included.
+# Base monthly price per subscription unit (in USD cents) — 7-day free trial included.
+# `individual`: 1 user only. `business`: 1 Business Admin + up to 10 added users per subscription.
 PLAN_BASE_PRICE_USD_CENTS: Dict[str, int] = {
-    "team_flat": 1900,  # $19.00 / seat / month baseline (minimum 1 seat)
-    "enterprise_vpc": 4900,  # $49.00 / seat / month baseline (minimum 5 seats)
+    "individual": 1900,  # $19.00 / month baseline (1 user)
+    "business": 4900,  # $49.00 / month baseline per subscription (admin + 10 users)
 }
 
 PLAN_MIN_SEATS: Dict[str, int] = {
-    "team_flat": 1,
-    "enterprise_vpc": 5,
+    "individual": 1,
+    "business": 1,
+}
+
+PLAN_MAX_SEATS: Dict[str, int] = {
+    "individual": 1,
+    "business": 1000,
+}
+
+PLAN_INCLUDED_MEMBERS: Dict[str, int] = {
+    "individual": 0,
+    "business": BUSINESS_INCLUDED_MEMBERS,
 }
 
 # Annual billing discount in basis points (1500 bps = 15% off 12-month subtotal)
@@ -334,7 +346,10 @@ def build_public_quote(
     det_profile = get_country_tax_profile(det_cc)
 
     min_seats = PLAN_MIN_SEATS[plan_tier]
-    safe_seats = max(min_seats, min(int(seats), 100_000))
+    max_seats = PLAN_MAX_SEATS[plan_tier]
+    safe_seats = max(min_seats, min(int(seats), max_seats))
+    included_per_sub = PLAN_INCLUDED_MEMBERS[plan_tier]
+    max_member_users = included_per_sub * safe_seats
     unit_monthly_minor, pricing_cc, price_floor_applied, geo_mismatch = (
         resolve_unit_price_with_geo_floor(
             plan_tier,
@@ -403,6 +418,9 @@ def build_public_quote(
         "billing_cycle": cycle,
         "seats": safe_seats,
         "min_seats": min_seats,
+        "max_seats": max_seats,
+        "included_members_per_sub": included_per_sub,
+        "max_member_users": max_member_users,
         "unit_monthly_minor": unit_monthly_minor,
         "trial_days": eff_trial_days,
         "trial_eligible": bool(trial_eligible),
@@ -488,6 +506,8 @@ def build_public_catalog(
                 "billing_model": meta["billing_model"],
                 "trial_days": TRIAL_DAYS,
                 "min_seats": PLAN_MIN_SEATS[tier_id],
+                "max_seats": PLAN_MAX_SEATS[tier_id],
+                "included_members_per_sub": PLAN_INCLUDED_MEMBERS[tier_id],
                 "unit_monthly_minor": unit_minor,
                 "pricing_country_code": plan_pricing_cc,
                 "price_floor_applied": floored,
@@ -498,7 +518,7 @@ def build_public_catalog(
                 "per_file_fee": meta["per_file_fee"],
                 "self_hosted_vpc": meta["self_hosted_vpc"],
                 "features": meta["features"],
-                "recommended": tier_id == "team_flat",
+                "recommended": tier_id == "business",
             }
         )
 

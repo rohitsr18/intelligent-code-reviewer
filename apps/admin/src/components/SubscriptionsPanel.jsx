@@ -14,9 +14,9 @@ export default function SubscriptionsPanel({
   const [orgName, setOrgName] = useState("");
   const [countryCode, setCountryCode] = useState(sellerCountry || "US");
   const [userPickedCountry, setUserPickedCountry] = useState(false);
-  const [planTier, setPlanTier] = useState("team_flat");
-  const [amountMajor, setAmountMajor] = useState("299.00");
-  const [seats, setSeats] = useState("10");
+  const [planTier, setPlanTier] = useState("individual");
+  const [amountMajor, setAmountMajor] = useState("19.00");
+  const [seats, setSeats] = useState("1");
   const [taxId, setTaxId] = useState("");
   const [taxOverride, setTaxOverride] = useState("");
   const [maskedPm, setMaskedPm] = useState("");
@@ -216,8 +216,8 @@ export default function SubscriptionsPanel({
             value={planTier}
             onChange={(e) => setPlanTier(e.target.value)}
           >
-            <option value="team_flat">Team Flat (7-day trial)</option>
-            <option value="enterprise_vpc">Enterprise VPC (7-day trial)</option>
+            <option value="individual">Individual (1 user · 7-day trial)</option>
+            <option value="business">Business (Admin + 10 users · 7-day trial)</option>
           </select>
         </div>
         <div className="field">
@@ -312,13 +312,14 @@ export default function SubscriptionsPanel({
               <th scope="col">Tax</th>
               <th scope="col">Total</th>
               <th scope="col">Seats</th>
+              <th scope="col">Users</th>
               <th scope="col">Action</th>
             </tr>
           </thead>
           <tbody>
             {!subscriptions.length ? (
               <tr>
-                <td colSpan={11} className="hint-text">
+                <td colSpan={12} className="hint-text">
                   No subscriptions yet.
                 </td>
               </tr>
@@ -328,6 +329,10 @@ export default function SubscriptionsPanel({
                 const taxLabel = s.reverse_charge_applied
                   ? `${s.tax_name} 0% (RC)`
                   : `${s.tax_name} ${s.tax_rate_pct}% (${fmtMoney(s.tax_amount_minor, s.currency, exp)})`;
+                const usersLabel =
+                  s.plan_tier === "business"
+                    ? `Admin + ${s.members_count || 0}/${s.max_member_users || 10 * (s.seats || 1)}`
+                    : "1";
                 return (
                   <tr key={s.subscription_id}>
                     <td>{s.subscription_id}</td>
@@ -346,6 +351,7 @@ export default function SubscriptionsPanel({
                       {fmtMoney(s.total_with_tax_minor ?? s.monthly_amount_cents, s.currency, exp)}
                     </td>
                     <td>{s.seats}</td>
+                    <td>{usersLabel}</td>
                     <td>
                       <div className="meta-chips">
                         {s.status !== "active" && s.status !== "canceled" ? (

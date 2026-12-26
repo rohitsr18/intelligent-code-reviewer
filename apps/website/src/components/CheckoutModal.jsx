@@ -297,16 +297,29 @@ export default function CheckoutModal({
                 </select>
               </div>
               <div className="field">
-                <label htmlFor="co-seats">Seats</label>
-                <input
-                  id="co-seats"
-                  type="number"
-                  min={plan.min_seats || 1}
-                  max={100000}
-                  required
-                  value={seats}
-                  onChange={(e) => setSeats(e.target.value)}
-                />
+                <label htmlFor="co-seats">
+                  {plan.id === "business"
+                    ? "Business Subscriptions (10 users each)"
+                    : "Users Included"}
+                </label>
+                {plan.id === "individual" ? (
+                  <input id="co-seats" type="number" min={1} max={1} readOnly value={1} />
+                ) : (
+                  <input
+                    id="co-seats"
+                    type="number"
+                    min={plan.min_seats || 1}
+                    max={plan.max_seats || 1000}
+                    required
+                    value={seats}
+                    onChange={(e) => setSeats(e.target.value)}
+                  />
+                )}
+                <span className="fine-print left">
+                  {plan.id === "business"
+                    ? `Includes 1 Business Admin + up to ${(plan.included_members_per_sub || 10) * Math.max(1, parseInt(seats, 10) || 1)} added users.`
+                    : "Individual plan covers 1 user across macOS, Windows, and CI."}
+                </span>
               </div>
             </div>
 
@@ -520,6 +533,14 @@ export default function CheckoutModal({
               {[
                 ["Subscription ID", receipt.subscription_id],
                 ["Plan / Cycle", `${receipt.plan_name} (${receipt.billing_cycle})`],
+                ...(receipt.plan_tier === "business"
+                  ? [
+                      [
+                        "Team Access",
+                        `1 Admin + up to ${receipt.max_member_users || 10 * (receipt.seats || 1)} users`,
+                      ],
+                    ]
+                  : [["License", "1 user (Individual)"]]),
                 ["Card Network", `${receipt.card_brand_label || receipt.card_brand}${receipt.card_last4 ? ` •••• ${receipt.card_last4}` : ""}`],
                 [
                   "Due Today",

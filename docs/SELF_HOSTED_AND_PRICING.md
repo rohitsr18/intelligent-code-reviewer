@@ -4,9 +4,8 @@
 
 ## Why Zero Per-Review Metering?
 Regulated enterprises and active development teams avoid tools that penalize frequent commits, PR re-reviews, or large files. codeClap enforces **zero per-file and zero per-re-review fee counters**:
-- **`community_byok`:** Free pre-push Gatekeeper + zero-cost Tier-1 deterministic analyzers (`SAST`, `MCP`, `AI Slop`, `Blast-Radius`, `Packet Compression`) + Bring-Your-Own-Key (`Gemini`, `OpenAI`, `Anthropic`).
-- **`team_flat`:** Flat team billing with unlimited PR re-reviews, Auto-Resolve + Quiet Mode, Evidence Gate, and persistent Team Memory.
-- **`enterprise_vpc`:** Full VPC/self-hosted deployment behind your corporate IAP or API Gateway, regional data residency, 9-service fault-isolated mesh, and optional air-gapped Tier-1 mode.
+- **`individual`:** Single-user plan with 7-day free trial, unified macOS + Windows + CI access, cross-model review, 21-type local secret redaction, Tier-1 AST compression, and zero per-review penalty fees.
+- **`business`:** Flat Business subscription (1 Business Admin + up to **10 added users** per subscription) with 7-day free trial, full VPC/self-hosted deployment behind corporate IAP or API Gateway, regional data residency, AI slop & MCP scanning, blast-radius risk routing, and postmortem Team Memory.
 
 ## Quickstart (Self-Hosted VPC Docker Bundle)
 

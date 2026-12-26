@@ -20,14 +20,19 @@ from services.gateway.main import create_app as create_gateway_app
 
 
 def test_server_authoritative_pricing_and_fx_math():
-    assert compute_unit_price_minor("team_flat", "US") == 1900
-    assert compute_unit_price_minor("team_flat", "IN") == 159600
-    assert compute_unit_price_minor("team_flat", "JP") == 2907
+    assert compute_unit_price_minor("individual", "US") == 1900
+    assert compute_unit_price_minor("individual", "IN") == 159600
+    assert compute_unit_price_minor("individual", "JP") == 2907
+    assert compute_unit_price_minor("business", "US") == 4900
     with pytest.raises(ValueError, match="Unsupported plan_tier"):
         compute_unit_price_minor("community_byok", "US")
+    with pytest.raises(ValueError, match="Unsupported plan_tier"):
+        compute_unit_price_minor("team_flat", "US")
+    with pytest.raises(ValueError, match="Unsupported plan_tier"):
+        compute_unit_price_minor("enterprise_vpc", "US")
 
-    q_ent = build_public_quote(
-        plan_tier="enterprise_vpc",
+    q_biz = build_public_quote(
+        plan_tier="business",
         country_code="IN",
         seats=1,
         billing_cycle="annual",
@@ -35,13 +40,14 @@ def test_server_authoritative_pricing_and_fx_math():
         seller_country_code="IN",
     )
     assert (
-        q_ent["seats"] == 5
-        and q_ent["currency"] == "INR"
-        and q_ent["effective_tax_rate_bps"] == 1800
+        q_biz["seats"] == 1
+        and q_biz["max_member_users"] == 10
+        and q_biz["currency"] == "INR"
+        and q_biz["effective_tax_rate_bps"] == 1800
     )
 
     q_de = build_public_quote(
-        plan_tier="team_flat",
+        plan_tier="individual",
         country_code="DE",
         seats=2,
         billing_cycle="monthly",
@@ -51,7 +57,9 @@ def test_server_authoritative_pricing_and_fx_math():
         is_b2b=True,
     )
     assert (
-        q_de["currency"] == "EUR"
+        q_de["seats"] == 1
+        and q_de["max_member_users"] == 0
+        and q_de["currency"] == "EUR"
         and q_de["reverse_charge_applied"] is True
         and q_de["tax_amount_minor"] == 0
     )
@@ -60,10 +68,10 @@ def test_server_authoritative_pricing_and_fx_math():
         compute_unit_price_minor("unknown_plan", "US")
     with pytest.raises(ValueError, match="billing_cycle"):
         build_public_quote(
-            plan_tier="team_flat", country_code="US", seats=1, billing_cycle="weekly"
+            plan_tier="individual", country_code="US", seats=1, billing_cycle="weekly"
         )
     with pytest.raises(ValueError, match="platform"):
-        build_public_quote(plan_tier="team_flat", country_code="US", seats=1, platform="linux_tv")
+        build_public_quote(plan_tier="individual", country_code="US", seats=1, platform="linux_tv")
 
 
 def _new_client() -> httpx.AsyncClient:
@@ -111,13 +119,14 @@ async def test_public_website_customer_auth_subscription_gate_and_downloads(monk
             assert r_cat.json()["trial_days"] == 7
             assert "visa" in {b["id"] for b in r_cat.json()["supported_card_brands"]}
             assert all(p["id"] != "community_byok" for p in r_cat.json()["plans"])
+            assert {p["id"] for p in r_cat.json()["plans"]} == {"individual", "business"}
 
             # Unauthenticated subscribe & download MUST fail closed (401)
             win_payload = {
                 "org_id": "win-in-co",
                 "org_name": "Win India Labs",
                 "contact_email": "billing@winindia.in",
-                "plan_tier": "team_flat",
+                "plan_tier": "business",
                 "country_code": "IN",
                 "seats": 3,
                 "billing_cycle": "annual",
@@ -181,7 +190,7 @@ async def test_public_website_customer_auth_subscription_gate_and_downloads(monk
                 await anon.post(
                     "/api/v1/public/quote",
                     json={
-                        "plan_tier": "team_flat",
+                        "plan_tier": "business",
                         "country_code": "IN",
                         "seats": 3,
                         "billing_cycle": "annual",
@@ -264,7 +273,7 @@ async def test_public_website_customer_auth_subscription_gate_and_downloads(monk
                     "org_id": "repeat-team-co",
                     "org_name": "Repeat Team",
                     "contact_email": "aarav@winindia.in",
-                    "plan_tier": "enterprise_vpc",
+                    "plan_tier": "business",
                     "country_code": "US",
                     "seats": 5,
                     "billing_cycle": "monthly",
@@ -383,7 +392,7 @@ async def test_trial_card_validation_expired_trial_and_session_lifecycle(monkeyp
             "org_id": "edge-trial-org",
             "org_name": "Edge Trial Org",
             "contact_email": "trial-edge@example.com",
-            "plan_tier": "team_flat",
+            "plan_tier": "business",
             "country_code": "US",
             "seats": 2,
             "billing_cycle": "monthly",
@@ -464,7 +473,7 @@ async def test_trial_card_validation_expired_trial_and_session_lifecycle(monkeyp
         r_q = await client.post(
             "/api/v1/public/quote",
             json={
-                "plan_tier": "team_flat",
+                "plan_tier": "business",
                 "country_code": "US",
                 "seats": 2,
                 "billing_cycle": "monthly",

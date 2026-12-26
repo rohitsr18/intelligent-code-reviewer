@@ -124,7 +124,7 @@ async def test_13_service_mesh_isolation_auth_and_live_sync(monkeypatch):
             r_q = await gw.post(
                 "/api/v1/public/quote",
                 json={
-                    "plan_tier": "team_flat",
+                    "plan_tier": "business",
                     "country_code": "IN",
                     "seats": 2,
                     "billing_cycle": "monthly",
@@ -153,7 +153,7 @@ async def test_13_service_mesh_isolation_auth_and_live_sync(monkeypatch):
                     "org_id": "mesh-win-in",
                     "org_name": "Mesh Win India",
                     "contact_email": "ops@meshwin.in",
-                    "plan_tier": "team_flat",
+                    "plan_tier": "business",
                     "country_code": "IN",
                     "seats": 2,
                     "billing_cycle": "monthly",
@@ -276,7 +276,7 @@ async def test_13_service_mesh_isolation_auth_and_live_sync(monkeypatch):
                     "org_id": "iso-mac",
                     "org_name": "Iso Mac Co",
                     "contact_email": "iso@mac.dev",
-                    "plan_tier": "team_flat",
+                    "plan_tier": "individual",
                     "country_code": "US",
                     "seats": 1,
                     "billing_cycle": "monthly",

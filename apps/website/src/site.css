@@ -853,6 +853,36 @@ select:focus, input:focus { border-color: var(--accent); outline: none; box-shad
 }
 .auth-methods-row { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.45rem; }
 
+/* Business Subscription Team Members Management */
+.sub-block { display: flex; flex-direction: column; gap: 0.5rem; }
+.members-panel {
+  padding: 0.95rem 1.05rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--accent-border);
+  background: var(--bg);
+  display: flex; flex-direction: column; gap: 0.65rem;
+}
+.members-head {
+  display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between;
+  gap: 0.6rem;
+}
+.members-form {
+  display: grid; grid-template-columns: 1fr; gap: 0.5rem; align-items: center;
+}
+@media (min-width: 720px) {
+  .members-form { grid-template-columns: 1.5fr 1fr auto; }
+}
+.members-list {
+  list-style: none; margin: 0; padding: 0;
+  display: flex; flex-direction: column; gap: 0.38rem;
+}
+.member-row {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 0.5rem; padding: 0.5rem 0.72rem;
+  border-radius: var(--radius-sm); border: 1px solid var(--line);
+  background: var(--bg-subtle); font-size: 0.84rem;
+}
+
 /* Unique Capabilities Filterable Showcase & Index Matrix */
 .cap-head {
   display: flex; flex-direction: column; gap: 1.5rem; margin-bottom: 2rem;

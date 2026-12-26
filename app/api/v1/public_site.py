@@ -34,6 +34,7 @@ from app.admin.models import (
     PaymentCreateRequest,
     PaymentStatus,
     SubscriptionCreateRequest,
+    SubscriptionMemberCreateRequest,
     SubscriptionRecord,
     SubscriptionStatus,
     _reject_raw_pan,
@@ -50,7 +51,7 @@ from app.admin.oauth import (
     is_provider_configured,
     list_provider_status,
 )
-from app.admin.store import AdminOperationsStore, get_admin_store
+from app.admin.store import AdminOperationsStore, SubscriptionMemberError, get_admin_store
 from app.admin.tax import normalize_country_code, validate_tax_id
 from app.admin.user_auth import (
     USER_CSRF_HEADER,
@@ -163,20 +164,37 @@ def _is_entitled_sub(sub: SubscriptionRecord) -> bool:
     return False
 
 
-def _build_entitlement(user_id: str, store: AdminOperationsStore) -> Dict[str, Any]:
+def _eligible_member_email(user: CustomerPublic) -> Optional[str]:
+    if not user.email:
+        return None
+    if get_settings().is_production and not user.email_verified:
+        return None
+    return user.email.strip().lower()
+
+
+def _build_entitlement(user: CustomerPublic, store: AdminOperationsStore) -> Dict[str, Any]:
     mine: List[SubscriptionRecord] = [
-        s for s in store.list_subscriptions() if s.owner_user_id == user_id
+        s for s in store.list_subscriptions() if s.owner_user_id == user.user_id
     ]
-    entitled = [s for s in mine if _is_entitled_sub(s)]
+    mine_ids = {s.subscription_id for s in mine}
+    member_email = _eligible_member_email(user)
+    shared: List[SubscriptionRecord] = (
+        [
+            s
+            for s in store.list_member_subscriptions(member_email)
+            if s.subscription_id not in mine_ids
+        ]
+        if member_email
+        else []
+    )
+    entitled_owned = [s for s in mine if _is_entitled_sub(s)]
     allowed_set = set()
-    for sub in entitled:
+    for sub in entitled_owned + shared:
         allowed_set.update(allowed_download_platforms(sub.platform))
-    return {
-        "has_active_subscription": bool(entitled),
-        "trial_eligible": not store.has_used_trial(user_id),
-        "trial_days": TRIAL_DAYS,
-        "allowed_platforms": sorted(allowed_set),
-        "subscriptions": [
+
+    subs_out: List[Dict[str, Any]] = []
+    for s in mine:
+        subs_out.append(
             {
                 "subscription_id": s.subscription_id,
                 "org_id": s.org_id,
@@ -185,11 +203,14 @@ def _build_entitlement(user_id: str, store: AdminOperationsStore) -> Dict[str, A
                 "platform": s.platform,
                 "billing_cycle": s.billing_cycle,
                 "status": s.status.value,
+                "access_role": "admin" if s.plan_tier == "business" else "owner",
                 "country_code": s.country_code,
                 "currency": s.currency,
                 "minor_unit_exponent": s.minor_unit_exponent,
                 "total_with_tax_minor": s.total_with_tax_minor,
                 "seats": s.seats,
+                "max_member_users": s.max_member_users,
+                "members_count": s.members_count,
                 "card_brand": s.card_brand,
                 "card_last4": s.card_last4,
                 "trial_days": s.trial_days,
@@ -201,15 +222,50 @@ def _build_entitlement(user_id: str, store: AdminOperationsStore) -> Dict[str, A
                     allowed_download_platforms(s.platform) if _is_entitled_sub(s) else []
                 ),
             }
-            for s in mine
-        ],
+        )
+    # Shared Business team members inherit downloads without exposing admin billing/card data.
+    for s in shared:
+        subs_out.append(
+            {
+                "subscription_id": s.subscription_id,
+                "org_id": s.org_id,
+                "org_name": s.org_name,
+                "plan_tier": s.plan_tier,
+                "platform": s.platform,
+                "billing_cycle": s.billing_cycle,
+                "status": s.status.value,
+                "access_role": "member",
+                "country_code": s.country_code,
+                "currency": s.currency,
+                "minor_unit_exponent": s.minor_unit_exponent,
+                "total_with_tax_minor": 0,
+                "seats": s.seats,
+                "max_member_users": 0,
+                "members_count": 0,
+                "card_brand": None,
+                "card_last4": None,
+                "trial_days": s.trial_days,
+                "trial_ends_at": s.trial_ends_at.isoformat() if s.trial_ends_at else None,
+                "next_charge_at": None,
+                "auto_renew": False,
+                "cancel_at_period_end": False,
+                "allowed_downloads": allowed_download_platforms(s.platform),
+            }
+        )
+
+    return {
+        "has_active_subscription": bool(entitled_owned or shared),
+        "trial_eligible": not store.has_used_trial(user.user_id),
+        "trial_days": TRIAL_DAYS,
+        "allowed_platforms": sorted(allowed_set),
+        "subscriptions": subs_out,
     }
 
 
 class PublicQuoteRequest(BaseModel):
-    plan_tier: str = Field(..., pattern=r"^(team_flat|enterprise_vpc)$")
+    plan_tier: str = Field(..., pattern=r"^(individual|business)$")
     country_code: str = Field(default="US", min_length=2, max_length=2)
-    seats: int = Field(default=1, ge=1, le=100_000)
+    seats: int = Field(default=1, ge=1, le=1000)
     billing_cycle: str = Field(default="monthly", pattern=r"^(monthly|annual)$")
     platform: str = Field(default="both", pattern=r"^(macos|windows|both)$")
     customer_tax_id: Optional[str] = Field(default=None, max_length=32)
@@ -233,9 +289,9 @@ class PublicSubscribeRequest(BaseModel):
     org_id: str = Field(..., min_length=1, max_length=64, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
     org_name: str = Field(..., min_length=1, max_length=120)
     contact_email: str = Field(..., min_length=5, max_length=160)
-    plan_tier: str = Field(..., pattern=r"^(team_flat|enterprise_vpc)$")
+    plan_tier: str = Field(..., pattern=r"^(individual|business)$")
     country_code: str = Field(default="US", min_length=2, max_length=2)
-    seats: int = Field(default=1, ge=1, le=100_000)
+    seats: int = Field(default=1, ge=1, le=1000)
     billing_cycle: str = Field(default="monthly", pattern=r"^(monthly|annual)$")
     platform: str = Field(default="both", pattern=r"^(macos|windows|both)$")
     customer_tax_id: Optional[str] = Field(default=None, max_length=32)
@@ -630,7 +686,7 @@ async def customer_me(
     return {
         "user": user.model_dump(mode="json"),
         "csrf_token": csrf,
-        "entitlement": _build_entitlement(user.user_id, ops_store),
+        "entitlement": _build_entitlement(user, ops_store),
     }
 
 
@@ -641,7 +697,7 @@ async def account_entitlement(
     ops_store: AdminOperationsStore = Depends(get_admin_store),
 ) -> Dict[str, Any]:
     _set_no_store(response)
-    return _build_entitlement(user.user_id, ops_store)
+    return _build_entitlement(user, ops_store)
 
 
 @router.post(
@@ -848,6 +904,7 @@ async def submit_public_subscription(
         "platform_name": platform_meta["name"],
         "billing_cycle": quote["billing_cycle"],
         "seats": quote["seats"],
+        "max_member_users": quote["max_member_users"],
         "country_code": quote["country_code"],
         "billing_country_code": quote["billing_country_code"],
         "detected_country_code": quote["detected_country_code"],
@@ -912,13 +969,107 @@ async def cancel_my_subscription(
     }
 
 
+@router.get(
+    "/subscriptions/{subscription_id}/members",
+    dependencies=[Depends(check_public_rate_limit)],
+)
+async def list_business_subscription_members(
+    subscription_id: str,
+    response: Response,
+    user: CustomerPublic = Depends(require_customer_user),
+    store: AdminOperationsStore = Depends(get_admin_store),
+) -> Dict[str, Any]:
+    """Lists users added under a Business subscription (strictly admin/owner-only)."""
+    _set_no_store(response)
+    try:
+        sub, members = store.list_subscription_members(subscription_id, owner_user_id=user.user_id)
+    except SubscriptionMemberError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    return {
+        "subscription_id": sub.subscription_id,
+        "plan_tier": sub.plan_tier,
+        "max_member_users": sub.max_member_users,
+        "members_count": len(members),
+        "members": [m.model_dump(mode="json") for m in members],
+    }
+
+
+@router.post(
+    "/subscriptions/{subscription_id}/members",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(check_public_rate_limit)],
+)
+async def add_business_subscription_member(
+    subscription_id: str,
+    req: SubscriptionMemberCreateRequest,
+    response: Response,
+    user: CustomerPublic = Depends(require_customer_user),
+    store: AdminOperationsStore = Depends(get_admin_store),
+) -> Dict[str, Any]:
+    """Adds a user email under a Business subscription (capped at 10 users per subscription)."""
+    _set_no_store(response)
+    try:
+        member, max_users, count = store.add_subscription_member(
+            subscription_id,
+            owner_user_id=user.user_id,
+            owner_email=user.email,
+            email=req.email,
+            display_name=req.display_name,
+        )
+    except SubscriptionMemberError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    store.record_audit(
+        actor_user_id=user.user_id,
+        actor_email=user.email or user.phone_masked or user.user_id,
+        action="business_member_added",
+        target=f"{subscription_id}:{member.member_id}:{_mask_email(member.email)}:{count}/{max_users}",
+    )
+    return {
+        "member": member.model_dump(mode="json"),
+        "max_member_users": max_users,
+        "members_count": count,
+    }
+
+
+@router.delete(
+    "/subscriptions/{subscription_id}/members/{member_id}",
+    dependencies=[Depends(check_public_rate_limit)],
+)
+async def remove_business_subscription_member(
+    subscription_id: str,
+    member_id: str,
+    response: Response,
+    user: CustomerPublic = Depends(require_customer_user),
+    store: AdminOperationsStore = Depends(get_admin_store),
+) -> Dict[str, Any]:
+    """Removes a user from a Business subscription immediately revoking their download access."""
+    _set_no_store(response)
+    try:
+        removed, max_users, count = store.remove_subscription_member(
+            subscription_id, member_id, owner_user_id=user.user_id
+        )
+    except SubscriptionMemberError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    store.record_audit(
+        actor_user_id=user.user_id,
+        actor_email=user.email or user.phone_masked or user.user_id,
+        action="business_member_removed",
+        target=f"{subscription_id}:{removed.member_id}:{_mask_email(removed.email)}:{count}/{max_users}",
+    )
+    return {
+        "removed_member_id": removed.member_id,
+        "max_member_users": max_users,
+        "members_count": count,
+    }
+
+
 @router.get("/downloads/{platform}", dependencies=[Depends(check_public_rate_limit)])
 async def download_platform_software(
     platform: str,
     user: CustomerPublic = Depends(require_customer_user),
     store: AdminOperationsStore = Depends(get_admin_store),
 ) -> Response:
-    """Serves OS-specific bootstrap ZIP to signed-in users with an ACTIVE or active 7-day TRIAL plan."""
+    """Serves OS-specific bootstrap ZIP to subscribed owners or active Business team members."""
     plat = platform.strip().lower()
     if plat not in ("macos", "windows"):
         raise HTTPException(
@@ -928,6 +1079,10 @@ async def download_platform_software(
 
     mine = [s for s in store.list_subscriptions() if s.owner_user_id == user.user_id]
     entitled = [s for s in mine if _is_entitled_sub(s)]
+    if not entitled:
+        member_email = _eligible_member_email(user)
+        if member_email:
+            entitled = store.list_member_subscriptions(member_email)
     if not entitled:
         raise HTTPException(
             status_code=status.HTTP_402_PAYMENT_REQUIRED,

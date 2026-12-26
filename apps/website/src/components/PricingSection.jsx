@@ -115,10 +115,20 @@ export default function PricingSection({
                   {fmtMoney(displayMinor, plan.currency, plan.minor_unit_exponent)}
                 </div>
                 <div className="plan-meta">
-                  per seat / month{activeCycle === "annual" ? " (billed annually)" : ""} · min{" "}
-                  {plan.min_seats} seat{plan.min_seats > 1 ? "s" : ""} +{" "}
-                  {countryMeta?.tax_name || "tax"} ·{" "}
-                  <strong>{trialDays}-day free trial</strong>
+                  {plan.id === "business" ? (
+                    <>
+                      per subscription / month{activeCycle === "annual" ? " (billed annually)" : ""} ·
+                      1 Admin + up to {plan.included_members_per_sub || 10} users +{" "}
+                      {countryMeta?.tax_name || "tax"} ·{" "}
+                      <strong>{trialDays}-day free trial</strong>
+                    </>
+                  ) : (
+                    <>
+                      per month{activeCycle === "annual" ? " (billed annually)" : ""} · 1 user +{" "}
+                      {countryMeta?.tax_name || "tax"} ·{" "}
+                      <strong>{trialDays}-day free trial</strong>
+                    </>
+                  )}
                 </div>
                 <ul className="plan-features">
                   {plan.features.map((feat) => (

@@ -28,12 +28,13 @@ from app.admin.models import (
     PaymentRecord,
     PaymentStatus,
     SubscriptionCreateRequest,
+    SubscriptionMemberCreateRequest,
     SubscriptionRecord,
     SubscriptionStatus,
     SubscriptionStatusUpdateRequest,
     TaxQuoteRequest,
 )
-from app.admin.store import AdminOperationsStore, get_admin_store
+from app.admin.store import AdminOperationsStore, SubscriptionMemberError, get_admin_store
 from app.admin.tax import (
     TAX_DISCLAIMER,
     calculate_tax,
@@ -340,6 +341,7 @@ def create_app(*, store: Optional[AdminOperationsStore] = None) -> FastAPI:
             "platform_name": platform_meta["name"],
             "billing_cycle": quote["billing_cycle"],
             "seats": quote["seats"],
+            "max_member_users": quote["max_member_users"],
             "country_code": quote["country_code"],
             "billing_country_code": quote["billing_country_code"],
             "detected_country_code": quote["detected_country_code"],
@@ -405,11 +407,102 @@ def create_app(*, store: Optional[AdminOperationsStore] = None) -> FastAPI:
     async def internal_list_subscriptions(
         status_filter: Optional[SubscriptionStatus] = Query(default=None, alias="status"),
         owner_user_id: Optional[str] = Query(default=None, max_length=64),
+        member_email: Optional[str] = Query(default=None, max_length=160),
     ) -> List[SubscriptionRecord]:
+        if member_email is not None:
+            return ops_store.list_member_subscriptions(member_email)
         items = ops_store.list_subscriptions(status=status_filter)
         if owner_user_id is not None:
             return [s for s in items if s.owner_user_id == owner_user_id]
         return items
+
+    @billing_app.get(
+        "/internal/v1/subscriptions/{subscription_id}/members",
+        dependencies=[Depends(verify_internal_request)],
+    )
+    async def internal_list_subscription_members(
+        subscription_id: str,
+        owner_user_id: Optional[str] = Header(default=None, alias="X-Customer-User-Id"),
+    ) -> Dict[str, Any]:
+        safe_owner = (owner_user_id or "").strip()
+        if not safe_owner:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Missing required X-Customer-User-Id header.",
+            )
+        try:
+            sub, members = ops_store.list_subscription_members(
+                subscription_id, owner_user_id=safe_owner
+            )
+        except SubscriptionMemberError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+        return {
+            "subscription_id": sub.subscription_id,
+            "plan_tier": sub.plan_tier,
+            "max_member_users": sub.max_member_users,
+            "members_count": len(members),
+            "members": [m.model_dump(mode="json") for m in members],
+        }
+
+    @billing_app.post(
+        "/internal/v1/subscriptions/{subscription_id}/members",
+        status_code=status.HTTP_201_CREATED,
+        dependencies=[Depends(verify_internal_request)],
+    )
+    async def internal_add_subscription_member(
+        subscription_id: str,
+        req: SubscriptionMemberCreateRequest,
+        owner_user_id: Optional[str] = Header(default=None, alias="X-Customer-User-Id"),
+        owner_email: Optional[str] = Header(default=None, alias="X-Customer-User-Email"),
+    ) -> Dict[str, Any]:
+        safe_owner = (owner_user_id or "").strip()
+        if not safe_owner:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Missing required X-Customer-User-Id header.",
+            )
+        try:
+            member, max_users, count = ops_store.add_subscription_member(
+                subscription_id,
+                owner_user_id=safe_owner,
+                owner_email=(owner_email or "").strip() or None,
+                email=req.email,
+                display_name=req.display_name,
+            )
+        except SubscriptionMemberError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+        return {
+            "member": member.model_dump(mode="json"),
+            "max_member_users": max_users,
+            "members_count": count,
+        }
+
+    @billing_app.delete(
+        "/internal/v1/subscriptions/{subscription_id}/members/{member_id}",
+        dependencies=[Depends(verify_internal_request)],
+    )
+    async def internal_remove_subscription_member(
+        subscription_id: str,
+        member_id: str,
+        owner_user_id: Optional[str] = Header(default=None, alias="X-Customer-User-Id"),
+    ) -> Dict[str, Any]:
+        safe_owner = (owner_user_id or "").strip()
+        if not safe_owner:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Missing required X-Customer-User-Id header.",
+            )
+        try:
+            removed, max_users, count = ops_store.remove_subscription_member(
+                subscription_id, member_id, owner_user_id=safe_owner
+            )
+        except SubscriptionMemberError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+        return {
+            "removed_member_id": removed.member_id,
+            "max_member_users": max_users,
+            "members_count": count,
+        }
 
     @billing_app.post(
         "/internal/v1/subscriptions",

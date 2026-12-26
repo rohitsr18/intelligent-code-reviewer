@@ -189,7 +189,7 @@ async def test_billing_idempotency_is_owner_scoped_and_review_gate_ignores_spoof
         "org_id": "shared-org",
         "org_name": "Shared Org",
         "contact_email": "alice@example.com",
-        "plan_tier": "team_flat",
+        "plan_tier": "individual",
         "country_code": "US",
         "seats": 1,
         "billing_cycle": "monthly",
@@ -230,7 +230,7 @@ async def test_billing_idempotency_is_owner_scoped_and_review_gate_ignores_spoof
             SubscriptionCreateRequest(
                 org_id="victim-user-99",
                 org_name="Spoofed Org",
-                plan_tier="team_flat",
+                plan_tier="individual",
                 status=SubscriptionStatus.ACTIVE,
                 monthly_amount_cents=1900,
                 owner_user_id="attacker-user-1",

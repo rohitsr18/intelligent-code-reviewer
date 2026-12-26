@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Optional
 from app.core.config import Settings
 
 TRIAL_DAYS = 7
+BUSINESS_INCLUDED_MEMBERS = 10
 
 SUPPORTED_CARD_BRANDS: List[Dict[str, str]] = [
     {"id": "visa", "label": "Visa", "kind": "card"},
@@ -45,44 +46,46 @@ def is_payment_method_allowed_for_country(method_id: str, country_code: Optional
 
 # Paid plans only — zero free tier. Every first-time customer gets a 7-day free trial.
 PLAN_CATALOG: Dict[str, Dict[str, Any]] = {
-    "team_flat": {
-        "name": "Team Flat",
-        "billing_model": "flat_team_trial",
+    "individual": {
+        "name": "Individual",
+        "billing_model": "individual_trial",
         "trial_days": TRIAL_DAYS,
+        "included_members": 0,
         "per_re_review_fee": 0,
         "per_file_fee": 0,
         "unlimited_local_gatekeeper": True,
         "tier1_deterministic_free": True,
-        "self_hosted_vpc": True,
+        "self_hosted_vpc": False,
         "features": [
-            "7-day free trial included ($0.00 due today; cancel anytime before day 8)",
-            "Cross-model review (Claude / Gemini / GPT) + local pre-push secret redaction",
-            "Tier-1 AST pass, compressed packets, Evidence Gate & auto-resolve quiet mode",
-            "Unified macOS & Windows downloads + zero per-review penalty fees",
+            "7-day free trial ($0.00 due today; cancel anytime before day 8)",
+            "1 user license with unified macOS, Windows & CI coverage",
+            "Cross-model review (Claude / Gemini / GPT) + 21-type local secret redaction",
+            "Tier-1 AST compression, Evidence Gate & zero per-review fees",
         ],
     },
-    "enterprise_vpc": {
-        "name": "Enterprise VPC / Self-Hosted",
-        "billing_model": "flat_enterprise_trial",
+    "business": {
+        "name": "Business",
+        "billing_model": "flat_business_trial",
         "trial_days": TRIAL_DAYS,
+        "included_members": BUSINESS_INCLUDED_MEMBERS,
         "per_re_review_fee": 0,
         "per_file_fee": 0,
         "unlimited_local_gatekeeper": True,
         "tier1_deterministic_free": True,
         "self_hosted_vpc": True,
         "features": [
-            "7-day free trial included ($0.00 due today; cancel anytime before day 8)",
-            "Deploy inside customer VPC behind existing IAP or API Gateway",
+            "7-day free trial ($0.00 due today; cancel anytime before day 8)",
+            f"1 Business Admin + add up to {BUSINESS_INCLUDED_MEMBERS} users per subscription",
             "AI slop, blast-radius risk routing, MCP & agentic security scanning",
-            "GDPR Art. 15/17/20 export/erasure + persistent team postmortem rules",
+            "Self-hosted / VPC deployment, postmortem rules & GDPR Art. 15/17/20 endpoints",
         ],
     },
 }
 
 
 def build_plan_info(settings: Settings) -> Dict[str, Any]:
-    raw_tier = os.environ.get("DEPLOYMENT_TIER", "team_flat").strip().lower()
-    active_tier = raw_tier if raw_tier in PLAN_CATALOG else "team_flat"
+    raw_tier = os.environ.get("DEPLOYMENT_TIER", "business").strip().lower()
+    active_tier = raw_tier if raw_tier in PLAN_CATALOG else "business"
     return {
         "active_tier": active_tier,
         "active_plan": PLAN_CATALOG[active_tier],

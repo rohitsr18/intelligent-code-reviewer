@@ -12,11 +12,20 @@ from app.admin.models import (
     PaymentRecord,
     PaymentStatus,
     SubscriptionCreateRequest,
+    SubscriptionMemberRecord,
     SubscriptionRecord,
     SubscriptionStatus,
 )
 from app.admin.tax import calculate_tax, get_country_tax_profile
+from app.core.pricing import BUSINESS_INCLUDED_MEMBERS
 from app.security.sanitizer import get_cached_sanitizer
+
+
+class SubscriptionMemberError(Exception):
+    def __init__(self, status_code: int, message: str) -> None:
+        self.status_code = status_code
+        self.message = message
+        super().__init__(message)
 
 
 class AdminOperationsStore:
@@ -25,6 +34,7 @@ class AdminOperationsStore:
     def __init__(self, max_payments: int = 5000, max_audit: int = 2000) -> None:
         self._lock = threading.Lock()
         self._subscriptions: Dict[str, SubscriptionRecord] = {}
+        self._subscription_members: Dict[str, List[SubscriptionMemberRecord]] = {}
         self._payments: Deque[PaymentRecord] = deque(maxlen=max_payments)
         self._seen_event_ids: Set[str] = set()
         self._audit: Deque[AdminAuditEntry] = deque(maxlen=max_audit)
@@ -43,6 +53,8 @@ class AdminOperationsStore:
             is_b2b=req.is_b2b,
             tax_rate_override_bps=req.tax_rate_override_bps,
         )
+        safe_seats = 1 if req.plan_tier == "individual" else req.seats
+        max_members = BUSINESS_INCLUDED_MEMBERS * safe_seats if req.plan_tier == "business" else 0
         rec = SubscriptionRecord(
             subscription_id=sub_id,
             org_id=req.org_id,
@@ -63,7 +75,9 @@ class AdminOperationsStore:
             customer_tax_id=req.customer_tax_id,
             is_b2b=req.is_b2b,
             tax_note=tax["tax_note"],
-            seats=req.seats,
+            seats=safe_seats,
+            max_member_users=max_members,
+            members_count=0,
             provider=req.provider,
             platform=req.platform,
             billing_cycle=req.billing_cycle,
@@ -84,6 +98,7 @@ class AdminOperationsStore:
         )
         with self._lock:
             self._subscriptions[sub_id] = rec
+            self._subscription_members[sub_id] = []
         return rec
 
     def update_subscription_status(
@@ -150,6 +165,110 @@ class AdminOperationsStore:
         if status is not None:
             items = [s for s in items if s.status == status]
         return sorted(items, key=lambda s: s.updated_at, reverse=True)
+
+    def _is_sub_active_or_trialing_unlocked(self, sub: SubscriptionRecord) -> bool:
+        if sub.status == SubscriptionStatus.ACTIVE:
+            return True
+        if sub.status == SubscriptionStatus.TRIALING and sub.trial_days > 0:
+            if sub.trial_ends_at is None:
+                return True
+            return sub.trial_ends_at > datetime.now(timezone.utc)
+        return False
+
+    def list_subscription_members(
+        self, subscription_id: str, *, owner_user_id: str
+    ) -> Tuple[SubscriptionRecord, List[SubscriptionMemberRecord]]:
+        with self._lock:
+            sub = self._subscriptions.get(subscription_id)
+            if sub is None or sub.owner_user_id != owner_user_id:
+                raise SubscriptionMemberError(404, "Subscription not found for this account.")
+            members = list(self._subscription_members.get(subscription_id, []))
+            return sub, members
+
+    def add_subscription_member(
+        self,
+        subscription_id: str,
+        *,
+        owner_user_id: str,
+        owner_email: Optional[str],
+        email: str,
+        display_name: Optional[str] = None,
+    ) -> Tuple[SubscriptionMemberRecord, int, int]:
+        norm_email = email.strip().lower()
+        norm_owner_email = (owner_email or "").strip().lower()
+        san = get_cached_sanitizer()
+        safe_name = san.sanitize_metadata(display_name) if display_name else None
+        with self._lock:
+            sub = self._subscriptions.get(subscription_id)
+            if sub is None or sub.owner_user_id != owner_user_id:
+                raise SubscriptionMemberError(404, "Subscription not found for this account.")
+            if sub.plan_tier != "business":
+                raise SubscriptionMemberError(
+                    400, "Only Business subscriptions support adding team users."
+                )
+            if not self._is_sub_active_or_trialing_unlocked(sub):
+                raise SubscriptionMemberError(
+                    409, "An active or trialing Business subscription is required to add users."
+                )
+            if norm_owner_email and norm_email == norm_owner_email:
+                raise SubscriptionMemberError(
+                    422, "You are already the Business subscription admin."
+                )
+            members = self._subscription_members.setdefault(subscription_id, [])
+            if any(m.email == norm_email for m in members):
+                raise SubscriptionMemberError(
+                    409, "This user email is already added to this Business subscription."
+                )
+            if len(members) >= sub.max_member_users:
+                raise SubscriptionMemberError(
+                    409,
+                    f"Business user limit reached ({sub.max_member_users} added users max).",
+                )
+            member = SubscriptionMemberRecord(
+                member_id=f"mem-{uuid.uuid4().hex[:10]}",
+                subscription_id=subscription_id,
+                email=norm_email,
+                display_name=safe_name or None,
+                role="member",
+                added_by_user_id=owner_user_id,
+            )
+            members.append(member)
+            updated_sub = sub.model_copy(
+                update={"members_count": len(members), "updated_at": datetime.now(timezone.utc)}
+            )
+            self._subscriptions[subscription_id] = updated_sub
+            return member, updated_sub.max_member_users, len(members)
+
+    def remove_subscription_member(
+        self, subscription_id: str, member_id: str, *, owner_user_id: str
+    ) -> Tuple[SubscriptionMemberRecord, int, int]:
+        with self._lock:
+            sub = self._subscriptions.get(subscription_id)
+            if sub is None or sub.owner_user_id != owner_user_id:
+                raise SubscriptionMemberError(404, "Subscription not found for this account.")
+            members = self._subscription_members.get(subscription_id, [])
+            idx = next((i for i, m in enumerate(members) if m.member_id == member_id), -1)
+            if idx == -1:
+                raise SubscriptionMemberError(404, "Member not found on this subscription.")
+            removed = members.pop(idx)
+            updated_sub = sub.model_copy(
+                update={"members_count": len(members), "updated_at": datetime.now(timezone.utc)}
+            )
+            self._subscriptions[subscription_id] = updated_sub
+            return removed, updated_sub.max_member_users, len(members)
+
+    def list_member_subscriptions(self, member_email: Optional[str]) -> List[SubscriptionRecord]:
+        norm_email = (member_email or "").strip().lower()
+        if not norm_email:
+            return []
+        with self._lock:
+            matches: List[SubscriptionRecord] = []
+            for sub_id, sub in self._subscriptions.items():
+                if sub.plan_tier != "business" or not self._is_sub_active_or_trialing_unlocked(sub):
+                    continue
+                if any(m.email == norm_email for m in self._subscription_members.get(sub_id, [])):
+                    matches.append(sub)
+        return sorted(matches, key=lambda s: s.updated_at, reverse=True)
 
     def record_payment(
         self, req: PaymentCreateRequest, *, seller_country_code: str = "US"
