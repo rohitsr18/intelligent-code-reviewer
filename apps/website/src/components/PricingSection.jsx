@@ -2,17 +2,13 @@ import { fmtMoney } from "../shared/format.js";
 
 export default function PricingSection({
   catalog,
-  activeCountry,
   activeCycle,
-  activePlatform,
-  onCountryChange,
   onCycleChange,
-  onPlatformChange,
   onSelectPlan,
   error,
 }) {
   const countryMeta = catalog?.active_country;
-  const countries = catalog?.countries || [];
+  const detectedMeta = catalog?.detected_country;
   const plans = catalog?.plans || [];
 
   const taxStripText = countryMeta
@@ -29,26 +25,12 @@ export default function PricingSection({
           <span className="section-kicker">Predictable Flat Pricing</span>
           <h2>Local currency. Country taxes. Live admin sync.</h2>
           <p>
-            No per-file surprise bills. Pick your country and billing cycle — prices and indirect
-            taxes calculate authoritatively on the server.
+            No per-file surprise bills. Your region is detected automatically and pricing is
+            protected server-side; tax is calculated for your selected billing country at checkout.
           </p>
         </div>
 
         <div className="pricing-controls reveal">
-          <div className="control-group">
-            <label htmlFor="pricing-country">Country / Currency &amp; Tax</label>
-            <select
-              id="pricing-country"
-              value={activeCountry}
-              onChange={(e) => onCountryChange(e.target.value)}
-            >
-              {countries.map((c) => (
-                <option key={c.country_code} value={c.country_code}>
-                  {c.country_name} — {c.currency} ({c.tax_name} {c.tax_rate_pct}%)
-                </option>
-              ))}
-            </select>
-          </div>
           <div className="control-group">
             <span className="control-label">Billing Cycle</span>
             <div className="billing-toggle" role="group" aria-label="Billing cycle toggle">
@@ -74,10 +56,28 @@ export default function PricingSection({
             <span className="control-label">Included Platforms</span>
             <div className="badge-glow">macOS &amp; Windows both included</div>
           </div>
+          <div className="control-group">
+            <span className="control-label">Region &amp; Currency</span>
+            <a href="#footer-country" className="inline-link">
+              {countryMeta
+                ? `${countryMeta.country_name} (${countryMeta.currency}) — change in footer ↓`
+                : "Select region in footer ↓"}
+            </a>
+          </div>
         </div>
 
         <div className="tax-strip reveal" aria-live="polite">
-          {taxStripText}
+          <span>{taxStripText}</span>
+          {detectedMeta?.detected ? (
+            <span className="geo-pill">
+              Location detected: {detectedMeta.country_name} ({detectedMeta.country_code})
+            </span>
+          ) : null}
+          {catalog?.price_floor_applied ? (
+            <span className="geo-pill geo-pill-warn">
+              Anti-bypass price floor: {catalog.pricing_country_code}
+            </span>
+          ) : null}
         </div>
 
         <div className="plans-grid reveal">
@@ -125,7 +125,8 @@ export default function PricingSection({
 
         {countryMeta ? (
           <p className="fine-print reveal">
-            {catalog.fx_disclaimer} {countryMeta.tax_note}
+            {catalog.fx_disclaimer} {countryMeta.tax_note}{" "}
+            {catalog.geo_disclaimer ? catalog.geo_disclaimer : ""}
           </p>
         ) : null}
       </div>

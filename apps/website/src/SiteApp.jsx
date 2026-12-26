@@ -31,9 +31,8 @@ export default function SiteApp() {
 
   const loadCatalog = useCallback(async (countryCode) => {
     try {
-      const res = await apiRequest(
-        `/api/v1/public/catalog?country=${encodeURIComponent(countryCode)}`
-      );
+      const qs = countryCode ? `?country=${encodeURIComponent(countryCode)}` : "";
+      const res = await apiRequest(`/api/v1/public/catalog${qs}`);
       if (!res.ok || !res.data) throw new Error(`HTTP ${res.status}`);
       setCatalog(res.data);
       setActiveCountry(res.data.active_country.country_code);
@@ -60,7 +59,8 @@ export default function SiteApp() {
   }, []);
 
   useEffect(() => {
-    loadCatalog("US");
+    // Omit country query param on initial load so server detects geographical country.
+    loadCatalog();
     refreshAccount();
   }, [loadCatalog, refreshAccount]);
 
@@ -264,12 +264,8 @@ export default function SiteApp() {
 
         <PricingSection
           catalog={catalog}
-          activeCountry={activeCountry}
           activeCycle={activeCycle}
-          activePlatform={activePlatform}
-          onCountryChange={loadCatalog}
           onCycleChange={setActiveCycle}
-          onPlatformChange={setActivePlatform}
           onSelectPlan={requestSubscribe}
           error={catalogErr}
         />
@@ -305,14 +301,35 @@ export default function SiteApp() {
 
       <footer className="site-footer">
         <div className="container footer-inner">
-          <p>
-            <strong>Code Sarathi</strong> — Autonomous Code Review &amp; Developer Growth Platform
-          </p>
-          <div className="footer-links">
-            <a href="#features">Features</a>
-            <a href="#platforms">macOS &amp; Windows</a>
-            <a href="#pricing">Pricing &amp; Taxes</a>
-            <a href="#security">Security</a>
+          <div>
+            <p>
+              <strong>Code Sarathi</strong> — Autonomous Code Review &amp; Developer Growth Platform
+            </p>
+            <div className="footer-links">
+              <a href="#features">Features</a>
+              <a href="#platforms">macOS &amp; Windows</a>
+              <a href="#pricing">Pricing &amp; Taxes</a>
+              <a href="#security">Security</a>
+            </div>
+          </div>
+          <div className="footer-country">
+            <label htmlFor="footer-country">Country / Currency</label>
+            <select
+              id="footer-country"
+              value={activeCountry}
+              onChange={(e) => loadCatalog(e.target.value)}
+            >
+              {(catalog?.countries || []).map((c) => (
+                <option key={c.country_code} value={c.country_code}>
+                  {c.country_name} — {c.currency} ({c.tax_name} {c.tax_rate_pct}%)
+                </option>
+              ))}
+            </select>
+            <span className="geo-status">
+              {catalog?.detected_country?.detected
+                ? `Detected: ${catalog.detected_country.country_name} (${catalog.detected_country.country_code})`
+                : "Default region shown — verified on checkout"}
+            </span>
           </div>
         </div>
       </footer>

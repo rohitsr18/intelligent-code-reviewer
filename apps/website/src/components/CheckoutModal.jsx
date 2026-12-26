@@ -222,7 +222,7 @@ export default function CheckoutModal({
 
             <div className="form-row-2">
               <div className="field">
-                <label htmlFor="co-country">Country (sets currency &amp; tax)</label>
+                <label htmlFor="co-country">Billing Country (calculates tax)</label>
                 <select
                   id="co-country"
                   value={country}
@@ -282,7 +282,19 @@ export default function CheckoutModal({
               <span>B2B registered buyer (apply cross-border reverse charge if eligible)</span>
             </label>
 
+            {quote?.geo_price_note ? (
+              <div className="inline-alert inline-warn" role="status">
+                {quote.geo_price_note}
+              </div>
+            ) : null}
+
             <div className="quote-box" aria-live="polite">
+              {quote?.price_floor_applied ? (
+                <div className="quote-row">
+                  <span>Pricing Baseline (Location Protected)</span>
+                  <strong>{quote.pricing_country_code}</strong>
+                </div>
+              ) : null}
               <div className="quote-row">
                 <span>Subtotal</span>
                 <strong>
@@ -359,7 +371,13 @@ export default function CheckoutModal({
                 ["Payment ID", receipt.payment_id],
                 ["Plan / Cycle", `${receipt.plan_name} (${receipt.billing_cycle})`],
                 ["Platform", receipt.platform_name],
-                ["Country / Currency", `${receipt.country_code} / ${receipt.currency}`],
+                [
+                  "Billing Country / Currency",
+                  `${receipt.billing_country_code || receipt.country_code} / ${receipt.currency}`,
+                ],
+                ...(receipt.price_floor_applied
+                  ? [["Pricing Baseline", `${receipt.pricing_country_code} (location protected)`]]
+                  : []),
                 ["Status", `${receipt.subscription_status} / ${receipt.payment_status}`],
                 [
                   receipt.tax_name,

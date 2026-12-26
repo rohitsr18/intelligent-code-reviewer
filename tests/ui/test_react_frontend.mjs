@@ -67,6 +67,9 @@ test("apps/website and apps/admin are strictly isolated with zero unsafe DOM API
   assert.equal(webBundle.includes('href:"/admin"'), false, "Admin link leaked into public website!");
   assert.equal(webBundle.includes("Launch Studio"), false, "Launch Studio link must be removed!");
   assert.equal(webBundle.includes("Verify in Admin Console"), false, "Admin console link leaked!");
+  assert.equal(webBundle.includes("pricing-country"), false, "Country selector moved to footer!");
+  assert.equal(webBundle.includes("footer-country"), true, "Footer country selector must exist!");
+  assert.equal(webBundle.includes("co-country"), true, "Checkout billing country selector must exist!");
 });
 
 test("both isolated React Vite bundles are CSP-strict and reference only local assets", () => {

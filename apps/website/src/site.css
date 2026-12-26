@@ -594,11 +594,28 @@ select, input[type="text"], input[type="email"], input[type="number"] {
 .trust-card p { margin: 0; font-size: 0.87rem; color: var(--text-secondary); }
 
 /* Footer */
-.site-footer { border-top: 1px solid var(--border); padding: 1.5rem 0; background: #04060d; }
-.footer-inner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; font-size: 0.84rem; color: var(--muted); }
-.footer-links { display: flex; gap: 1.1rem; }
+.site-footer { border-top: 1px solid var(--border); padding: 1.75rem 0; background: #04060d; }
+.footer-inner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1.25rem; font-size: 0.84rem; color: var(--muted); }
+.footer-links { display: flex; flex-wrap: wrap; gap: 1.1rem; margin-top: 0.45rem; }
 .footer-links a { color: var(--text-secondary); text-decoration: none; }
 .footer-links a:hover { color: #fff; }
+.footer-country { display: flex; flex-direction: column; gap: 0.32rem; min-width: min(320px, 100%); }
+.footer-country label { font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-secondary); }
+.footer-country select {
+  width: 100%; padding: 0.52rem 0.7rem; border-radius: 9px; border: 1px solid var(--border-strong);
+  background: #070c18; color: var(--text); font-family: var(--font-sans); font-size: 0.84rem;
+}
+.geo-status { font-size: 0.72rem; color: var(--muted); }
+.inline-link { color: #a5b4fc; text-decoration: none; font-size: 0.84rem; font-weight: 600; }
+.inline-link:hover { color: #fff; text-decoration: underline; }
+.geo-pill {
+  display: inline-flex; align-items: center; margin-left: 0.6rem; padding: 0.16rem 0.55rem;
+  border-radius: 999px; font-size: 0.72rem; font-weight: 700;
+  background: rgba(56, 189, 248, 0.14); border: 1px solid rgba(56, 189, 248, 0.42); color: #bae6fd;
+}
+.geo-pill-warn {
+  background: rgba(245, 158, 11, 0.16); border-color: rgba(245, 158, 11, 0.5); color: #fde68a;
+}
 
 /* Slide-over Checkout Modal */
 .modal-backdrop {

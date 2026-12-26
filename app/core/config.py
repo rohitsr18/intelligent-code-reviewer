@@ -198,6 +198,38 @@ class Settings(BaseSettings):
     billing_seller_country: str = Field(
         default="US", min_length=2, max_length=2, alias="BILLING_SELLER_COUNTRY"
     )
+    trust_geo_headers: bool = Field(default=False, alias="TRUST_GEO_HEADERS")
+    default_geo_country: str = Field(
+        default="US", min_length=2, max_length=2, alias="DEFAULT_GEO_COUNTRY"
+    )
+    geo_price_protection_mode: str = Field(
+        default="highest_of_geo_and_billing", alias="GEO_PRICE_PROTECTION_MODE"
+    )
+    regional_pricing_overrides_json: Optional[str] = Field(
+        default=None, alias="REGIONAL_PRICING_OVERRIDES_JSON"
+    )
+
+    @field_validator("default_geo_country")
+    @classmethod
+    def validate_default_geo_country(cls, v: str) -> str:
+        code = (v or "US").strip().upper()
+        if not re.fullmatch(r"[A-Z]{2}", code):
+            logger.warning("Invalid DEFAULT_GEO_COUNTRY '%s'; falling back to 'US'.", v)
+            return "US"
+        return code
+
+    @field_validator("geo_price_protection_mode")
+    @classmethod
+    def validate_geo_price_protection_mode(cls, v: str) -> str:
+        mode = (v or "highest_of_geo_and_billing").strip().lower()
+        if mode not in ("highest_of_geo_and_billing", "strict_match"):
+            logger.warning(
+                "Unrecognized GEO_PRICE_PROTECTION_MODE '%s'; falling back to 'highest_of_geo_and_billing'.",
+                v,
+            )
+            return "highest_of_geo_and_billing"
+        return mode
+
     payments_enabled: bool = Field(default=False, alias="PAYMENTS_ENABLED")
     stripe_webhook_secret: Optional[SecretStr] = Field(default=None, alias="STRIPE_WEBHOOK_SECRET")
     admin_alert_webhook_url: Optional[SecretStr] = Field(

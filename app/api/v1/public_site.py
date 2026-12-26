@@ -23,8 +23,10 @@ from app.admin.catalog import (
     PLATFORM_CATALOG,
     build_public_catalog,
     build_public_quote,
+    parse_regional_pricing_overrides,
 )
 from app.admin.downloads import build_platform_package
+from app.admin.geo import detect_geo_country
 from app.admin.models import (
     PaymentCreateRequest,
     PaymentStatus,
@@ -232,27 +234,68 @@ class PublicSubscribeRequest(BaseModel):
         return v
 
 
+_VARY_GEO_HEADER = (
+    "CF-IPCountry, X-Client-Geo-Country, X-AppEngine-Country, "
+    "CloudFront-Viewer-Country, X-Vercel-IP-Country"
+)
+
+
+@router.get("/geo", dependencies=[Depends(check_api_rate_limit)])
+async def get_detected_geo(request: Request, response: Response) -> Dict[str, Any]:
+    """Returns server-detected geographical country (never trusts client locale/query hints)."""
+    _set_no_store(response)
+    settings = get_settings()
+    geo = detect_geo_country(
+        request.headers,
+        trust_geo_headers=settings.trust_geo_headers,
+        default_country=settings.default_geo_country,
+    )
+    return geo.to_dict(price_protection_mode=settings.geo_price_protection_mode)
+
+
 @router.get("/catalog", dependencies=[Depends(check_api_rate_limit)])
 async def get_public_catalog(
+    request: Request,
     response: Response,
-    country: str = Query(default="US", min_length=2, max_length=2),
+    country: Optional[str] = Query(default=None, min_length=2, max_length=2),
 ) -> Dict[str, Any]:
     """Returns localized plans, macOS/Windows metadata, features, and country taxes."""
-    response.headers["Cache-Control"] = "public, max-age=60"
+    settings = get_settings()
+    geo = detect_geo_country(
+        request.headers,
+        trust_geo_headers=settings.trust_geo_headers,
+        default_country=settings.default_geo_country,
+    )
+    display_country = country if country else geo.country_code
+    overrides = parse_regional_pricing_overrides(settings.regional_pricing_overrides_json)
+    response.headers["Cache-Control"] = "private, max-age=60"
+    response.headers["Vary"] = _VARY_GEO_HEADER
     return build_public_catalog(
-        country_code=country,
-        payments_enabled=get_settings().payments_enabled,
+        country_code=display_country,
+        payments_enabled=settings.payments_enabled,
+        detected_country_code=geo.country_code,
+        geo_source=geo.source,
+        geo_detected=geo.detected,
+        geo_price_protection_mode=settings.geo_price_protection_mode,
+        regional_overrides=overrides,
     )
 
 
 @router.post("/quote", dependencies=[Depends(check_api_rate_limit)])
 async def get_public_quote(
     req: PublicQuoteRequest,
+    request: Request,
     response: Response,
 ) -> Dict[str, Any]:
-    """Returns an authoritative server-computed plan, discount, currency, and tax quote."""
+    """Returns an authoritative server-computed plan, geo floor, currency, and checkout tax quote."""
     _set_no_store(response)
     settings = get_settings()
+    geo = detect_geo_country(
+        request.headers,
+        trust_geo_headers=settings.trust_geo_headers,
+        default_country=settings.default_geo_country,
+    )
+    overrides = parse_regional_pricing_overrides(settings.regional_pricing_overrides_json)
     return build_public_quote(
         plan_tier=req.plan_tier,
         country_code=req.country_code,
@@ -262,6 +305,11 @@ async def get_public_quote(
         seller_country_code=settings.billing_seller_country,
         customer_tax_id=req.customer_tax_id,
         is_b2b=req.is_b2b,
+        detected_country_code=geo.country_code,
+        geo_source=geo.source,
+        geo_detected=geo.detected,
+        geo_price_protection_mode=settings.geo_price_protection_mode,
+        regional_overrides=overrides,
     )
 
 
@@ -349,6 +397,7 @@ async def account_entitlement(
 )
 async def submit_public_subscription(
     req: PublicSubscribeRequest,
+    request: Request,
     response: Response,
     idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
     user: CustomerPublic = Depends(require_customer_user),
@@ -369,6 +418,12 @@ async def submit_public_subscription(
                     return dict(cached, duplicate=True)
 
     settings = get_settings()
+    geo = detect_geo_country(
+        request.headers,
+        trust_geo_headers=settings.trust_geo_headers,
+        default_country=settings.default_geo_country,
+    )
+    overrides = parse_regional_pricing_overrides(settings.regional_pricing_overrides_json)
     quote = build_public_quote(
         plan_tier=req.plan_tier,
         country_code=req.country_code,
@@ -378,13 +433,39 @@ async def submit_public_subscription(
         seller_country_code=settings.billing_seller_country,
         customer_tax_id=req.customer_tax_id,
         is_b2b=req.is_b2b,
+        detected_country_code=geo.country_code,
+        geo_source=geo.source,
+        geo_detected=geo.detected,
+        geo_price_protection_mode=settings.geo_price_protection_mode,
+        regional_overrides=overrides,
     )
+    masked_email = _mask_email(req.contact_email)
+    if (
+        settings.geo_price_protection_mode == "strict_match"
+        and geo.detected
+        and quote["geo_mismatch"]
+    ):
+        store.record_audit(
+            actor_user_id=user.user_id,
+            actor_email=masked_email,
+            action="website_geo_mismatch_blocked",
+            target=(
+                f"{req.org_id}:{req.plan_tier}:geo={geo.country_code}:"
+                f"billing={quote['country_code']}:floor={quote['price_floor_applied']}"
+            ),
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                f"Selected billing country ({quote['country_code']}) does not match your "
+                f"detected location ({geo.country_code})."
+            ),
+        )
 
     is_free = quote["subtotal_minor"] == 0
     sub_status = SubscriptionStatus.ACTIVE if is_free else SubscriptionStatus.TRIALING
     pay_status = PaymentStatus.SUCCEEDED if is_free else PaymentStatus.PENDING
     provider = "stripe" if (settings.payments_enabled and not is_free) else "manual"
-    masked_email = _mask_email(req.contact_email)
     period_days = 365 if req.billing_cycle == "annual" else 30
     payment_label = req.masked_payment_method or (
         "Free BYOK Tier"
@@ -447,7 +528,8 @@ async def submit_public_subscription(
         target=(
             f"{sub_rec.subscription_id}:{req.org_id}:{req.plan_tier}:{req.platform}:"
             f"{quote['billing_cycle']}:{quote['country_code']}:{quote['currency']}:"
-            f"{quote['total_minor']}"
+            f"{quote['total_minor']}:geo={quote['detected_country_code']}:"
+            f"pricing={quote['pricing_country_code']}:floor={quote['price_floor_applied']}"
         ),
     )
     await alerts.evaluate_all(store=store)
@@ -478,6 +560,14 @@ async def submit_public_subscription(
         "billing_cycle": quote["billing_cycle"],
         "seats": quote["seats"],
         "country_code": quote["country_code"],
+        "billing_country_code": quote["billing_country_code"],
+        "detected_country_code": quote["detected_country_code"],
+        "geo_source": quote["geo_source"],
+        "geo_detected": quote["geo_detected"],
+        "pricing_country_code": quote["pricing_country_code"],
+        "price_floor_applied": quote["price_floor_applied"],
+        "geo_mismatch": quote["geo_mismatch"],
+        "geo_price_note": quote["geo_price_note"],
         "currency": quote["currency"],
         "minor_unit_exponent": quote["minor_unit_exponent"],
         "subtotal_minor": quote["subtotal_minor"],
@@ -490,6 +580,7 @@ async def submit_public_subscription(
         "launch_command": platform_meta["launch_command"],
         "tax_disclaimer": quote["tax_disclaimer"],
         "fx_disclaimer": quote["fx_disclaimer"],
+        "geo_disclaimer": quote["geo_disclaimer"],
     }
     if safe_idem:
         with _idem_lock:
