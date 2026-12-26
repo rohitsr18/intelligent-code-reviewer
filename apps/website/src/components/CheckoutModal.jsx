@@ -539,19 +539,20 @@ export default function CheckoutModal({
               </span>
               <button type="submit" className="btn btn-primary" disabled={submitting}>
                 {submitting
-                  ? "Starting…"
+                  ? "Submitting…"
                   : trialEligible
-                    ? "Start 7-Day Free Trial"
-                    : "Confirm Subscription"}
+                    ? "Continue to Payment Confirmation"
+                    : "Continue to Payment"}
               </button>
             </div>
           </form>
         ) : (
           <div className="receipt-box" aria-live="polite">
-            <div className="inline-alert inline-ok">
+            <div className={`inline-alert ${receipt.download_ready ? "inline-ok" : "inline-warn"}`}>
               {receipt.download_ready
-                ? `Your ${receipt.trial_days}-day free trial is active! Both macOS and Windows downloads are unlocked in My Account.`
-                : "Subscription request submitted! Downloads unlock once payment is confirmed."}
+                ? "Payment confirmed! Complete CodeClap code reviewer access and macOS/Windows downloads are unlocked."
+                : receipt.message ||
+                  "Awaiting payment gateway confirmation. Complete CodeClap reviewer access and downloads unlock immediately once payment is confirmed, and you will receive an email notification."}
             </div>
             <div className="receipt-grid">
               {[
@@ -643,7 +644,7 @@ export default function CheckoutModal({
                   if (onOpenAccount) onOpenAccount();
                 }}
               >
-                {receipt.download_ready ? "Download Software Now" : "View Subscription Status"}
+                {receipt.download_ready ? "Download Software Now" : "Check Payment Status"}
               </button>
               <button type="button" className="btn btn-outline btn-sm" onClick={onClose}>
                 Done

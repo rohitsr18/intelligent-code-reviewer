@@ -226,15 +226,22 @@ async def test_billing_idempotency_is_owner_scoped_and_review_gate_ignores_spoof
     orig_enforce = settings.subscription_enforcement_enabled
     try:
         settings.subscription_enforcement_enabled = True
-        get_admin_store().create_subscription(
+        spoofed = get_admin_store().create_subscription(
             SubscriptionCreateRequest(
                 org_id="victim-user-99",
                 org_name="Spoofed Org",
                 plan_tier="individual",
-                status=SubscriptionStatus.ACTIVE,
+                status=SubscriptionStatus.PENDING_PAYMENT,
                 monthly_amount_cents=1900,
                 owner_user_id="attacker-user-1",
             )
+        )
+        get_admin_store().confirm_subscription_payment(
+            spoofed.subscription_id,
+            amount_paid_minor=spoofed.total_with_tax_minor,
+            currency=spoofed.currency,
+            provider="stripe",
+            event_id="evt_spoof_confirmed_1",
         )
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://localhost:8080"

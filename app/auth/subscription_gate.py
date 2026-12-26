@@ -32,7 +32,11 @@ def _ensure_utc(dt: Optional[datetime]) -> Optional[datetime]:
 
 
 def is_subscription_entitled(sub: SubscriptionRecord, *, now: Optional[datetime] = None) -> bool:
-    """Returns True only while a subscription or trial is actively within its valid window."""
+    """Returns True ONLY after payment gateway confirmation and within the valid window."""
+    if not sub.payment_confirmed:
+        return False
+    if sub.status == SubscriptionStatus.PENDING_PAYMENT:
+        return False
     eval_now = now or datetime.now(timezone.utc)
     if sub.status == SubscriptionStatus.ACTIVE:
         end_dt = _ensure_utc(sub.current_period_end)
@@ -109,6 +113,33 @@ def get_subscription_access_state(
         }
 
     if mine:
+        pending = next(
+            (
+                s
+                for s in mine
+                if s.status == SubscriptionStatus.PENDING_PAYMENT
+                or (
+                    not s.payment_confirmed
+                    and s.status in (SubscriptionStatus.ACTIVE, SubscriptionStatus.TRIALING)
+                )
+            ),
+            None,
+        )
+        if pending is not None:
+            return {
+                "has_access": False,
+                "code": "PAYMENT_PENDING",
+                "status": pending.status.value,
+                "subscription_id": pending.subscription_id,
+                "access_until": None,
+                "ended_at": None,
+                "notification_message": (
+                    "Waiting for payment gateway confirmation. Complete CodeClap code reviewer "
+                    "access and software downloads will unlock immediately once your payment is "
+                    "confirmed, and we will send you a confirmation email."
+                ),
+                "notification_severity": "warning",
+            }
         latest = mine[0]
         end_dt = _ensure_utc(
             latest.current_period_end or latest.trial_ends_at or latest.canceled_at

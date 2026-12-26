@@ -409,6 +409,13 @@ class CustomerAuthStore:
             )
             return raw_token, csrf_token, target.to_public()
 
+    def get_user_by_id(self, user_id: str) -> Optional[CustomerPublic]:
+        if not user_id:
+            return None
+        with self._lock:
+            rec = self._users.get(user_id)
+            return rec.to_public() if rec is not None else None
+
     def get_session(self, raw_token: str) -> Optional[Tuple[CustomerPublic, str]]:
         if not raw_token:
             return None

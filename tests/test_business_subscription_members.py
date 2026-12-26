@@ -5,7 +5,7 @@ import pytest
 
 from app.admin.alerts import get_alert_engine
 from app.admin.monitor import get_performance_monitor
-from app.admin.store import AdminOperationsStore
+from app.admin.store import AdminOperationsStore, get_admin_store
 from app.admin.user_auth import USER_CSRF_HEADER, CustomerPublic, get_customer_auth_store
 from app.api.v1.public_site import _eligible_member_email
 from app.core.config import get_settings
@@ -119,6 +119,22 @@ async def test_individual_locks_one_user_and_business_caps_ten_added_users(monke
         biz_sub_id = r_biz.json()["subscription_id"]
         assert r_biz.json()["max_member_users"] == 9
         assert r_biz.json()["total_minor"] == 16000  # US default 0% tax override -> flat $160.00
+        # Before payment confirmation, adding seats is blocked (409)
+        assert (
+            await admin_client.post(
+                f"/api/v1/public/subscriptions/{biz_sub_id}/members",
+                json={"email": "dev1@acme.test", "display_name": "Dev 1"},
+                headers={USER_CSRF_HEADER: csrf_admin},
+            )
+        ).status_code == 409
+        # Confirm payment gateway event -> Business subscription unlocks immediately
+        get_admin_store().confirm_subscription_payment(
+            biz_sub_id,
+            amount_paid_minor=r_biz.json()["total_minor"],
+            currency=r_biz.json()["currency"],
+            provider="stripe",
+            event_id="evt_biz_confirm_1",
+        )
 
         # Admin cannot consume an added-member slot with their own email (422)
         assert (
@@ -274,6 +290,14 @@ async def test_business_members_across_split_microservices(monkeypatch):
         assert r_sub.status_code == 201
         sub_id = r_sub.json()["subscription_id"]
         assert r_sub.json()["max_member_users"] == 19
+        # Confirm payment gateway event inside billing store before seat management
+        ops.confirm_subscription_payment(
+            sub_id,
+            amount_paid_minor=r_sub.json()["total_minor"],
+            currency=r_sub.json()["currency"],
+            provider="stripe",
+            event_id="evt_mesh_biz_confirm_1",
+        )
 
         r_add = await admin_c.post(
             f"/api/v1/public/subscriptions/{sub_id}/members",

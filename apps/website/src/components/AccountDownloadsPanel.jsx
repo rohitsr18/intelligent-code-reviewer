@@ -627,7 +627,8 @@ export default function AccountDownloadsPanel({
                   : "";
                 const canCancel =
                   !isMember &&
-                  (s.status === "trialing" ||
+                  (s.status === "pending_payment" ||
+                    s.status === "trialing" ||
                     s.status === "past_due" ||
                     (s.status === "active" && s.auto_renew && !s.cancel_at_period_end));
                 return (
@@ -648,6 +649,16 @@ export default function AccountDownloadsPanel({
                                 <span className="sub-card-inline">
                                   <CardBrandLogo id={s.card_brand} size="sm" />
                                   {s.card_last4 ? <span>•••• {s.card_last4}</span> : null}
+                                </span>
+                              ) : null}
+                              {s.status === "pending_payment" ? (
+                                <span>
+                                  • Awaiting payment gateway confirmation (locked until confirmed)
+                                </span>
+                              ) : null}
+                              {s.payment_confirmed && s.payment_confirmed_at ? (
+                                <span>
+                                  • Payment confirmed {String(s.payment_confirmed_at).slice(0, 10)}
                                 </span>
                               ) : null}
                               {s.status === "trialing" && s.trial_ends_at ? (
@@ -678,11 +689,13 @@ export default function AccountDownloadsPanel({
                           <span className="badge-glow">Member Seat</span>
                         ) : null}
                         <span className={`status-badge status-${s.status}`}>
-                          {s.status === "trialing"
-                            ? "7-day trial"
-                            : s.status === "active" && s.cancel_at_period_end
-                              ? "ending"
-                              : s.status}
+                          {s.status === "pending_payment"
+                            ? "awaiting payment"
+                            : s.status === "trialing"
+                              ? "7-day trial"
+                              : s.status === "active" && s.cancel_at_period_end
+                                ? "ending"
+                                : s.status}
                         </span>
                         {!isMember ? (
                           <strong>
@@ -696,7 +709,11 @@ export default function AccountDownloadsPanel({
                             disabled={cancelingId === s.subscription_id}
                             onClick={() => setConfirmCancelId(s.subscription_id)}
                           >
-                            {s.status === "trialing" ? "Cancel Trial" : "Cancel Subscription"}
+                            {s.status === "pending_payment"
+                              ? "Cancel Checkout"
+                              : s.status === "trialing"
+                                ? "Cancel Trial"
+                                : "Cancel Subscription"}
                           </button>
                         ) : null}
                       </div>
@@ -705,9 +722,11 @@ export default function AccountDownloadsPanel({
                       <div className="inline-alert inline-warn" role="alertdialog" aria-label="Confirm cancellation">
                         <div className="members-head">
                           <span>
-                            {s.status === "trialing"
-                              ? "Cancel your 7-day free trial now? No automatic charge will occur."
-                              : `Cancel your ${planLabel} subscription? Payments for charged billing periods are non-refundable (except where required by applicable law). You will keep full access until ${periodEndStr || "the end of the current paid period"}.`}
+                            {s.status === "pending_payment"
+                              ? "Cancel this pending checkout? No payment has been confirmed."
+                              : s.status === "trialing"
+                                ? "Cancel your 7-day free trial now? No automatic charge will occur."
+                                : `Cancel your ${planLabel} subscription? Payments for charged billing periods are non-refundable (except where required by applicable law). You will keep full access until ${periodEndStr || "the end of the current paid period"}.`}
                           </span>
                           <div className="header-cta">
                             <button

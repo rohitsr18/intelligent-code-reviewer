@@ -34,13 +34,13 @@ from app.admin.models import (
     SubscriptionStatusUpdateRequest,
     TaxQuoteRequest,
 )
+from app.admin.payment_confirmation import process_stripe_webhook_event
 from app.admin.store import AdminOperationsStore, SubscriptionMemberError, get_admin_store
 from app.admin.tax import (
     TAX_DISCLAIMER,
     calculate_tax,
     get_country_tax_profile,
     list_country_tax_profiles,
-    resolve_country_for_webhook,
 )
 from app.api.v1.public_site import (
     _IDEM_KEY_SAFE_RE,
@@ -240,23 +240,20 @@ def create_app(*, store: Optional[AdminOperationsStore] = None) -> FastAPI:
             if trial_ends_at
             else None
         )
-        sub_status = SubscriptionStatus.TRIALING
+        # Strict fail-closed policy: NEVER unlock CodeClap until payment gateway confirms payment.
+        sub_status = SubscriptionStatus.PENDING_PAYMENT
         pay_status = PaymentStatus.PENDING
         provider = "stripe" if settings.payments_enabled else "manual"
         period_days = 365 if req.billing_cycle == "annual" else 30
         brand_label = CARD_BRAND_LABELS.get(req.card_brand, req.card_brand.title())
         if req.card_brand == "upi":
-            payment_label = req.masked_payment_method or (
-                "UPI AutoPay (7-day trial)"
-                if eff_trial_days > 0
-                else "UPI AutoPay (checkout pending)"
+            payment_label = (
+                req.masked_payment_method or "UPI AutoPay (awaiting gateway confirmation)"
             )
         else:
             card_suffix = f" •••• {req.card_last4}" if req.card_last4 else ""
             payment_label = req.masked_payment_method or (
-                f"{brand_label}{card_suffix} (7-day trial)"
-                if eff_trial_days > 0
-                else f"{brand_label}{card_suffix} (checkout pending)"
+                f"{brand_label}{card_suffix} (awaiting confirmation)"
             )
         monthly_equiv_subtotal = (
             round(quote["subtotal_minor"] / 12)
@@ -292,6 +289,7 @@ def create_app(*, store: Optional[AdminOperationsStore] = None) -> FastAPI:
                 ),
             ),
             seller_country_code=seller,
+            contact_email=req.contact_email,
         )
         pay_rec, _ = ops_store.record_payment(
             PaymentCreateRequest(
@@ -317,7 +315,7 @@ def create_app(*, store: Optional[AdminOperationsStore] = None) -> FastAPI:
                 f"{sub_rec.subscription_id}:{effective_org_id}:{req.plan_tier}:{req.platform}:"
                 f"{quote['billing_cycle']}:{quote['country_code']}:{quote['currency']}:"
                 f"{quote['total_minor']}:trial={eff_trial_days}d:card={req.card_brand}:"
-                f"geo={quote['detected_country_code']}:"
+                f"status=pending_payment:geo={quote['detected_country_code']}:"
                 f"pricing={quote['pricing_country_code']}:floor={quote['price_floor_applied']}"
             ),
         )
@@ -328,7 +326,15 @@ def create_app(*, store: Optional[AdminOperationsStore] = None) -> FastAPI:
             "payment_id": pay_rec.payment_id,
             "subscription_status": sub_rec.status.value,
             "payment_status": pay_rec.status.value,
-            "download_ready": eff_trial_days > 0,
+            "payment_confirmed": False,
+            "confirmation_required": True,
+            "download_ready": False,
+            "allowed_downloads": [],
+            "message": (
+                "Your subscription is awaiting payment gateway confirmation. Complete CodeClap "
+                "code reviewer access and downloads unlock immediately once payment is confirmed, "
+                "and a confirmation email will be sent."
+            ),
             "trial_days": eff_trial_days,
             "trial_eligible": trial_eligible,
             "trial_ends_at": trial_ends_at.isoformat() if trial_ends_at else None,
@@ -341,17 +347,9 @@ def create_app(*, store: Optional[AdminOperationsStore] = None) -> FastAPI:
             "auto_renew": True,
             "trial_disclosure": quote["trial_disclosure"],
             "mode": (
-                "trial_active_hosted_card_tokenization"
-                if (eff_trial_days > 0 and settings.payments_enabled)
-                else (
-                    "trial_active_card_pending_provider"
-                    if eff_trial_days > 0
-                    else (
-                        "awaiting_provider_confirmation"
-                        if settings.payments_enabled
-                        else "invoice_pending_admin_confirmation"
-                    )
-                )
+                "awaiting_gateway_confirmation"
+                if settings.payments_enabled
+                else "invoice_pending_gateway_confirmation"
             ),
             "org_id": sub_rec.org_id,
             "plan_tier": quote["plan_tier"],
@@ -567,12 +565,24 @@ def create_app(*, store: Optional[AdminOperationsStore] = None) -> FastAPI:
         subscription_id: str,
         req: SubscriptionStatusUpdateRequest,
     ) -> SubscriptionRecord:
-        updated = ops_store.update_subscription_status(subscription_id, req.status)
-        if updated is None:
+        existing = ops_store.get_subscription(subscription_id)
+        if existing is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Subscription '{subscription_id}' not found",
             )
+        if (
+            req.status in (SubscriptionStatus.ACTIVE, SubscriptionStatus.TRIALING)
+            and not existing.payment_confirmed
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    "Cannot unlock subscription before payment is confirmed by the payment gateway."
+                ),
+            )
+        updated = ops_store.update_subscription_status(subscription_id, req.status)
+        assert updated is not None
         return updated
 
     @billing_app.post(
@@ -686,86 +696,7 @@ def create_app(*, store: Optional[AdminOperationsStore] = None) -> FastAPI:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Webhook payload must be a JSON object.",
             )
-        event_id = str(event.get("id") or "")
-        event_type = str(event.get("type") or "")
-        obj = (
-            ((event.get("data") or {}).get("object")) if isinstance(event.get("data"), dict) else {}
-        )
-        if not isinstance(obj, dict):
-            obj = {}
-        if event_type in ("invoice.payment_succeeded", "invoice.payment_failed"):
-            raw_org_id = str(obj.get("customer") or "unknown-org")
-            sanitized_org = _STRIPE_ORG_SAFE_RE.sub("-", raw_org_id).strip("-")[:64]
-            safe_org_id = (
-                sanitized_org if (sanitized_org and sanitized_org[0].isalnum()) else "stripe-org"
-            )
-            raw_amount = (
-                obj.get("amount_paid")
-                if event_type.endswith("succeeded")
-                else obj.get("amount_due")
-            )
-            amount = (
-                int(raw_amount)
-                if isinstance(raw_amount, int)
-                and not isinstance(raw_amount, bool)
-                and raw_amount >= 0
-                else 0
-            )
-            currency = str(obj.get("currency") or "USD").upper()[:3]
-            if len(currency) != 3 or not currency.isalpha():
-                currency = "USD"
-            cust_addr = obj.get("customer_address")
-            country_hint = (
-                str(cust_addr.get("country") or "")
-                if isinstance(cust_addr, dict)
-                else str(obj.get("account_country") or "")
-            )
-            seller, _ = _seller_country_and_currency()
-            resolved_country = resolve_country_for_webhook(country_hint or None, currency, seller)
-            resolved_currency = get_country_tax_profile(resolved_country).currency
-            raw_tax = obj.get("tax")
-            tax_minor = (
-                int(raw_tax)
-                if isinstance(raw_tax, int) and not isinstance(raw_tax, bool) and raw_tax >= 0
-                else None
-            )
-            pay_status = (
-                PaymentStatus.SUCCEEDED
-                if event_type.endswith("succeeded")
-                else PaymentStatus.FAILED
-            )
-            rec, created = ops_store.record_payment(
-                PaymentCreateRequest(
-                    subscription_id=str(obj.get("subscription") or "")[:64] or None,
-                    org_id=safe_org_id,
-                    country_code=resolved_country,
-                    amount_cents=amount,
-                    currency=resolved_currency,
-                    tax_inclusive=True,
-                    override_tax_amount_minor=tax_minor,
-                    status=pay_status,
-                    provider="stripe",
-                    external_invoice_id=str(obj.get("id") or "")[:128] or None,
-                    external_event_id=event_id[:128] or None,
-                    masked_payment_method="Stripe Invoice",
-                    failure_reason=(
-                        "Invoice payment failed" if pay_status == PaymentStatus.FAILED else None
-                    ),
-                ),
-                seller_country_code=seller,
-            )
-            if created:
-                ops_store.record_audit(
-                    actor_user_id="stripe-webhook",
-                    actor_email="stripe@webhook.local",
-                    action=f"stripe_{event_type.replace('.', '_')}",
-                    target=(
-                        f"{rec.payment_id}:{rec.org_id}:{rec.status.value}:"
-                        f"{rec.country_code}:{rec.currency}:{rec.total_minor}"
-                    ),
-                )
-            return {"status": "processed" if created else "duplicate", "payment_id": rec.payment_id}
-        return {"status": "ignored", "event_type": event_type}
+        return await process_stripe_webhook_event(event, store=ops_store, settings=settings)
 
     return billing_app
 

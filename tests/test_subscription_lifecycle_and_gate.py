@@ -261,19 +261,33 @@ async def test_non_refundable_cancel_period_end_and_fail_closed_gate(monkeypatch
             assert r_nosub.status_code == 402
             assert r_nosub.json()["detail"]["code"] == "SUBSCRIPTION_REQUIRED"
 
-            # 3) Active paid subscription unlocks full service until current_period_end
+            # 3) Active paid & gateway-confirmed subscription unlocks full service
             period_end = datetime.now(timezone.utc) + timedelta(days=20)
             sub = ops_store.create_subscription(
                 SubscriptionCreateRequest(
                     plan_tier="individual",
-                    status=SubscriptionStatus.ACTIVE,
+                    status=SubscriptionStatus.PENDING_PAYMENT,
                     country_code="US",
                     monthly_amount_cents=2400,
                     owner_user_id=uid,
                     current_period_end=period_end,
                     auto_renew=True,
-                )
+                ),
+                contact_email="paid@example.com",
             )
+            # Still locked until payment gateway confirms!
+            r_pending = await c.get("/api/v1/review/models")
+            assert r_pending.status_code == 402
+            assert r_pending.json()["detail"]["code"] == "PAYMENT_PENDING"
+
+            sub, outcome = ops_store.confirm_subscription_payment(
+                sub.subscription_id,
+                amount_paid_minor=sub.total_with_tax_minor,
+                currency=sub.currency,
+                provider="stripe",
+                event_id="evt_paid_sub_1",
+            )
+            assert outcome == "confirmed" and sub is not None
             r_ok = await c.get("/api/v1/review/models")
             assert r_ok.status_code == 200
 

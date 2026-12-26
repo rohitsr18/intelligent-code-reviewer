@@ -257,6 +257,20 @@ class Settings(BaseSettings):
     live_fx_enabled: bool = Field(default=True, alias="LIVE_FX_ENABLED")
     fx_cache_ttl_seconds: int = Field(default=3600, ge=60, le=86400, alias="FX_CACHE_TTL_SECONDS")
     stripe_webhook_secret: Optional[SecretStr] = Field(default=None, alias="STRIPE_WEBHOOK_SECRET")
+    smtp_host: Optional[str] = Field(default=None, alias="SMTP_HOST")
+    smtp_port: int = Field(default=587, ge=1, le=65535, alias="SMTP_PORT")
+    smtp_username: Optional[str] = Field(default=None, alias="SMTP_USERNAME")
+    smtp_password: Optional[SecretStr] = Field(default=None, alias="SMTP_PASSWORD")
+    smtp_from_email: str = Field(default="no-reply@codeclap.dev", alias="SMTP_FROM_EMAIL")
+    smtp_use_tls: bool = Field(default=True, alias="SMTP_USE_TLS")
+    payment_email_webhook_url: Optional[SecretStr] = Field(
+        default=None, alias="PAYMENT_EMAIL_WEBHOOK_URL"
+    )
+    payment_email_allowed_hosts: List[str] = Field(
+        default_factory=lambda: ["api.resend.com", "api.sendgrid.com", "api.postmarkapp.com"],
+        alias="PAYMENT_EMAIL_ALLOWED_HOSTS",
+    )
+    public_app_url: Optional[str] = Field(default=None, alias="PUBLIC_APP_URL")
     admin_alert_webhook_url: Optional[SecretStr] = Field(
         default=None, alias="ADMIN_ALERT_WEBHOOK_URL"
     )

@@ -223,6 +223,15 @@ def _build_entitlement(user: CustomerPublic, store: AdminOperationsStore) -> Dic
                 "cancellation_reason": s.cancellation_reason,
                 "auto_renew": s.auto_renew,
                 "cancel_at_period_end": s.cancel_at_period_end,
+                "payment_confirmed": s.payment_confirmed,
+                "payment_confirmed_at": (
+                    s.payment_confirmed_at.isoformat() if s.payment_confirmed_at else None
+                ),
+                "confirmation_email_sent_at": (
+                    s.confirmation_email_sent_at.isoformat()
+                    if s.confirmation_email_sent_at
+                    else None
+                ),
                 "allowed_downloads": (
                     allowed_download_platforms(s.platform) if _is_entitled_sub(s) else []
                 ),
@@ -895,21 +904,18 @@ async def submit_public_subscription(
         if trial_ends_at
         else None
     )
-    sub_status = SubscriptionStatus.TRIALING
+    # Strict fail-closed policy: NEVER unlock CodeClap until the payment gateway confirms payment.
+    sub_status = SubscriptionStatus.PENDING_PAYMENT
     pay_status = PaymentStatus.PENDING
     provider = "stripe" if settings.payments_enabled else "manual"
     period_days = 365 if req.billing_cycle == "annual" else 30
     brand_label = CARD_BRAND_LABELS.get(req.card_brand, req.card_brand.title())
     if req.card_brand == "upi":
-        payment_label = req.masked_payment_method or (
-            "UPI AutoPay (7-day trial)" if eff_trial_days > 0 else "UPI AutoPay (checkout pending)"
-        )
+        payment_label = req.masked_payment_method or "UPI AutoPay (awaiting gateway confirmation)"
     else:
         card_suffix = f" •••• {req.card_last4}" if req.card_last4 else ""
         payment_label = req.masked_payment_method or (
-            f"{brand_label}{card_suffix} (7-day trial)"
-            if eff_trial_days > 0
-            else f"{brand_label}{card_suffix} (checkout pending)"
+            f"{brand_label}{card_suffix} (awaiting confirmation)"
         )
     monthly_equiv_subtotal = (
         round(quote["subtotal_minor"] / 12)
@@ -946,6 +952,7 @@ async def submit_public_subscription(
             ),
         ),
         seller_country_code=settings.billing_seller_country,
+        contact_email=req.contact_email,
     )
 
     pay_rec, _ = store.record_payment(
@@ -973,13 +980,13 @@ async def submit_public_subscription(
             f"{sub_rec.subscription_id}:{effective_org_id}:{req.plan_tier}:{req.platform}:"
             f"{quote['billing_cycle']}:{quote['country_code']}:{quote['currency']}:"
             f"{quote['total_minor']}:trial={eff_trial_days}d:card={req.card_brand}:"
-            f"geo={quote['detected_country_code']}:"
+            f"status=pending_payment:geo={quote['detected_country_code']}:"
             f"pricing={quote['pricing_country_code']}:floor={quote['price_floor_applied']}"
         ),
     )
     await alerts.evaluate_all(store=store)
 
-    download_ready = eff_trial_days > 0
+    download_ready = False
     platform_meta = PLATFORM_CATALOG[req.platform]
     confirmation: Dict[str, Any] = {
         "duplicate": False,
@@ -987,8 +994,15 @@ async def submit_public_subscription(
         "payment_id": pay_rec.payment_id,
         "subscription_status": sub_rec.status.value,
         "payment_status": pay_rec.status.value,
+        "payment_confirmed": False,
+        "confirmation_required": True,
         "download_ready": download_ready,
-        "allowed_downloads": allowed_download_platforms(sub_rec.platform) if download_ready else [],
+        "allowed_downloads": [],
+        "message": (
+            "Your subscription is awaiting payment gateway confirmation. Complete CodeClap "
+            "code reviewer access and downloads unlock immediately once payment is confirmed, "
+            "and a confirmation email will be sent."
+        ),
         "trial_days": eff_trial_days,
         "trial_eligible": trial_eligible,
         "trial_ends_at": trial_ends_at.isoformat() if trial_ends_at else None,
@@ -1001,17 +1015,9 @@ async def submit_public_subscription(
         "auto_renew": True,
         "trial_disclosure": quote["trial_disclosure"],
         "mode": (
-            "trial_active_hosted_card_tokenization"
-            if (eff_trial_days > 0 and settings.payments_enabled)
-            else (
-                "trial_active_card_pending_provider"
-                if eff_trial_days > 0
-                else (
-                    "awaiting_provider_confirmation"
-                    if settings.payments_enabled
-                    else "invoice_pending_admin_confirmation"
-                )
-            )
+            "awaiting_gateway_confirmation"
+            if settings.payments_enabled
+            else "invoice_pending_gateway_confirmation"
         ),
         "org_id": sub_rec.org_id,
         "plan_tier": quote["plan_tier"],

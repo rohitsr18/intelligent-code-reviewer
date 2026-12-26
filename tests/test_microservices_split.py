@@ -231,6 +231,44 @@ async def test_13_service_mesh_isolation_auth_and_live_sync(monkeypatch):
                     headers=adm,
                 )
             ).status_code == 200
+            # Manual admin unlock before gateway payment confirmation MUST return 409
+            assert (
+                await gw.put(
+                    f"/api/v1/admin/subscriptions/{sub_id}/status",
+                    json={"status": "active"},
+                    headers=adm,
+                )
+            ).status_code == 409
+            # Confirmed payment webhook through gateway -> billing-tax unlocks immediately
+            sub_meta = next(s for s in subs if s["subscription_id"] == sub_id)
+            ok_payload = json.dumps(
+                {
+                    "id": "evt_mesh_paid_1",
+                    "type": "invoice.payment_succeeded",
+                    "data": {
+                        "object": {
+                            "id": "inv_m_paid_1",
+                            "metadata": {"subscription_id": sub_id},
+                            "amount_paid": sub_meta["total_with_tax_minor"],
+                            "currency": sub_meta["currency"].lower(),
+                        }
+                    },
+                }
+            ).encode("utf-8")
+            ok_sig = hmac.new(
+                b"whsec_mesh_secret_123",
+                f"{ts}.".encode("ascii") + ok_payload,
+                hashlib.sha256,
+            ).hexdigest()
+            r_wh_ok = await gw.post(
+                "/api/v1/admin/webhooks/stripe",
+                content=ok_payload,
+                headers={
+                    "stripe-signature": f"t={ts},v1={ok_sig}",
+                    "Content-Type": "application/json",
+                },
+            )
+            assert r_wh_ok.status_code == 200 and r_wh_ok.json()["subscription_unlocked"] is True
             assert (
                 await gw.put(
                     f"/api/v1/admin/subscriptions/{sub_id}/status",
@@ -287,8 +325,12 @@ async def test_13_service_mesh_isolation_auth_and_live_sync(monkeypatch):
                 },
                 headers={"X-User-CSRF": r_iso_reg.json()["csrf_token"]},
             )
-            assert r_iso.status_code == 201 and r_iso.json()["subscription_status"] == "trialing"
-            assert r_iso.json()["trial_days"] == 7 and r_iso.json()["download_ready"] is True
+            assert (
+                r_iso.status_code == 201
+                and r_iso.json()["subscription_status"] == "pending_payment"
+            )
+            assert r_iso.json()["payment_confirmed"] is False
+            assert r_iso.json()["trial_days"] == 7 and r_iso.json()["download_ready"] is False
 
         await gw_reg.aclose_all()
         await admin_reg.aclose_all()

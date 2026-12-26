@@ -23,6 +23,7 @@ def _reject_raw_pan(v: Optional[str]) -> Optional[str]:
 
 
 class SubscriptionStatus(str, Enum):
+    PENDING_PAYMENT = "pending_payment"
     TRIALING = "trialing"
     ACTIVE = "active"
     PAST_DUE = "past_due"
@@ -188,6 +189,12 @@ class SubscriptionRecord(BaseModel):
     auto_renew: bool = True
     cancel_at_period_end: bool = False
     canceled_at: Optional[datetime] = None
+    payment_confirmed: bool = False
+    payment_confirmed_at: Optional[datetime] = None
+    payment_confirmation_event_id: Optional[str] = None
+    payment_confirmation_invoice_id: Optional[str] = None
+    payment_confirmation_provider: Optional[str] = None
+    confirmation_email_sent_at: Optional[datetime] = None
     current_period_start: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     current_period_end: Optional[datetime] = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))

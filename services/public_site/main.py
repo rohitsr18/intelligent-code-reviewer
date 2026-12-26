@@ -77,7 +77,11 @@ def _require_client(reg: ServiceRegistry, name: str):
 
 
 def _is_raw_sub_entitled(sub: Dict[str, Any]) -> bool:
+    if not sub.get("payment_confirmed"):
+        return False
     st = str(sub.get("status") or "")
+    if st == "pending_payment":
+        return False
     now = datetime.now(timezone.utc)
     if st == "active":
         end_raw = sub.get("current_period_end")
@@ -168,6 +172,9 @@ async def _fetch_entitlement(
             "cancellation_reason": s.get("cancellation_reason"),
             "auto_renew": s.get("auto_renew", True),
             "cancel_at_period_end": s.get("cancel_at_period_end", False),
+            "payment_confirmed": bool(s.get("payment_confirmed", False)),
+            "payment_confirmed_at": s.get("payment_confirmed_at"),
+            "confirmation_email_sent_at": s.get("confirmation_email_sent_at"),
             "allowed_downloads": (
                 allowed_download_platforms(str(s.get("platform") or "web"))
                 if _is_raw_sub_entitled(s)
@@ -231,23 +238,46 @@ async def _fetch_entitlement(
             notif_msg = None
             notif_sev = "none"
     elif mine:
-        latest = mine[0]
-        l_end = (
-            latest.get("current_period_end")
-            or latest.get("trial_ends_at")
-            or latest.get("canceled_at")
+        pending = next(
+            (
+                s
+                for s in mine
+                if str(s.get("status") or "") == "pending_payment"
+                or (
+                    not s.get("payment_confirmed")
+                    and str(s.get("status") or "") in ("active", "trialing")
+                )
+            ),
+            None,
         )
-        access_code = "SUBSCRIPTION_EXPIRED"
-        ended_at = str(l_end) if l_end else None
-        access_until = None
-        date_lbl = str(l_end)[:10] if l_end else ""
-        notif_msg = (
-            f"Your CodeClap subscription ended on {date_lbl}. "
-            "Subscribe again to continue using CodeClap services."
-            if date_lbl
-            else "Your CodeClap subscription has ended. Subscribe again to continue using CodeClap services."
-        )
-        notif_sev = "error"
+        if pending is not None:
+            access_code = "PAYMENT_PENDING"
+            ended_at = None
+            access_until = None
+            notif_msg = (
+                "Waiting for payment gateway confirmation. Complete CodeClap code reviewer "
+                "access and software downloads will unlock immediately once your payment is "
+                "confirmed, and we will send you a confirmation email."
+            )
+            notif_sev = "warning"
+        else:
+            latest = mine[0]
+            l_end = (
+                latest.get("current_period_end")
+                or latest.get("trial_ends_at")
+                or latest.get("canceled_at")
+            )
+            access_code = "SUBSCRIPTION_EXPIRED"
+            ended_at = str(l_end) if l_end else None
+            access_until = None
+            date_lbl = str(l_end)[:10] if l_end else ""
+            notif_msg = (
+                f"Your CodeClap subscription ended on {date_lbl}. "
+                "Subscribe again to continue using CodeClap services."
+                if date_lbl
+                else "Your CodeClap subscription has ended. Subscribe again to continue using CodeClap services."
+            )
+            notif_sev = "error"
     else:
         access_code = "SUBSCRIPTION_REQUIRED"
         ended_at = None
