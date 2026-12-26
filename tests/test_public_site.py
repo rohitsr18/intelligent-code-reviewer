@@ -3,13 +3,16 @@
 import hashlib
 import io
 import zipfile
+from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
 
 from app.admin.alerts import get_alert_engine
 from app.admin.catalog import build_public_quote, compute_unit_price_minor
+from app.admin.models import SubscriptionStatus
 from app.admin.monitor import get_performance_monitor
+from app.admin.store import get_admin_store
 from app.admin.user_auth import USER_CSRF_HEADER, USER_SESSION_COOKIE, get_customer_auth_store
 from app.core.config import get_settings
 from app.main import app
@@ -17,10 +20,11 @@ from services.gateway.main import create_app as create_gateway_app
 
 
 def test_server_authoritative_pricing_and_fx_math():
-    assert compute_unit_price_minor("community_byok", "US") == 0
     assert compute_unit_price_minor("team_flat", "US") == 1900
     assert compute_unit_price_minor("team_flat", "IN") == 159600
     assert compute_unit_price_minor("team_flat", "JP") == 2907
+    with pytest.raises(ValueError, match="Unsupported plan_tier"):
+        compute_unit_price_minor("community_byok", "US")
 
     q_ent = build_public_quote(
         plan_tier="enterprise_vpc",
@@ -100,9 +104,13 @@ async def test_public_website_customer_auth_subscription_gate_and_downloads(monk
             assert (await anon.get("/static/website/assets/website.css")).status_code == 200
             assert (await anon.get("/static/website/assets/website.js")).status_code == 200
 
-            # Catalog localized for India
+            # Catalog localized for India — zero free tier, 7-day trial + global card brands!
             r_cat = await anon.get("/api/v1/public/catalog?country=IN")
             assert r_cat.status_code == 200 and r_cat.json()["active_country"]["currency"] == "INR"
+            assert r_cat.json()["free_tier_available"] is False
+            assert r_cat.json()["trial_days"] == 7
+            assert "visa" in {b["id"] for b in r_cat.json()["supported_card_brands"]}
+            assert all(p["id"] != "community_byok" for p in r_cat.json()["plans"])
 
             # Unauthenticated subscribe & download MUST fail closed (401)
             win_payload = {
@@ -114,7 +122,10 @@ async def test_public_website_customer_auth_subscription_gate_and_downloads(monk
                 "seats": 3,
                 "billing_cycle": "annual",
                 "platform": "windows",
+                "card_brand": "mastercard",
+                "card_last4": "4242",
                 "accepted_terms": True,
+                "accepted_trial_terms": True,
                 "total_minor": 1,
             }
             assert (
@@ -179,7 +190,7 @@ async def test_public_website_customer_auth_subscription_gate_and_downloads(monk
                 )
             ).json()
 
-            # Paid Windows subscription stays trialing/pending -> download blocked (402)!
+            # First-time user gets 7-day free trial ($0 due today) -> BOTH OS downloads unlocked!
             r_win1 = await user_a.post(
                 "/api/v1/public/subscribe",
                 json=win_payload,
@@ -188,8 +199,11 @@ async def test_public_website_customer_auth_subscription_gate_and_downloads(monk
             assert r_win1.status_code == 201
             win_data = r_win1.json()
             assert win_data["total_minor"] == q["total_minor"]
-            assert win_data["download_ready"] is False
-            assert (await user_a.get("/api/v1/public/downloads/windows")).status_code == 402
+            assert win_data["trial_days"] == 7
+            assert win_data["due_today_minor"] == 0
+            assert win_data["card_brand"] == "mastercard"
+            assert win_data["card_last4"] == "4242"
+            assert win_data["download_ready"] is True
 
             # Idempotent retry returns duplicate=True
             r_win2 = await user_a.post(
@@ -199,8 +213,8 @@ async def test_public_website_customer_auth_subscription_gate_and_downloads(monk
             )
             assert r_win2.status_code == 200 and r_win2.json()["duplicate"] is True
 
-            # User B cannot download or see User A's subscription (zero BOLA/IDOR)
-            await user_b.post(
+            # User B cannot download, see, or cancel User A's subscription (zero BOLA/IDOR)
+            r_reg_b = await user_b.post(
                 "/api/v1/public/auth/register",
                 json={
                     "display_name": "Other User",
@@ -209,20 +223,19 @@ async def test_public_website_customer_auth_subscription_gate_and_downloads(monk
                     "accepted_terms": True,
                 },
             )
+            csrf_b = r_reg_b.json()["csrf_token"]
             assert (await user_b.get("/api/v1/public/account/entitlement")).json()[
                 "subscriptions"
             ] == []
             assert (await user_b.get("/api/v1/public/downloads/windows")).status_code == 402
+            assert (
+                await user_b.post(
+                    f"/api/v1/public/subscriptions/{win_data['subscription_id']}/cancel",
+                    headers={USER_CSRF_HEADER: csrf_b},
+                )
+            ).status_code == 404
 
-            # Admin activates User A's Windows subscription -> Windows ZIP unlocked, macOS 403!
-            assert (await anon.get("/api/v1/admin/subscriptions", headers=eng)).status_code == 403
-            r_act = await anon.put(
-                f"/api/v1/admin/subscriptions/{win_data['subscription_id']}/status",
-                json={"status": "active"},
-                headers=adm,
-            )
-            assert r_act.status_code == 200
-
+            # Active 7-day trial unlocks BOTH Windows and macOS ZIPs!
             r_dl_win = await user_a.get("/api/v1/public/downloads/windows")
             assert r_dl_win.status_code == 200
             assert r_dl_win.headers["content-type"] == "application/zip"
@@ -230,33 +243,63 @@ async def test_public_website_customer_auth_subscription_gate_and_downloads(monk
             assert hashlib.sha256(r_dl_win.content).hexdigest() == sha_hdr
             with zipfile.ZipFile(io.BytesIO(r_dl_win.content)) as zf:
                 assert "run-code-sarathi.ps1" in zf.namelist()
-            # Single active subscription entitles customer to BOTH Windows and macOS downloads!
             r_dl_mac_same = await user_a.get("/api/v1/public/downloads/macos")
             assert r_dl_mac_same.status_code == 200
             with zipfile.ZipFile(io.BytesIO(r_dl_mac_same.content)) as zf:
                 assert "run-code-sarathi.sh" in zf.namelist()
 
-            # Free BYOK macOS plan activates immediately -> macOS ZIP unlocked!
-            r_free = await user_a.post(
+            # Free tier (community_byok) is rejected (422)
+            assert (
+                await user_a.post(
+                    "/api/v1/public/subscribe",
+                    json=dict(win_payload, org_id="free-try", plan_tier="community_byok"),
+                    headers={USER_CSRF_HEADER: csrf_a},
+                )
+            ).status_code == 422
+
+            # Repeat subscription by User A is NOT trial-eligible -> due_today > 0, download_ready=False
+            r_repeat = await user_a.post(
                 "/api/v1/public/subscribe",
                 json={
-                    "org_id": "mac-byok-co",
-                    "org_name": "Mac Indie Studio",
+                    "org_id": "repeat-team-co",
+                    "org_name": "Repeat Team",
                     "contact_email": "aarav@winindia.in",
-                    "plan_tier": "community_byok",
+                    "plan_tier": "enterprise_vpc",
                     "country_code": "US",
-                    "seats": 1,
+                    "seats": 5,
                     "billing_cycle": "monthly",
-                    "platform": "macos",
+                    "platform": "both",
+                    "card_brand": "amex",
                     "accepted_terms": True,
+                    "accepted_trial_terms": True,
                 },
-                headers={USER_CSRF_HEADER: csrf_a, "Idempotency-Key": "idem-mac-free-0001"},
+                headers={USER_CSRF_HEADER: csrf_a, "Idempotency-Key": "idem-repeat-0001"},
             )
-            assert r_free.status_code == 201 and r_free.json()["download_ready"] is True
-            r_dl_mac = await user_a.get("/api/v1/public/downloads/macos")
-            assert r_dl_mac.status_code == 200
-            with zipfile.ZipFile(io.BytesIO(r_dl_mac.content)) as zf:
-                assert "run-code-sarathi.sh" in zf.namelist()
+            assert r_repeat.status_code == 201
+            assert r_repeat.json()["trial_days"] == 0
+            assert r_repeat.json()["trial_eligible"] is False
+            assert r_repeat.json()["due_today_minor"] > 0
+            assert r_repeat.json()["download_ready"] is False
+
+            # User A cancels their 7-day trial -> auto-renew disabled, downloads immediately locked!
+            r_cancel = await user_a.post(
+                f"/api/v1/public/subscriptions/{win_data['subscription_id']}/cancel",
+                headers={USER_CSRF_HEADER: csrf_a},
+            )
+            assert r_cancel.status_code == 200
+            assert r_cancel.json()["status"] == "canceled"
+            assert r_cancel.json()["auto_renew"] is False
+            assert (await user_a.get("/api/v1/public/downloads/macos")).status_code == 402
+
+            # Admin activates repeat paid subscription -> downloads unlocked again!
+            assert (await anon.get("/api/v1/admin/subscriptions", headers=eng)).status_code == 403
+            r_act = await anon.put(
+                f"/api/v1/admin/subscriptions/{r_repeat.json()['subscription_id']}/status",
+                json={"status": "active"},
+                headers=adm,
+            )
+            assert r_act.status_code == 200
+            assert (await user_a.get("/api/v1/public/downloads/macos")).status_code == 200
 
             # Optional code-reviewer subscription gate returns 402 when enabled
             settings.subscription_enforcement_enabled = True
@@ -287,3 +330,127 @@ async def test_public_website_customer_auth_subscription_gate_and_downloads(monk
         get_performance_monitor().reset()
         get_alert_engine().reset()
         get_customer_auth_store().reset_all()
+
+
+@pytest.mark.asyncio
+async def test_trial_card_validation_expired_trial_and_session_lifecycle(monkeypatch):
+    monkeypatch.setenv("ENVIRONMENT", "test")
+    monkeypatch.setenv("ENABLE_MOCK_AUTH", "true")
+    get_performance_monitor().reset()
+    get_alert_engine().reset()
+    get_customer_auth_store().reset_all()
+    store = get_admin_store()
+    assert store.has_used_trial(None) is False
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://localhost:8080"
+    ) as client:
+        # Register, inspect /auth/me, sign out, and confirm unauthenticated /auth/me fails closed
+        r_reg = await client.post(
+            "/api/v1/public/auth/register",
+            json={
+                "display_name": "Trial Validator",
+                "email": "trial-edge@example.com",
+                "password": "Edge!Password123",
+                "accepted_terms": True,
+            },
+        )
+        assert r_reg.status_code == 201
+        csrf = r_reg.json()["csrf_token"]
+
+        r_me = await client.get("/api/v1/public/auth/me")
+        assert r_me.status_code == 200
+        assert r_me.json()["entitlement"]["trial_eligible"] is True
+        assert r_me.json()["entitlement"]["trial_days"] == 7
+
+        # Invalid card brand, last4, and missing trial consent are rejected (422)
+        base_sub = {
+            "org_id": "edge-trial-org",
+            "org_name": "Edge Trial Org",
+            "contact_email": "trial-edge@example.com",
+            "plan_tier": "team_flat",
+            "country_code": "US",
+            "seats": 2,
+            "billing_cycle": "monthly",
+            "platform": "both",
+            "card_brand": "visa",
+            "accepted_terms": True,
+            "accepted_trial_terms": True,
+        }
+        assert (
+            await client.post(
+                "/api/v1/public/subscribe",
+                json=dict(base_sub, card_brand="unknown_net"),
+                headers={USER_CSRF_HEADER: csrf},
+            )
+        ).status_code == 422
+        assert (
+            await client.post(
+                "/api/v1/public/subscribe",
+                json=dict(base_sub, card_last4="12AB"),
+                headers={USER_CSRF_HEADER: csrf},
+            )
+        ).status_code == 422
+        assert (
+            await client.post(
+                "/api/v1/public/subscribe",
+                json=dict(base_sub, accepted_trial_terms=False),
+                headers={USER_CSRF_HEADER: csrf},
+            )
+        ).status_code == 422
+
+        # Quote reflects trial eligibility and accepts global card brand
+        r_q = await client.post(
+            "/api/v1/public/quote",
+            json={
+                "plan_tier": "team_flat",
+                "country_code": "US",
+                "seats": 2,
+                "billing_cycle": "monthly",
+                "card_brand": "jcb",
+            },
+        )
+        assert r_q.status_code == 200
+        assert r_q.json()["due_today_minor"] == 0
+        assert r_q.json()["trial_eligible"] is True
+
+        # Start trial, then simulate trial expiration -> downloads denied (402)
+        r_sub = await client.post(
+            "/api/v1/public/subscribe",
+            json=base_sub,
+            headers={USER_CSRF_HEADER: csrf},
+        )
+        assert r_sub.status_code == 201
+        sub_id = r_sub.json()["subscription_id"]
+        owner_id = r_me.json()["user"]["user_id"]
+        assert store.has_used_trial(owner_id) is True
+
+        with store._lock:
+            store._subscriptions[sub_id] = store._subscriptions[sub_id].model_copy(
+                update={"trial_ends_at": datetime.now(timezone.utc) - timedelta(minutes=5)}
+            )
+        assert (await client.get("/api/v1/public/downloads/windows")).status_code == 402
+
+        # Canceling an ACTIVE subscription stops auto-renew at period end without locking immediately
+        store.update_subscription_status(sub_id, SubscriptionStatus.ACTIVE)
+        r_cancel_active = await client.post(
+            f"/api/v1/public/subscriptions/{sub_id}/cancel",
+            headers={USER_CSRF_HEADER: csrf},
+        )
+        assert r_cancel_active.status_code == 200
+        assert r_cancel_active.json()["status"] == "active"
+        assert r_cancel_active.json()["auto_renew"] is False
+        assert r_cancel_active.json()["cancel_at_period_end"] is True
+        assert (await client.get("/api/v1/public/downloads/linux")).status_code == 400
+
+        # Logout clears session cookie
+        r_out = await client.post(
+            "/api/v1/public/auth/logout",
+            headers={USER_CSRF_HEADER: csrf},
+        )
+        assert r_out.status_code == 200
+        assert (await client.get("/api/v1/public/auth/me")).status_code == 401
+
+    get_performance_monitor().reset()
+    get_alert_engine().reset()
+    get_customer_auth_store().reset_all()

@@ -70,6 +70,13 @@ class AdminOperationsStore:
             owner_user_id=req.owner_user_id,
             external_subscription_id=req.external_subscription_id,
             masked_payment_method=req.masked_payment_method,
+            card_brand=req.card_brand,
+            card_last4=req.card_last4,
+            trial_days=req.trial_days,
+            trial_start_at=req.trial_start_at,
+            trial_ends_at=req.trial_ends_at,
+            next_charge_at=req.next_charge_at,
+            auto_renew=req.auto_renew,
             current_period_start=now,
             current_period_end=req.current_period_end or (now + timedelta(days=30)),
             created_at=now,
@@ -89,6 +96,49 @@ class AdminOperationsStore:
             updated = existing.model_copy(
                 update={"status": status, "updated_at": datetime.now(timezone.utc)}
             )
+            self._subscriptions[subscription_id] = updated
+            return updated
+
+    def has_used_trial(self, owner_user_id: Optional[str]) -> bool:
+        if not owner_user_id:
+            return False
+        with self._lock:
+            return any(
+                s.owner_user_id == owner_user_id
+                and (s.trial_days > 0 or s.trial_start_at is not None)
+                for s in self._subscriptions.values()
+            )
+
+    def cancel_subscription(
+        self, subscription_id: str, *, owner_user_id: str
+    ) -> Optional[SubscriptionRecord]:
+        """Owner-scoped cancellation: stops trial immediately before day-8 charge or sets cancel_at_period_end."""
+        now = datetime.now(timezone.utc)
+        with self._lock:
+            existing = self._subscriptions.get(subscription_id)
+            if existing is None or existing.owner_user_id != owner_user_id:
+                return None
+            if existing.status == SubscriptionStatus.TRIALING:
+                updated = existing.model_copy(
+                    update={
+                        "status": SubscriptionStatus.CANCELED,
+                        "auto_renew": False,
+                        "next_charge_at": None,
+                        "cancel_at_period_end": True,
+                        "canceled_at": now,
+                        "updated_at": now,
+                    }
+                )
+            else:
+                updated = existing.model_copy(
+                    update={
+                        "auto_renew": False,
+                        "next_charge_at": None,
+                        "cancel_at_period_end": True,
+                        "canceled_at": now,
+                        "updated_at": now,
+                    }
+                )
             self._subscriptions[subscription_id] = updated
             return updated
 

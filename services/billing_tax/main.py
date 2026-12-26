@@ -48,6 +48,7 @@ from app.api.v1.public_site import (
     _mask_email,
 )
 from app.core.config import get_settings
+from app.core.pricing import CARD_BRAND_LABELS, TRIAL_DAYS
 from app.microservices import create_service_app, verify_internal_request
 
 logger = logging.getLogger(__name__)
@@ -174,6 +175,7 @@ def create_app(*, store: Optional[AdminOperationsStore] = None) -> FastAPI:
             trust_geo_headers=settings.trust_geo_headers,
             default_country=settings.default_geo_country,
         )
+        trial_eligible = not ops_store.has_used_trial(owner_user_id)
         overrides = parse_regional_pricing_overrides(settings.regional_pricing_overrides_json)
         quote = build_public_quote(
             plan_tier=req.plan_tier,
@@ -189,6 +191,8 @@ def create_app(*, store: Optional[AdminOperationsStore] = None) -> FastAPI:
             geo_detected=geo.detected,
             geo_price_protection_mode=settings.geo_price_protection_mode,
             regional_overrides=overrides,
+            trial_eligible=trial_eligible,
+            card_brand=req.card_brand,
         )
         masked_email = _mask_email(req.contact_email)
         if (
@@ -212,19 +216,20 @@ def create_app(*, store: Optional[AdminOperationsStore] = None) -> FastAPI:
                     f"detected location ({geo.country_code})."
                 ),
             )
-        is_free = quote["subtotal_minor"] == 0
-        sub_status = SubscriptionStatus.ACTIVE if is_free else SubscriptionStatus.TRIALING
-        pay_status = PaymentStatus.SUCCEEDED if is_free else PaymentStatus.PENDING
-        provider = "stripe" if (settings.payments_enabled and not is_free) else "manual"
+        now_utc = datetime.now(timezone.utc)
+        eff_trial_days = TRIAL_DAYS if trial_eligible else 0
+        trial_start_at = now_utc if eff_trial_days > 0 else None
+        trial_ends_at = (now_utc + timedelta(days=eff_trial_days)) if eff_trial_days > 0 else None
+        sub_status = SubscriptionStatus.TRIALING
+        pay_status = PaymentStatus.PENDING
+        provider = "stripe" if settings.payments_enabled else "manual"
         period_days = 365 if req.billing_cycle == "annual" else 30
+        brand_label = CARD_BRAND_LABELS.get(req.card_brand, req.card_brand.title())
+        card_suffix = f" •••• {req.card_last4}" if req.card_last4 else ""
         payment_label = req.masked_payment_method or (
-            "Free BYOK Tier"
-            if is_free
-            else (
-                "Stripe Checkout Pending"
-                if settings.payments_enabled
-                else f"Invoice Request ({PLATFORM_CATALOG[req.platform]['name']})"
-            )
+            f"{brand_label}{card_suffix} (7-day trial)"
+            if eff_trial_days > 0
+            else f"{brand_label}{card_suffix} (checkout pending)"
         )
         monthly_equiv_subtotal = (
             round(quote["subtotal_minor"] / 12)
@@ -246,9 +251,18 @@ def create_app(*, store: Optional[AdminOperationsStore] = None) -> FastAPI:
                 provider=provider,
                 platform=req.platform,
                 billing_cycle=req.billing_cycle,
-                owner_user_id=owner_user_id,
+                owner_user_id=safe_owner,
                 masked_payment_method=payment_label[:64],
-                current_period_end=datetime.now(timezone.utc) + timedelta(days=period_days),
+                card_brand=req.card_brand,
+                card_last4=req.card_last4,
+                trial_days=eff_trial_days,
+                trial_start_at=trial_start_at,
+                trial_ends_at=trial_ends_at,
+                next_charge_at=trial_ends_at,
+                auto_renew=True,
+                current_period_end=(
+                    trial_ends_at if trial_ends_at else now_utc + timedelta(days=period_days)
+                ),
             ),
             seller_country_code=seller,
         )
@@ -269,13 +283,14 @@ def create_app(*, store: Optional[AdminOperationsStore] = None) -> FastAPI:
             seller_country_code=seller,
         )
         ops_store.record_audit(
-            actor_user_id="public-site",
+            actor_user_id=safe_owner,
             actor_email=masked_email,
             action="website_subscription_requested",
             target=(
                 f"{sub_rec.subscription_id}:{req.org_id}:{req.plan_tier}:{req.platform}:"
                 f"{quote['billing_cycle']}:{quote['country_code']}:{quote['currency']}:"
-                f"{quote['total_minor']}:geo={quote['detected_country_code']}:"
+                f"{quote['total_minor']}:trial={eff_trial_days}d:card={req.card_brand}:"
+                f"geo={quote['detected_country_code']}:"
                 f"pricing={quote['pricing_country_code']}:floor={quote['price_floor_applied']}"
             ),
         )
@@ -286,13 +301,29 @@ def create_app(*, store: Optional[AdminOperationsStore] = None) -> FastAPI:
             "payment_id": pay_rec.payment_id,
             "subscription_status": sub_rec.status.value,
             "payment_status": pay_rec.status.value,
+            "download_ready": eff_trial_days > 0,
+            "trial_days": eff_trial_days,
+            "trial_eligible": trial_eligible,
+            "trial_ends_at": trial_ends_at.isoformat() if trial_ends_at else None,
+            "due_today_minor": quote["due_today_minor"],
+            "first_charge_minor": quote["first_charge_minor"],
+            "first_charge_at": quote["first_charge_at"],
+            "card_brand": req.card_brand,
+            "card_brand_label": brand_label,
+            "card_last4": req.card_last4,
+            "auto_renew": True,
+            "trial_disclosure": quote["trial_disclosure"],
             "mode": (
-                "activated_free"
-                if is_free
+                "trial_active_hosted_card_tokenization"
+                if (eff_trial_days > 0 and settings.payments_enabled)
                 else (
-                    "awaiting_provider_confirmation"
-                    if settings.payments_enabled
-                    else "invoice_pending_admin_confirmation"
+                    "trial_active_card_pending_provider"
+                    if eff_trial_days > 0
+                    else (
+                        "awaiting_provider_confirmation"
+                        if settings.payments_enabled
+                        else "invoice_pending_admin_confirmation"
+                    )
                 )
             ),
             "org_id": sub_rec.org_id,
@@ -382,6 +413,29 @@ def create_app(*, store: Optional[AdminOperationsStore] = None) -> FastAPI:
     async def internal_create_subscription(req: SubscriptionCreateRequest) -> SubscriptionRecord:
         seller, _ = _seller_country_and_currency()
         return ops_store.create_subscription(req, seller_country_code=seller)
+
+    @billing_app.post(
+        "/internal/v1/subscriptions/{subscription_id}/cancel",
+        response_model=SubscriptionRecord,
+        dependencies=[Depends(verify_internal_request)],
+    )
+    async def internal_cancel_subscription(
+        subscription_id: str,
+        owner_user_id: Optional[str] = Header(default=None, alias="X-Customer-User-Id"),
+    ) -> SubscriptionRecord:
+        safe_owner = (owner_user_id or "").strip()
+        if not safe_owner:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Missing required X-Customer-User-Id header.",
+            )
+        updated = ops_store.cancel_subscription(subscription_id, owner_user_id=safe_owner)
+        if updated is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Subscription not found for this account.",
+            )
+        return updated
 
     @billing_app.put(
         "/internal/v1/subscriptions/{subscription_id}/status",

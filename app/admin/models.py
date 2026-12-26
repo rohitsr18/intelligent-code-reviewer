@@ -67,9 +67,7 @@ class TaxQuoteRequest(BaseModel):
 class SubscriptionCreateRequest(BaseModel):
     org_id: str = Field(..., min_length=1, max_length=64, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
     org_name: str = Field(..., min_length=1, max_length=120)
-    plan_tier: str = Field(
-        default="team_flat", pattern=r"^(community_byok|team_flat|enterprise_vpc)$"
-    )
+    plan_tier: str = Field(default="team_flat", pattern=r"^(team_flat|enterprise_vpc)$")
     status: SubscriptionStatus = SubscriptionStatus.ACTIVE
     country_code: str = Field(default="US", min_length=2, max_length=2)
     monthly_amount_cents: int = Field(default=0, ge=0, le=100_000_000)
@@ -84,6 +82,15 @@ class SubscriptionCreateRequest(BaseModel):
     owner_user_id: Optional[str] = Field(default=None, max_length=64)
     external_subscription_id: Optional[str] = Field(default=None, max_length=128)
     masked_payment_method: Optional[str] = Field(default=None, max_length=64)
+    card_brand: Optional[str] = Field(
+        default=None, pattern=r"^(visa|mastercard|amex|discover|jcb|unionpay|diners)$"
+    )
+    card_last4: Optional[str] = Field(default=None, pattern=r"^\d{4}$")
+    trial_days: int = Field(default=0, ge=0, le=30)
+    trial_start_at: Optional[datetime] = None
+    trial_ends_at: Optional[datetime] = None
+    next_charge_at: Optional[datetime] = None
+    auto_renew: bool = True
     current_period_end: Optional[datetime] = None
 
     @field_validator("country_code")
@@ -141,6 +148,15 @@ class SubscriptionRecord(BaseModel):
     owner_user_id: Optional[str] = None
     external_subscription_id: Optional[str] = None
     masked_payment_method: Optional[str] = None
+    card_brand: Optional[str] = None
+    card_last4: Optional[str] = None
+    trial_days: int = 0
+    trial_start_at: Optional[datetime] = None
+    trial_ends_at: Optional[datetime] = None
+    next_charge_at: Optional[datetime] = None
+    auto_renew: bool = True
+    cancel_at_period_end: bool = False
+    canceled_at: Optional[datetime] = None
     current_period_start: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     current_period_end: Optional[datetime] = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))

@@ -336,8 +336,9 @@ export default function SiteApp() {
               <div className="trust-cell">
                 <h3>PCI-Safe &amp; Privacy Ready</h3>
                 <p>
-                  Zero raw card numbers stored, PBKDF2-SHA256 salted password hashes, strict CSP
-                  with zero external CDNs, and GDPR Art. 15/17/20 endpoints.
+                  Leading global credit cards supported via tokenized checkout (Visa, Mastercard,
+                  Amex, Discover, JCB, UnionPay, Diners Club). Zero raw card numbers stored,
+                  PBKDF2-SHA256 auth, strict zero-CDN CSP, and GDPR Art. 15/17/20 endpoints.
                 </p>
               </div>
             </div>
@@ -347,9 +348,10 @@ export default function SiteApp() {
         <section className="cta-band">
           <div className="container cta-inner reveal">
             <div>
-              <h2>Flat team pricing. Evidence-only reviews.</h2>
+              <h2>7-day free trial. Paid billing starts on day 8.</h2>
               <p className="muted">
-                Start with Community BYOK or subscribe once for macOS, Windows, and CI coverage.
+                Every plan includes macOS, Windows, and CI coverage with leading worldwide credit
+                cards. Cancel anytime during your trial before auto-renewal begins.
               </p>
             </div>
             <div className="hero-actions">
@@ -358,7 +360,7 @@ export default function SiteApp() {
                 className="btn btn-primary btn-lg"
                 onClick={() => requestSubscribe("team_flat")}
               >
-                Start Team Plan
+                Start 7-Day Free Trial
               </button>
               <a href="#pricing" className="btn btn-outline btn-lg">
                 Compare Plans
@@ -434,7 +436,9 @@ export default function SiteApp() {
         open={Boolean(selectedPlan)}
         plan={selectedPlan}
         user={user}
+        entitlement={entitlement}
         countries={catalog?.countries || []}
+        cardBrands={catalog?.supported_card_brands || []}
         defaultCountry={activeCountry}
         defaultPlatform={activePlatform}
         defaultCycle={activeCycle}

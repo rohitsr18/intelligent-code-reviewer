@@ -7,7 +7,7 @@ def test_default_settings(monkeypatch):
     monkeypatch.delenv("ENVIRONMENT", raising=False)
     monkeypatch.delenv("ENABLE_MOCK_AUTH", raising=False)
     monkeypatch.delenv("RATE_LIMIT_PER_MINUTE", raising=False)
-    settings = Settings()
+    settings = Settings(_env_file=None)
     assert settings.app_name == "24/7 Intelligent Code Reviewer"
     assert settings.port == 8080
     assert settings.secret_scanning_enabled is True
@@ -36,6 +36,7 @@ def test_production_security_validation_fails_closed(monkeypatch):
     monkeypatch.delenv("ENVIRONMENT", raising=False)
     monkeypatch.delenv("ENABLE_MOCK_AUTH", raising=False)
     insecure = Settings(
+        _env_file=None,
         environment="production",
         iap_enabled=False,
         iap_audience="",
@@ -65,6 +66,7 @@ def test_production_security_validation_passes_when_hardened(monkeypatch):
     monkeypatch.delenv("ENABLE_MOCK_AUTH", raising=False)
     monkeypatch.delenv("ADMIN_EMAILS", raising=False)
     hardened = Settings(
+        _env_file=None,
         environment="production",
         iap_enabled=True,
         iap_audience="/projects/123/global/backendServices/456",

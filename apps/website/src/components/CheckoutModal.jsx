@@ -2,19 +2,32 @@ import { useEffect, useRef, useState } from "react";
 import { apiRequest } from "../shared/api.js";
 import { copyToClipboard, fmtMoney, makeIdemKey } from "../shared/format.js";
 
+const DEFAULT_CARDS = [
+  { id: "visa", label: "Visa" },
+  { id: "mastercard", label: "Mastercard" },
+  { id: "amex", label: "American Express" },
+  { id: "discover", label: "Discover" },
+  { id: "jcb", label: "JCB" },
+  { id: "unionpay", label: "UnionPay" },
+  { id: "diners", label: "Diners Club" },
+];
+
 export default function CheckoutModal({
   open,
   plan,
   user,
+  entitlement,
   countries = [],
+  cardBrands = [],
   defaultCountry,
-  defaultPlatform,
   defaultCycle,
   paymentsEnabled,
   onClose,
   onSubscribed,
 }) {
   const orgIdInputRef = useRef(null);
+  const brands = cardBrands.length ? cardBrands : DEFAULT_CARDS;
+
   const [orgId, setOrgId] = useState("");
   const [orgName, setOrgName] = useState("");
   const [email, setEmail] = useState(user?.email || "");
@@ -23,7 +36,10 @@ export default function CheckoutModal({
   const [seats, setSeats] = useState(plan?.min_seats || 1);
   const [taxId, setTaxId] = useState("");
   const [isB2b, setIsB2b] = useState(false);
+  const [cardBrand, setCardBrand] = useState("visa");
+  const [cardLast4, setCardLast4] = useState("");
   const [terms, setTerms] = useState(false);
+  const [trialTerms, setTrialTerms] = useState(false);
   const [quote, setQuote] = useState(null);
   const [quoteNote, setQuoteNote] = useState("");
   const [error, setError] = useState("");
@@ -38,6 +54,9 @@ export default function CheckoutModal({
     setCycle(defaultCycle);
     setSeats(Math.max(plan.min_seats || 1, 1));
     if (user?.email) setEmail(user.email);
+    setCardBrand("visa");
+    setCardLast4("");
+    setTrialTerms(false);
     setError("");
     setReceipt(null);
     setIdemKey(makeIdemKey());
@@ -67,6 +86,7 @@ export default function CheckoutModal({
         platform: "both",
         customer_tax_id: taxId.trim() || null,
         is_b2b: isB2b,
+        card_brand: cardBrand,
       }),
     })
       .then((res) => {
@@ -88,14 +108,23 @@ export default function CheckoutModal({
     return () => {
       cancelled = true;
     };
-  }, [open, plan, country, seats, cycle, taxId, isB2b]);
+  }, [open, plan, country, seats, cycle, taxId, isB2b, cardBrand]);
 
   if (!open || !plan) return null;
   const countryMeta = countries.find((c) => c.country_code === country);
+  const trialEligible = quote ? Boolean(quote.trial_eligible) : entitlement?.trial_eligible !== false;
+  const firstChargeDate = quote?.first_charge_at
+    ? String(quote.first_charge_at).slice(0, 10)
+    : "in 7 days";
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError("");
+    const cleanedLast4 = cardLast4.trim();
+    if (cleanedLast4 && !/^\d{4}$/.test(cleanedLast4)) {
+      setError("Enter exactly 4 digits for optional card reference, or leave blank.");
+      return;
+    }
     setSubmitting(true);
     try {
       const res = await apiRequest("/api/v1/public/subscribe", {
@@ -115,7 +144,10 @@ export default function CheckoutModal({
           platform: "both",
           customer_tax_id: taxId.trim() || null,
           is_b2b: isB2b,
+          card_brand: cardBrand,
+          card_last4: cleanedLast4 || null,
           accepted_terms: terms,
+          accepted_trial_terms: trialTerms,
         }),
       });
       if (!res.ok || !res.data) {
@@ -154,7 +186,9 @@ export default function CheckoutModal({
       >
         <div className="modal-header">
           <div>
-            <h2 id="checkout-title">Subscribe — {plan.name}</h2>
+            <h2 id="checkout-title">
+              {trialEligible ? "Start 7-Day Free Trial" : "Subscribe"} — {plan.name}
+            </h2>
             <p className="muted">
               Signed in as {user?.display_name || user?.email}. Server-verified pricing &amp; tax.
             </p>
@@ -272,6 +306,40 @@ export default function CheckoutModal({
               </div>
             </div>
 
+            <div className="form-row-2">
+              <div className="field">
+                <label htmlFor="co-card-brand">Credit Card Network (Global)</label>
+                <select
+                  id="co-card-brand"
+                  value={cardBrand}
+                  onChange={(e) => setCardBrand(e.target.value)}
+                >
+                  {brands.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label htmlFor="co-card-last4">Card Last 4 Digits (optional)</label>
+                <input
+                  id="co-card-last4"
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={4}
+                  pattern="\d{4}"
+                  placeholder="4242"
+                  value={cardLast4}
+                  onChange={(e) => setCardLast4(e.target.value.replace(/\D/g, "").slice(0, 4))}
+                />
+              </div>
+            </div>
+            <p className="fine-print left">
+              PCI-safe checkout: never enter full card numbers or CVV here. Live charges tokenize
+              cards via the hosted payment processor (e.g., Stripe Checkout).
+            </p>
+
             <label className="checkbox-row" htmlFor="co-b2b">
               <input
                 id="co-b2b"
@@ -325,16 +393,47 @@ export default function CheckoutModal({
                     : "—"}
                 </strong>
               </div>
-              <div className="quote-row quote-total">
-                <span>Total Due</span>
+              <div className="quote-row">
+                <span>
+                  {trialEligible ? `Scheduled on Day 8 (${firstChargeDate})` : "Plan Total"}
+                </span>
                 <strong>
                   {quote
                     ? fmtMoney(quote.total_minor, quote.currency, quote.minor_unit_exponent)
                     : "—"}
                 </strong>
               </div>
-              <p className="fine-print">{quoteNote}</p>
+              <div className="quote-row quote-total">
+                <span>Due Today</span>
+                <strong>
+                  {quote
+                    ? fmtMoney(
+                        quote.due_today_minor,
+                        quote.currency,
+                        quote.minor_unit_exponent
+                      )
+                    : "—"}
+                </strong>
+              </div>
+              <p className="fine-print left">
+                {quote?.trial_disclosure || ""} {quoteNote}
+              </p>
             </div>
+
+            <label className="checkbox-row" htmlFor="co-trial-terms">
+              <input
+                id="co-trial-terms"
+                type="checkbox"
+                required
+                checked={trialTerms}
+                onChange={(e) => setTrialTerms(e.target.checked)}
+              />
+              <span>
+                {trialEligible
+                  ? `I authorize starting a 7-day free trial and automatic billing after ${firstChargeDate} unless I cancel beforehand.`
+                  : "I authorize recurring billing after payment confirmation (7-day trial already used on this account)."}
+              </span>
+            </label>
 
             <label className="checkbox-row" htmlFor="co-terms">
               <input
@@ -351,10 +450,14 @@ export default function CheckoutModal({
 
             <div className="modal-actions">
               <span className="badge-glow">
-                {paymentsEnabled ? "Stripe Confirmation Required" : "PCI-Safe Invoice Checkout"}
+                {paymentsEnabled ? "Hosted Card Tokenization" : "PCI-Safe Trial Setup"}
               </span>
               <button type="submit" className="btn btn-primary" disabled={submitting}>
-                {submitting ? "Submitting…" : "Confirm Subscription"}
+                {submitting
+                  ? "Starting…"
+                  : trialEligible
+                    ? "Start 7-Day Free Trial"
+                    : "Confirm Subscription"}
               </button>
             </div>
           </form>
@@ -362,15 +465,32 @@ export default function CheckoutModal({
           <div className="receipt-box" aria-live="polite">
             <div className="inline-alert inline-ok">
               {receipt.download_ready
-                ? "Subscription activated! Your OS software download is unlocked in My Account."
-                : "Subscription request submitted! Downloads unlock automatically once payment is confirmed."}
+                ? `Your ${receipt.trial_days}-day free trial is active! Both macOS and Windows downloads are unlocked in My Account.`
+                : "Subscription request submitted! Downloads unlock once payment is confirmed."}
             </div>
             <div className="receipt-grid">
               {[
                 ["Subscription ID", receipt.subscription_id],
-                ["Payment ID", receipt.payment_id],
                 ["Plan / Cycle", `${receipt.plan_name} (${receipt.billing_cycle})`],
-                ["Platform", receipt.platform_name],
+                ["Card Network", `${receipt.card_brand_label || receipt.card_brand}${receipt.card_last4 ? ` •••• ${receipt.card_last4}` : ""}`],
+                [
+                  "Due Today",
+                  fmtMoney(
+                    receipt.due_today_minor ?? 0,
+                    receipt.currency,
+                    receipt.minor_unit_exponent
+                  ),
+                ],
+                [
+                  "First Charge",
+                  receipt.first_charge_at
+                    ? `${String(receipt.first_charge_at).slice(0, 10)} (${fmtMoney(
+                        receipt.total_minor,
+                        receipt.currency,
+                        receipt.minor_unit_exponent
+                      )})`
+                    : fmtMoney(receipt.total_minor, receipt.currency, receipt.minor_unit_exponent),
+                ],
                 [
                   "Billing Country / Currency",
                   `${receipt.billing_country_code || receipt.country_code} / ${receipt.currency}`,
@@ -379,18 +499,6 @@ export default function CheckoutModal({
                   ? [["Pricing Baseline", `${receipt.pricing_country_code} (location protected)`]]
                   : []),
                 ["Status", `${receipt.subscription_status} / ${receipt.payment_status}`],
-                [
-                  receipt.tax_name,
-                  `${receipt.tax_rate_pct}% (${fmtMoney(
-                    receipt.tax_amount_minor,
-                    receipt.currency,
-                    receipt.minor_unit_exponent
-                  )})`,
-                ],
-                [
-                  "Total",
-                  fmtMoney(receipt.total_minor, receipt.currency, receipt.minor_unit_exponent),
-                ],
               ].map(([label, val]) => (
                 <div key={label}>
                   <div className="muted">{label}</div>

@@ -230,9 +230,9 @@ async def test_billing_idempotency_is_owner_scoped_and_review_gate_ignores_spoof
             SubscriptionCreateRequest(
                 org_id="victim-user-99",
                 org_name="Spoofed Org",
-                plan_tier="community_byok",
+                plan_tier="team_flat",
                 status=SubscriptionStatus.ACTIVE,
-                monthly_amount_cents=0,
+                monthly_amount_cents=1900,
                 owner_user_id="attacker-user-1",
             )
         )
