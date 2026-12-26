@@ -170,6 +170,9 @@ Python, JavaScript, TypeScript, Go, Rust, Java, C++, C, C#, Kotlin, Swift, PHP, 
 | `GET` | `/api/v1/admin/audit-logs` | View bounded admin operations audit trail (admin only). |
 | `GET` | `/api/v1/public/quality-scores` | Return the latest nightly live F1 and Recall scores for Security, Logging, and Testing with exact calculation timestamps (no static/mock data). |
 | `POST` | `/api/v1/admin/quality-scores/recalculate` | Trigger an immediate live F1 and Recall evaluation (performance/admin permission, audited). |
+| `POST` | `/api/v1/reviews/{review_id}/finding-outcomes` | Record a human-labeled PR finding outcome (`accepted`, `dismissed`, or `missed`) for real-world F1/Recall tracking (owner/reviewer only). |
+| `POST` | `/api/v1/admin/quality-scores/outcomes` | Record a verified PR finding outcome from CI/reviewers (performance/admin permission, pseudonymized & audited). |
+| `GET` | `/api/v1/admin/quality-scores/outcomes` | View aggregate real-world customer PR TP/FP/FN, Precision, Recall, and F1 counts. |
 | `GET` | `/api/v1/public/geo` | Return server-detected geographical country from trusted edge headers (fail-closed default when disabled). |
 | `GET` | `/api/v1/public/catalog` | Return localized plans, macOS/Windows platform metadata, features, and country taxes for `/site` (with anti-bypass price floor). |
 | `POST` | `/api/v1/public/quote` | Calculate authoritative server-side plan, geo price floor, annual discount, currency, and checkout-country tax quote for `/site`. |

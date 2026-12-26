@@ -8,6 +8,7 @@ from app.auth.iap import get_current_user
 from app.auth.models import AuthenticatedUser
 from app.core.config import get_settings
 from app.core.rate_limiter import check_api_rate_limit
+from app.evals.pr_outcomes import PrOutcomeInput, PrOutcomeStore, get_pr_outcome_store
 from app.security.sanitizer import CodeSanitizer
 from app.storage.models import (
     PaginatedReviewsResponse,
@@ -131,4 +132,57 @@ async def submit_feedback(
         "feedback": safe_feedback,
         "helpful": feedback_req.helpful,
         "message": "Feedback recorded successfully",
+    }
+
+
+@router.post(
+    "/{review_id}/finding-outcomes",
+    status_code=status.HTTP_200_OK,
+    summary="Record a human-labeled PR finding outcome (accepted/dismissed/missed)",
+    dependencies=[Depends(check_api_rate_limit)],
+)
+async def submit_finding_outcome(
+    review_id: str,
+    req: PrOutcomeInput,
+    user: AuthenticatedUser = Depends(get_current_user),
+    storage: StorageService = Depends(get_storage_service),
+    outcome_store: PrOutcomeStore = Depends(get_pr_outcome_store),
+):
+    """Feeds real-world accepted (TP), dismissed (FP), or missed (FN) labels into nightly evals."""
+    validate_firestore_doc_id(review_id, "review_id")
+    review = await storage.get_review(review_id)
+    if not review:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Review '{review_id}' not found",
+        )
+    if not user.is_reviewer_or_above and user.user_id != review.user_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You can only label findings on your own review submissions",
+        )
+    rec, created = outcome_store.record_outcome(
+        review_id=review_id,
+        category=req.category,
+        outcome=req.outcome,
+        actor_email=user.email,
+        finding_id=req.finding_id,
+        note=req.note,
+    )
+    logger.info(
+        "AUDIT finding_outcome_recorded review_id=%s category=%s outcome=%s created=%s actor=%s",
+        review_id,
+        rec.category,
+        rec.outcome,
+        created,
+        user.user_id,
+    )
+    return {
+        "outcome_id": rec.outcome_id,
+        "review_id": rec.review_id,
+        "category": rec.category,
+        "outcome": rec.outcome,
+        "finding_id": rec.finding_id,
+        "updated": not created,
+        "recorded_at": rec.recorded_at.isoformat(),
     }
