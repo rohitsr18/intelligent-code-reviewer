@@ -79,8 +79,9 @@ htmlcov/
 # Mac OS
 .DS_Store
 
-# Frontend dependencies
+# Frontend dependencies & desktop installer artifacts
 apps/*/node_modules/
+apps/desktop/release/
 frontend/node_modules/
 
 # Runtime persisted FX & evaluation snapshots

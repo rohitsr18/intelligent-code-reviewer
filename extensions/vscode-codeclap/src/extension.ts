@@ -9,7 +9,7 @@ import {
   type QuickFixSpec,
 } from "./diagnostics.ts";
 
-const SECRET_TOKEN_KEY = "codecodeClap.bearerToken";
+const SECRET_TOKEN_KEY = "codeclap.bearerToken";
 
 export function activate(context: vscode.ExtensionContext): void {
   const diagnostics = vscode.languages.createDiagnosticCollection("codeclap");
@@ -19,7 +19,7 @@ export function activate(context: vscode.ExtensionContext): void {
   statusBar.text = "$(shield) CodeClap: Ready";
   statusBar.tooltip =
     "CodeClap sends code over HTTPS to your configured server for server-side DLP redaction and review.";
-  statusBar.command = "codecodeClap.reviewFile";
+  statusBar.command = "codeclap.reviewFile";
   statusBar.show();
 
   const debounceTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -27,7 +27,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const lastReviewIds = new Map<string, string>();
 
   function getConfig() {
-    const cfg = vscode.workspace.getConfiguration("codecodeClap");
+    const cfg = vscode.workspace.getConfiguration("codeclap");
     return {
       serverUrl: cfg.get<string>("serverUrl", "http://127.0.0.1:8080"),
       enableRealTime: cfg.get<boolean>("enableRealTime", true),
@@ -192,16 +192,16 @@ export function activate(context: vscode.ExtensionContext): void {
       diagnostics.delete(doc.uri);
       actionProvider.clearFixes(key);
     }),
-    vscode.commands.registerCommand("codecodeClap.reviewFile", () => {
+    vscode.commands.registerCommand("codeclap.reviewFile", () => {
       const editor = vscode.window.activeTextEditor;
       if (editor) void scanDocument(editor.document, "full");
     }),
-    vscode.commands.registerCommand("codecodeClap.reviewSelection", () => {
+    vscode.commands.registerCommand("codeclap.reviewSelection", () => {
       const editor = vscode.window.activeTextEditor;
       if (!editor || editor.selection.isEmpty) return;
       void scanDocument(editor.document, "full", editor.document.getText(editor.selection));
     }),
-    vscode.commands.registerCommand("codecodeClap.planAutoFix", async () => {
+    vscode.commands.registerCommand("codeclap.planAutoFix", async () => {
       const editor = vscode.window.activeTextEditor;
       if (!editor) return;
       const reviewId = lastReviewIds.get(editor.document.uri.toString());
@@ -231,7 +231,7 @@ export function activate(context: vscode.ExtensionContext): void {
         vscode.window.showErrorMessage(`Auto-PR plan failed: ${err instanceof Error ? err.message : String(err)}`);
       }
     }),
-    vscode.commands.registerCommand("codecodeClap.configureAuth", async () => {
+    vscode.commands.registerCommand("codeclap.configureAuth", async () => {
       const token = await vscode.window.showInputBox({
         prompt: "Enter your CodeClap API or Google Cloud IAP Bearer Token (stored securely in VS Code SecretStorage)",
         password: true,
@@ -242,7 +242,7 @@ export function activate(context: vscode.ExtensionContext): void {
         vscode.window.showInformationMessage("CodeClap token saved to SecretStorage.");
       }
     }),
-    vscode.commands.registerCommand("codecodeClap.clearAuth", async () => {
+    vscode.commands.registerCommand("codeclap.clearAuth", async () => {
       await context.secrets.delete(SECRET_TOKEN_KEY);
       vscode.window.showInformationMessage("CodeClap token removed from SecretStorage.");
     })

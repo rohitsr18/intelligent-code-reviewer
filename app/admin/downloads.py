@@ -162,15 +162,31 @@ def build_platform_package(
         if plat == "macos":
             readme += (
                 "macOS Quickstart (Terminal):\n"
-                "  1. Unzip this folder next to your cloned CodeClap repository.\n"
+                "  1. Unzip this folder next to your cloned CodeClap repository\n"
+                "     (or set CODECLAP_REPO_DIR=/path/to/intelligent-code-reviewer).\n"
                 "  2. chmod +x run-codeclap.sh\n"
                 "  3. ./run-codeclap.sh\n"
             )
             script = (
                 "#!/usr/bin/env bash\n"
                 "set -euo pipefail\n"
+                'SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"\n'
                 'echo "CodeClap macOS Bootstrap (' + safe_sub + ')"\n'
-                "python3 verify_subscription.py\n"
+                'python3 "${SCRIPT_DIR}/verify_subscription.py"\n'
+                'REPO_DIR="${CODECLAP_REPO_DIR:-}"\n'
+                'if [ -z "${REPO_DIR}" ]; then\n'
+                '  for cand in "$(pwd)" "${SCRIPT_DIR}" "${SCRIPT_DIR}/.." "${SCRIPT_DIR}/../intelligent-code-reviewer"; do\n'
+                '    if [ -f "${cand}/requirements.txt" ] && [ -f "${cand}/scripts/pr_review_bot.py" ]; then\n'
+                '      REPO_DIR="$(cd "${cand}" && pwd)"\n'
+                "      break\n"
+                "    fi\n"
+                "  done\n"
+                "fi\n"
+                'if [ -z "${REPO_DIR}" ]; then\n'
+                '  echo "ERROR: Could not locate the CodeClap repository. Set CODECLAP_REPO_DIR=/path/to/intelligent-code-reviewer and re-run." >&2\n'
+                "  exit 2\n"
+                "fi\n"
+                'cd "${REPO_DIR}"\n'
                 "python3 -m venv .venv\n"
                 "source .venv/bin/activate\n"
                 "pip install -r requirements.txt\n"
@@ -185,14 +201,26 @@ def build_platform_package(
         else:
             readme += (
                 "Windows Quickstart (PowerShell):\n"
-                "  1. Extract this folder next to your cloned CodeClap repository.\n"
+                "  1. Extract this folder next to your cloned CodeClap repository\n"
+                "     (or set $env:CODECLAP_REPO_DIR='C:\\path\\to\\intelligent-code-reviewer').\n"
                 "  2. powershell -ExecutionPolicy Bypass -File .\\run-codeclap.ps1\n"
             )
             ps_script = (
                 "$ErrorActionPreference = 'Stop'\n"
+                "$ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path\n"
                 'Write-Host "CodeClap Windows Bootstrap (' + safe_sub + ')"\n'
-                "py -3.11 verify_subscription.py\n"
+                'py -3.11 (Join-Path $ScriptDir "verify_subscription.py")\n'
                 "if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }\n"
+                "$RepoDir = $env:CODECLAP_REPO_DIR\n"
+                "if (-not $RepoDir) {\n"
+                "  foreach ($cand in @((Get-Location).Path, $ScriptDir, (Join-Path $ScriptDir '..'), (Join-Path $ScriptDir '..\\intelligent-code-reviewer'))) {\n"
+                "    if ((Test-Path (Join-Path $cand 'requirements.txt')) -and (Test-Path (Join-Path $cand 'scripts\\pr_review_bot.py'))) {\n"
+                "      $RepoDir = (Resolve-Path $cand).Path; break\n"
+                "    }\n"
+                "  }\n"
+                "}\n"
+                "if (-not $RepoDir) { Write-Error 'Could not locate CodeClap repository. Set $env:CODECLAP_REPO_DIR and re-run.'; exit 2 }\n"
+                "Set-Location $RepoDir\n"
                 "py -3.11 -m venv .venv\n"
                 ".\\.venv\\Scripts\\Activate.ps1\n"
                 "pip install -r requirements.txt\n"

@@ -52,7 +52,7 @@ export class codeClapActionProvider implements vscode.CodeActionProvider {
         vscode.CodeActionKind.QuickFix
       );
       autoPrAction.command = {
-        command: "codecodeClap.planAutoFix",
+        command: "codeclap.planAutoFix",
         title: "Plan Verified Auto-PR Fixes",
       };
       actions.push(autoPrAction);

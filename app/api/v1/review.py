@@ -40,6 +40,7 @@ from app.api.v1.models import (
 )
 from app.auth.iap import get_current_user
 from app.auth.models import AuthenticatedUser
+from app.auth.subscription_gate import require_active_subscription
 from app.core.config import get_settings
 from app.core.pricing import build_plan_info
 from app.core.rate_limiter import check_api_rate_limit
@@ -151,7 +152,7 @@ async def get_plan_info(
     "/submit",
     response_model=ReviewSubmissionResponse,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(check_api_rate_limit)],
+    dependencies=[Depends(check_api_rate_limit), Depends(require_active_subscription)],
 )
 async def submit_code_for_review(
     submission: ReviewSubmissionRequest,
@@ -162,29 +163,8 @@ async def submit_code_for_review(
     learning_service: HistoricalLearningService = Depends(get_historical_learning_service),
     storage_service: StorageService = Depends(get_storage_service),
 ) -> ReviewSubmissionResponse:
-    # Optional commercial subscription gate (enable via SUBSCRIPTION_ENFORCEMENT_ENABLED=true)
-    if get_settings().subscription_enforcement_enabled:
-        from app.admin.models import SubscriptionStatus
-        from app.admin.store import get_admin_store
-
-        now_utc = datetime.now(timezone.utc)
-        has_active_sub = any(
-            s.owner_user_id == user.user_id
-            and (
-                s.status == SubscriptionStatus.ACTIVE
-                or (
-                    s.status == SubscriptionStatus.TRIALING
-                    and s.trial_days > 0
-                    and (s.trial_ends_at is None or s.trial_ends_at > now_utc)
-                )
-            )
-            for s in get_admin_store().list_subscriptions()
-        )
-        if not has_active_sub:
-            raise HTTPException(
-                status_code=status.HTTP_402_PAYMENT_REQUIRED,
-                detail="An active subscription is required to use the Code Reviewer.",
-            )
+    # Subscription access (sign-in, payment_confirmed, active period, trial window, and shared
+    # Business members) is enforced fail-closed by Depends(require_active_subscription).
 
     # Payload size and line limit checks
     enforce_code_payload_limits(submission.code)

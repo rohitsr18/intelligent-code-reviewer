@@ -4,7 +4,7 @@ Real-time static security checks as you type (`scan-sast`) plus full server-side
 
 ## Privacy & Security Notice
 
-- Source code and diffs are transmitted over **HTTPS** to your configured `codecodeClap.serverUrl` where **server-side** DLP redaction runs prior to AI evaluation (plain `http://` is permitted strictly for `localhost` / `127.0.0.1`).
+- Source code and diffs are transmitted over **HTTPS** to your configured `codeclap.serverUrl` where **server-side** DLP redaction runs prior to AI evaluation (plain `http://` is permitted strictly for `localhost` / `127.0.0.1`).
 - API / IAP bearer tokens are stored exclusively in VS Code **`SecretStorage`**, never in plaintext `settings.json`.
 - Quick Fixes are marked preferred **only** when AST/JSON syntax verification passed; heuristic fixes are explicitly labeled unverified.
 
@@ -24,4 +24,4 @@ npx @vscode/vsce package
 1. Open Cloud Shell Editor → **Extensions** → `...` → **Install from VSIX...**
 2. Select `codeclap-1.0.0.vsix`.
 3. Run `CodeClap: Set API / IAP Bearer Token` from the Command Palette (`Ctrl/Cmd + Shift + P`).
-4. Set `codecodeClap.serverUrl` to your IAP-protected HTTPS endpoint.
+4. Set `codeclap.serverUrl` to your IAP-protected HTTPS endpoint.

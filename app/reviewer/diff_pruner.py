@@ -160,6 +160,15 @@ class DiffPruner:
             if clean_name.endswith(m_ext):
                 return True, f"Compiled / minified bundle ({m_ext})"
 
+        # Compiled Vite UI bundles emitted to services/*/static/assets/{website,admin,desktop}.{js,css}
+        if (
+            len(dir_parts) >= 2
+            and dir_parts[-2:] == ("static", "assets")
+            and basename
+            in {"website.js", "website.css", "admin.js", "admin.css", "desktop.js", "desktop.css"}
+        ):
+            return True, f"Compiled frontend bundle ({clean_name})"
+
         for b_ext in self.NON_SOURCE_EXTENSIONS:
             if clean_name.endswith(b_ext):
                 return True, f"Non-code media/asset ({b_ext})"
