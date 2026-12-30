@@ -28,52 +28,52 @@
   "contributes": {
     "commands": [
       {
-        "command": "codecodeClap.reviewFile",
+        "command": "codeclap.reviewFile",
         "title": "CodeClap: Review Active File"
       },
       {
-        "command": "codecodeClap.reviewSelection",
+        "command": "codeclap.reviewSelection",
         "title": "CodeClap: Review Selection"
       },
       {
-        "command": "codecodeClap.planAutoFix",
+        "command": "codeclap.planAutoFix",
         "title": "CodeClap: Plan Verified Auto-PR Fixes"
       },
       {
-        "command": "codecodeClap.configureAuth",
+        "command": "codeclap.configureAuth",
         "title": "CodeClap: Set API / IAP Bearer Token"
       },
       {
-        "command": "codecodeClap.clearAuth",
+        "command": "codeclap.clearAuth",
         "title": "CodeClap: Clear Stored Token"
       }
     ],
     "configuration": {
       "title": "CodeClap",
       "properties": {
-        "codecodeClap.serverUrl": {
+        "codeclap.serverUrl": {
           "type": "string",
           "default": "http://127.0.0.1:8080",
           "description": "CodeClap backend URL. Remote hosts must use https:// (plain http:// is allowed only for localhost/127.0.0.1)."
         },
-        "codecodeClap.enableRealTime": {
+        "codeclap.enableRealTime": {
           "type": "boolean",
           "default": true,
           "description": "Run lightweight static SAST checks as you type (uses debounced requests; full AI review runs on save or command)."
         },
-        "codecodeClap.reviewOnSave": {
+        "codeclap.reviewOnSave": {
           "type": "boolean",
           "default": true,
           "description": "Run full CodeClap review (server-side DLP + static analyzers + AI) when saving a file."
         },
-        "codecodeClap.debounceMs": {
+        "codeclap.debounceMs": {
           "type": "number",
           "default": 800,
           "minimum": 300,
           "maximum": 5000,
           "description": "Debounce interval in milliseconds for real-time in-editor SAST scans."
         },
-        "codecodeClap.minSeverity": {
+        "codeclap.minSeverity": {
           "type": "string",
           "enum": [
             "info",
@@ -85,14 +85,14 @@
           "default": "low",
           "description": "Minimum finding severity displayed in the Problems panel."
         },
-        "codecodeClap.maxFileSizeBytes": {
+        "codeclap.maxFileSizeBytes": {
           "type": "number",
           "default": 500000,
           "minimum": 1024,
           "maximum": 500000,
           "description": "Maximum UTF-8 byte size sent to the review server."
         },
-        "codecodeClap.requestTimeoutMs": {
+        "codeclap.requestTimeoutMs": {
           "type": "number",
           "default": 30000,
           "minimum": 3000,

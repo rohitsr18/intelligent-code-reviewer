@@ -270,6 +270,28 @@ async def test_billing_idempotency_is_owner_scoped_and_review_gate_ignores_spoof
                 headers={"X-User-CSRF": reg_v.json()["csrf_token"]},
             )
             assert r_rev.status_code == 402
+            # Real signed-in paying customer with gateway-confirmed subscription succeeds (201).
+            paid_sub = get_admin_store().create_subscription(
+                SubscriptionCreateRequest(
+                    plan_tier="individual",
+                    status=SubscriptionStatus.PENDING_PAYMENT,
+                    monthly_amount_cents=1900,
+                    owner_user_id=reg_v.json()["user"]["user_id"],
+                )
+            )
+            get_admin_store().confirm_subscription_payment(
+                paid_sub.subscription_id,
+                amount_paid_minor=paid_sub.total_with_tax_minor,
+                currency=paid_sub.currency,
+                provider="stripe",
+                event_id="evt_paid_submit_1",
+            )
+            r_paid = await client.post(
+                "/api/v1/review/submit",
+                json={"code": "def f(): return 1\n", "language": "python", "tier1_only": True},
+                headers={"X-User-CSRF": reg_v.json()["csrf_token"]},
+            )
+            assert r_paid.status_code == 201
     finally:
         settings.subscription_enforcement_enabled = orig_enforce
         rate_limiter.reset()

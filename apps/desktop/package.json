@@ -1,0 +1,30 @@
+{
+  "name": "codeclap-desktop",
+  "private": true,
+  "version": "1.0.0",
+  "description": "CodeClap Desktop Studio — Standalone macOS and Windows AI Code Review Workstation",
+  "author": "CodeClap",
+  "license": "MIT",
+  "main": "electron/main.cjs",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "electron": "electron .",
+    "start": "npm run build && electron .",
+    "dist:mac": "npm run build && electron-builder --mac --config electron-builder.yml",
+    "dist:win": "npm run build && electron-builder --win --config electron-builder.yml",
+    "icons": "python3 scripts/generate_icons.py"
+  },
+  "dependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.3.4",
+    "electron": "^35.0.0",
+    "electron-builder": "^25.1.8",
+    "vite": "^6.0.0"
+  }
+}

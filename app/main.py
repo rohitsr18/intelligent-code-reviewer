@@ -236,16 +236,32 @@ _REPO_ROOT = os.path.normpath(os.path.join(os.path.dirname(__file__), ".."))
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
 WEBSITE_STATIC_DIR = os.path.join(_REPO_ROOT, "services", "public_site", "static")
 ADMIN_STATIC_DIR = os.path.join(_REPO_ROOT, "services", "admin_portal", "static")
+DESKTOP_STATIC_DIR = os.path.join(_REPO_ROOT, "services", "desktop_ui", "static")
 INDEX_HTML = os.path.join(STATIC_DIR, "index.html")
 ADMIN_HTML = os.path.join(ADMIN_STATIC_DIR, "index.html")
 SITE_HTML = os.path.join(WEBSITE_STATIC_DIR, "index.html")
+DESKTOP_HTML = os.path.join(DESKTOP_STATIC_DIR, "index.html")
 
 if os.path.exists(WEBSITE_STATIC_DIR):
     app.mount("/static/website", StaticFiles(directory=WEBSITE_STATIC_DIR), name="website-static")
 if os.path.exists(ADMIN_STATIC_DIR):
     app.mount("/static/admin-console", StaticFiles(directory=ADMIN_STATIC_DIR), name="admin-static")
+if os.path.exists(DESKTOP_STATIC_DIR):
+    app.mount("/static/desktop", StaticFiles(directory=DESKTOP_STATIC_DIR), name="desktop-static")
+    desktop_assets = os.path.join(DESKTOP_STATIC_DIR, "assets")
+    if os.path.exists(desktop_assets):
+        app.mount("/desktop/assets", StaticFiles(directory=desktop_assets), name="desktop-assets")
 if os.path.exists(STATIC_DIR):
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+
+@app.get("/desktop", include_in_schema=False)
+@app.get("/desktop/", include_in_schema=False)
+async def serve_desktop_studio():
+    """Serves the compiled standalone CodeClap Studio React bundle for browser preview."""
+    if os.path.exists(DESKTOP_HTML):
+        return FileResponse(DESKTOP_HTML)
+    return JSONResponse(status_code=404, content={"detail": "Desktop Studio bundle not built."})
 
 
 @app.get("/", include_in_schema=False)

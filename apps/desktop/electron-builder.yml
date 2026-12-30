@@ -1,0 +1,78 @@
+appId: com.codeclap.studio
+productName: CodeClap Studio
+copyright: Copyright © 2026 CodeClap
+directories:
+  output: release
+  buildResources: resources
+files:
+  - electron/**/*
+  - package.json
+  - from: ../../services/desktop_ui/static
+    to: renderer
+    filter:
+      - "**/*"
+extraResources:
+  - from: ../../app
+    to: engine/app
+    filter:
+      - "**/*.py"
+      - "!**/*.pyc"
+      - "!**/__pycache__/**"
+  - from: ../../scripts
+    to: engine/scripts
+    filter:
+      - "**/*.py"
+      - "**/*.sh"
+  - from: ../../requirements.txt
+    to: engine/requirements.txt
+  - from: resources
+    to: resources
+    filter:
+      - "*.png"
+      - "*.svg"
+asar: true
+compression: maximum
+removePackageScripts: true
+mac:
+  category: public.app-category.developer-tools
+  icon: resources/icon-1024.png
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  entitlements: electron/entitlements.mac.plist
+  entitlementsInherit: electron/entitlements.mac.plist
+  target:
+    - target: dmg
+      arch:
+        - arm64
+        - x64
+    - target: zip
+      arch:
+        - arm64
+        - x64
+dmg:
+  title: CodeClap Studio
+  window:
+    width: 600
+    height: 400
+win:
+  icon: resources/icon-512.png
+  target:
+    - target: nsis
+      arch:
+        - x64
+        - arm64
+    - target: zip
+      arch:
+        - x64
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: CodeClap Studio
+linux:
+  category: Development
+  icon: resources/icon-512.png
+  target:
+    - AppImage

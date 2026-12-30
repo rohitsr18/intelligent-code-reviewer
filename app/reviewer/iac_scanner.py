@@ -122,9 +122,11 @@ _IAC_RULES: Tuple[_IaCRule, ...] = (
         "gcp",
         "high",
         "Cloud Run Public Invoker",
-        "Cloud Run IAM grants `roles/run.invoker` broadly.",
-        "Gate production services behind Cloud IAP (`--no-allow-unauthenticated`).",
-        re.compile(r'role\s*=\s*"roles/run\.invoker"', re.I),
+        "Cloud Run IAM grants `roles/run.invoker` broadly to public principals.",
+        "Gate production services behind Cloud IAP (`--no-allow-unauthenticated`) and explicit service accounts.",
+        re.compile(
+            r'role\s*=\s*"roles/run\.invoker"[\s\S]{0,160}"all(?:Users|AuthenticatedUsers)"', re.I
+        ),
         ("terraform",),
     ),
     # Azure
@@ -310,6 +312,8 @@ def scan_iac_content(content: str, *, filename: Optional[str] = None) -> Dict[st
         if not stripped or stripped.startswith(("#", "//")):
             continue
         for rule in applicable:
+            if rule.rule_id == "IAC-GCP-005":
+                continue
             if rule.pattern.search(raw_line):
                 findings.append(
                     {
@@ -324,6 +328,34 @@ def scan_iac_content(content: str, *, filename: Optional[str] = None) -> Dict[st
                         "snippet": stripped[:180],
                     }
                 )
+
+    # Structural Terraform check: flag roles/run.invoker ONLY when bound to public principals
+    if kind in ("terraform", "unknown"):
+        invoker_rule = next((r for r in applicable if r.rule_id == "IAC-GCP-005"), None)
+        if invoker_rule is not None:
+            for block_m in re.finditer(
+                r'resource\s+"google_cloud_run(?:_v2)?_service_iam_(?:member|binding)"\s+"[^"]+"\s*\{([^}]*)\}',
+                bounded,
+                re.I,
+            ):
+                body = block_m.group(1)
+                if re.search(r'role\s*=\s*"roles/run\.invoker"', body, re.I) and re.search(
+                    r'"all(?:Users|AuthenticatedUsers)"', body, re.I
+                ):
+                    lineno = bounded[: block_m.start()].count("\n") + 1
+                    findings.append(
+                        {
+                            "rule_id": invoker_rule.rule_id,
+                            "platform": invoker_rule.platform,
+                            "severity": invoker_rule.severity,
+                            "title": invoker_rule.title,
+                            "message": invoker_rule.message,
+                            "remediation": invoker_rule.remediation,
+                            "file": filename or "<inline>",
+                            "line": lineno,
+                            "snippet": body.strip().splitlines()[0][:180] if body.strip() else "",
+                        }
+                    )
 
     # Structural Dockerfile check: warn when no USER directive exists
     if kind == "dockerfile" and not any(
